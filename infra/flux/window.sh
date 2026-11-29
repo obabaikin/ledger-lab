@@ -6,6 +6,9 @@
 # control's /api/bank/periods); while it is still closing the hour is skipped, and the job's log says so. A job that
 # cannot read the periods fails and leaves the window closed. The operator opens it without the check by hand
 # (docs/guides/operations.md).
+# It opens also only when every HelmRelease of the bank is at rest; while one is being installed, tested or rolled back
+# the hour is skipped and the log names it. A release that failed and was rolled back is at rest, and so are the ones
+# that wait for it: the failed part stays old and the next ready commit may go. A job that cannot read the releases fails.
 # Prints the manifest of the two CronJobs that open and close the window and of their rights; install.sh applies it.
 # NAMESPACE is the bank's; CHART_VALUES names the chart's values file, whose services.control.port is control's port.
 # WINDOW_OPENS and WINDOW_CLOSES take the place of the two schedules (cron, UTC); moved schedules need
@@ -51,6 +54,15 @@ fi
 PERIODS_URL="http://control.$NAMESPACE:$port/api/bank/periods?limit=$PERIODS_LIMIT"
 # The states of a period whose closing has ended, control's PeriodState that are final.
 CLOSING_ENDED='"state":"(RECONCILED|FAILED)"'
+# Per HelmRelease of the bank: name;generation;observedGeneration;Ready;Ready's reason;Reconciling. helm-controller
+# keeps Reconciling True while it installs, upgrades, tests or rolls back, and also while a release waits for the one
+# before it (Ready False, DependencyNotReady); a failure whose rollback has ended leaves Ready False without Reconciling.
+RELEASE_FIELDS='{range .items[*]}{.metadata.name};{.metadata.generation};{.status.observedGeneration};{.status.conditions[?(@.type=="Ready")].status};{.status.conditions[?(@.type=="Ready")].reason};{.status.conditions[?(@.type=="Reconciling")].status}{"\n"}{end}'
+WAITING="\$5 == \"DependencyNotReady\""
+FAILED_AT_REST="\$2 == \$3 && \$4 == \"False\" && !($WAITING) && \$6 != \"True\""
+# Busy: a spec the controller has not taken yet, a release at work, or one waiting for a release before it that has
+# not failed, as in the seconds between two releases of a chain.
+BUSY="\$1 != \"\" && (\$2 != \$3 || ($WAITING ? failed == \"\" : \$6 == \"True\"))"
 OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL') || {
                     echo 'cannot read the periods from control: the window stays closed' >&2
                     exit 1
@@ -59,7 +71,17 @@ OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL')
                     echo 'skipped: the last period that is over is still closing: the window stays closed this hour'
                     exit 0
                   fi
-                  echo 'the last period that is over has finished closing: the window opens'
+                  releases=\$(kubectl --namespace $NAMESPACE get helmreleases -o jsonpath='$RELEASE_FIELDS') || {
+                    echo 'cannot read the releases of the bank: the window stays closed' >&2
+                    exit 1
+                  }
+                  failed=\$(echo \"\$releases\" | awk -F';' '$FAILED_AT_REST { print \$1 }')
+                  busy=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$BUSY { print \$1 }' | head -n 1)
+                  if [ -n \"\$busy\" ]; then
+                    echo \"skipped: a release is still being installed, \$busy: the window stays closed this hour\"
+                    exit 0
+                  fi
+                  echo 'the last period that is over has finished closing and the releases are at rest: the window opens'
                   $RESUME"
 SUSPEND="flux suspend kustomization $POINTER --namespace $FLUX_NAMESPACE"
 
@@ -90,6 +112,30 @@ kind: RoleBinding
 metadata:
   name: $ACCOUNT
   namespace: $FLUX_NAMESPACE
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: $ACCOUNT
+subjects:
+  - kind: ServiceAccount
+    name: $ACCOUNT
+    namespace: $FLUX_NAMESPACE
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: $ACCOUNT
+  namespace: $NAMESPACE
+rules:
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: $ACCOUNT
+  namespace: $NAMESPACE
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

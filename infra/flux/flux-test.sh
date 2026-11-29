@@ -3,8 +3,9 @@
 # the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
 # given differs from the pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
 # digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
-# pointer's Kustomization and listing Kustomizations, the opening one only once the last period that is over has
-# finished closing, reconciled or failed, and failing when it cannot read the periods, fail when the Kustomization is not left as they were to leave it,
+# pointer's Kustomization, listing Kustomizations and reading the bank's HelmReleases, the opening one only once the
+# last period that is over has finished closing, reconciled or failed, and every release is at rest, a failed and
+# rolled back one too, and failing when it cannot read the periods or the releases, fail when the Kustomization is not left as they were to leave it,
 # do not both start after a time without the node, and end, the opening one without waiting for a reconciliation,
 # before the job of the other kind is due; and notifications.sh: every event of the releases, the good ends too, goes
 # to the chart's Alertmanager, which takes the chain's last release for a deploy's end and keeps a failure until its
@@ -229,8 +230,12 @@ echo "$@" >>"$CALLS"
 EOF
 cat >"$tools/kubectl" <<'EOF'
 #!/bin/sh
-echo "$@" >>"$CALLS"
-case " $* " in *" get "*) ;; *) exit 0 ;; esac
+printf '%s\n' "$*" >>"$CALLS"
+case " $* " in
+  *" get helmreleases "*) printf '%b' "$RELEASES"; exit "${RELEASES_EXIT:-0}" ;;
+  *" get "*) ;;
+  *) exit 0 ;;
+esac
 printf '%s' "$SUSPEND_STATE"
 exit "$KUBECTL_EXIT"
 EOF
@@ -242,6 +247,10 @@ echo "wget $*" >>"$CALLS"
 printf '%s' "$PERIODS"
 EOF
 chmod +x "$tools/flux" "$tools/kubectl" "$tools/wget"
+# The bank's releases as the opening job reads them: name;generation;observedGeneration;Ready;reason;Reconciling.
+at_rest() { for name in platform reporting ledger gateway generator control; do printf '%s;2;2;True;UpgradeSucceeded;\\n' "$name"; done; }
+AT_REST=$(at_rest)
+export RELEASES="$AT_REST"
 RECONCILED='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"RECONCILED","verdict":"BALANCED","failure":null}]}'
 script_of() {
   object_of "$window" "$1" | awk '/^ +- \|$/ { on = 1; next } /^ +securityContext:$/ { on = 0 } on' | sed 's/^ *//'
@@ -266,7 +275,7 @@ check "the opening job fails when the pointer is still suspended after the patch
   "$(job_ends deploy-window-open true)" failed
 check "a job that cannot read the pointer's state fails" "$(job_ends deploy-window-open false 1)" failed
 check "the jobs change the pause, then read the state, of the pointer alone" \
-  "$(grep -v '^wget ' "$work/calls" | sort -u | tr '\n' ';')" \
+  "$(grep -v -e '^wget ' -e ' get helmreleases ' "$work/calls" | sort -u | tr '\n' ';')" \
   "--namespace flux-system get kustomization deploy -o jsonpath={.spec.suspend};\
 --namespace flux-system patch kustomization deploy --type merge --patch {\"spec\":{\"suspend\":false}};\
 suspend kustomization deploy --namespace flux-system;"
@@ -280,10 +289,10 @@ opening() {
   echo "$result $patched $output"
 }
 check "with the last period that is over reconciled, the window opens at :20" \
-  "$(opening)" "ended opened the last period that is over has finished closing: the window opens"
+  "$(opening)" "ended opened the last period that is over has finished closing and the releases are at rest: the window opens"
 check "with the last period that is over failed, without a verdict, the window opens too" \
   "$(PERIODS='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"FAILED","verdict":null,"failure":"x"}]}' opening)" \
-  "ended opened the last period that is over has finished closing: the window opens"
+  "ended opened the last period that is over has finished closing and the releases are at rest: the window opens"
 check "the opening job asks control's API for the last period that is over, in the bank's namespace, on control's port" \
   "$(grep '^wget ' "$work/calls")" \
   "wget -q -T 20 -O - http://control.ledger-lab:$(sed -n '/^  control:$/,/^  [a-z]/s/^    port: //p' "$HERE/../helm/ledger-lab/values.yaml")/api/bank/periods?limit=1"
@@ -296,6 +305,28 @@ check "with no period over yet, the window stays closed" \
   "$(PERIODS='{"periods":[]}' opening | cut -d' ' -f1,2)" "ended closed"
 check "a check that cannot read the periods fails the job and leaves the window closed" \
   "$(WGET_EXIT=1 opening)" "failed closed cannot read the periods from control: the window stays closed"
+opened='ended opened the last period that is over has finished closing and the releases are at rest: the window opens'
+check "with every release of the bank at rest, the window opens" "$(RELEASES="$AT_REST" opening)" "$opened"
+check "the opening job reads the HelmReleases in the bank's namespace" \
+  "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls")" 1
+check "while a release is being upgraded, the window stays closed this hour and the job names it" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
+check "while a release's new spec is not yet taken by the controller, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "while a release waits for one before it that is at work, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
+    -e 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
+check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "a release that failed and was rolled back is at rest, with the ones waiting for it: the window opens" \
+  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;False;UpgradeFailed;\\n/' \
+    -e 's/^\(gateway\|generator\|control\);.*/\1;3;3;False;DependencyNotReady;True\\n/')" opening)" "$opened"
+check "with no release of the bank yet, as before the first install, the window opens" "$(RELEASES='' opening)" "$opened"
+check "a check that cannot read the releases fails the job and leaves the window closed" \
+  "$(RELEASES_EXIT=1 opening)" "failed closed cannot read the releases of the bank: the window stays closed"
 status=0
 CHART_VALUES=/dev/null "$HERE/window.sh" >/dev/null 2>&1 || status=$?
 check "values without control's port give no window" "$status" 1
@@ -304,10 +335,11 @@ check "both jobs run their script with a shell that stops at the first failure" 
 check "both jobs keep UTC" "$(grep -c '^  timeZone: Etc/UTC$' "$window")" 2
 check "both jobs have a memory limit" "$(grep -c '^ *limits: {memory: 64Mi}$' "$window")" 2
 rules_of() { awk '/^rules:$/ { on = 1; next } /^---$/ { on = 0 } on && !/^ *#/' "$1" | sed 's/^ *//' | tr '\n' ' '; }
-check "the jobs may read and patch the pointer's Kustomization, list Kustomizations and nothing else" \
+check "the jobs may read and patch the pointer's Kustomization, list Kustomizations, read the HelmReleases and nothing else" \
   "$(rules_of "$window")" \
   "- apiGroups: [kustomize.toolkit.fluxcd.io] resources: [kustomizations] resourceNames: [deploy] verbs: [get, patch] \
-- apiGroups: [kustomize.toolkit.fluxcd.io] resources: [kustomizations] verbs: [list] "
+- apiGroups: [kustomize.toolkit.fluxcd.io] resources: [kustomizations] verbs: [list] \
+- apiGroups: [helm.toolkit.fluxcd.io] resources: [helmreleases] verbs: [get, list] "
 check "the jobs may list Kustomizations, which the CLI does before it suspends" \
   "$(grep -c '^    verbs: \[list\]$' "$window")" 1
 check "the deadlines can be moved with the schedules" \
@@ -330,6 +362,28 @@ sed 's/^  port: [0-9]*$/  port: 9999/' "$CHART_VALUES" >"$work/values.yaml"
 check "the port is the one of the chart's values, whatever it is" \
   "$(CHART_VALUES="$work/values.yaml" "$HERE/notifications.sh" | sed -n 's/^  address: //p')" \
   "http://alertmanager.ledger-lab:9999/api/v2/alerts/"
+opened='ended opened the last period that is over has finished closing and the releases are at rest: the window opens'
+check "with every release of the bank at rest, the window opens" "$(RELEASES="$AT_REST" opening)" "$opened"
+check "the opening job reads the HelmReleases in the bank's namespace" \
+  "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls")" 1
+check "while a release is being upgraded, the window stays closed this hour and the job names it" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
+check "while a release's new spec is not yet taken by the controller, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "while a release waits for one before it that is at work, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
+    -e 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
+check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "a release that failed and was rolled back is at rest, with the ones waiting for it: the window opens" \
+  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;False;UpgradeFailed;\\n/' \
+    -e 's/^\(gateway\|generator\|control\);.*/\1;3;3;False;DependencyNotReady;True\\n/')" opening)" "$opened"
+check "with no release of the bank yet, as before the first install, the window opens" "$(RELEASES='' opening)" "$opened"
+check "a check that cannot read the releases fails the job and leaves the window closed" \
+  "$(RELEASES_EXIT=1 opening)" "failed closed cannot read the releases of the bank: the window stays closed"
 status=0
 CHART_VALUES=/dev/null "$HERE/notifications.sh" >/dev/null 2>&1 || status=$?
 check "values without Alertmanager's port give no manifest" "$status" 1

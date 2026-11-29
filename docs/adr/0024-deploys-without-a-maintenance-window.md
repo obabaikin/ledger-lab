@@ -66,7 +66,13 @@ over 7 days on the server (167 periods) every verdict came 15.0 minutes after th
 maximum alike, all `RECONCILED`. So the window opens at :20, and only once control's `/api/bank/periods` reports the
 closing of the last period that is over ended, `RECONCILED` or `FAILED`; while it is still closing the hour is
 skipped and the opening job's log says why, and a job that cannot read the periods fails, which is an alert, and
-leaves the window closed. The operator opens the window without that check by hand
+leaves the window closed. It also opens only when every HelmRelease of the bank is at rest, as helm-controller's
+conditions tell: none has a spec it has not taken yet (`observedGeneration` behind `generation`), none has
+`Reconciling` True (it installs, upgrades, tests or rolls back), and none waits (`Ready` False, `DependencyNotReady`)
+for a release before it unless one has failed; a chain that ran past :55 into the next :20 so skips the hour, and the
+log names the release. A release that failed and was rolled back (`Ready` False, not reconciling) is at rest, and so
+are the ones behind it: the failed service stays old and the next ready commit may go. A job that cannot read the
+releases fails and leaves the window closed. The operator opens the window without that check by hand
 ([operations](../guides/operations.md)). Outside the window the Kustomization that applies the pointer is suspended; a
 chain that has started is not held by it and runs to its end, which is to come by :55. Nothing stops a chain at :55:
 each release has 10 minutes to become ready, so six give at most 60; a chain with every service checked took 13 to
@@ -75,7 +81,8 @@ each release has 10 minutes to become ready, so six give at most 60; a chain wit
 `flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
 60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes, so a late job never acts after the job of
 the other kind. Their
-account may get and patch that one Kustomization and list the Kustomizations of Flux's namespace. This gives the hour
+account may get and patch that one Kustomization, list the Kustomizations of Flux's namespace, and get and list the
+HelmReleases of the bank's namespace. This gives the hour
 a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
 
 **The guarantee is checked per service; a failure rolls that service back.** Flux runs the release's test once its

@@ -131,7 +131,7 @@ The hour of a deploy (UTC):
 | :56-:19 | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the one that runs (the pointer holding the site's version) whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the one that runs (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed) |
 | :00 | CI's hourly run of `deploy pointer` |
 | :00-:15 | control closes the hour's period and gives its verdict |
-| :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
+| :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`) and every HelmRelease of the bank is at rest (a failed and rolled back one counts): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :22 | the window closes; a chain that has started runs to its end |
 | :20-:55 | the pointer is not written: a chain may be running |
 | :55 | a chain still running is an alert; nothing stops it (each release has 10 minutes) |
@@ -164,6 +164,11 @@ window. It needs `kubectl` and `helm` pointed at the cluster.
   `kubectl -n flux-system logs job/<deploy-window-open-...>`. To open the window without that check, as when control
   does not answer, remove the pause by hand within :20-:22; the closing job pauses it again at :22:
   `kubectl -n flux-system patch kustomization deploy --type merge -p '{"spec":{"suspend":false}}'`.
+- **It also reads the bank's HelmReleases** and opens only when none is being installed, upgraded, tested or rolled
+  back, or waiting for a release before it that has not failed; otherwise its log says
+  `skipped: a release is still being installed, <name>` and the hour is skipped. A release that failed and was rolled
+  back counts as at rest. A failed read fails the job, and the window stays closed; see the releases with
+  `flux get helmreleases -n ledger-lab`.
 - **Flux's own pods are outside the memory alert**: their limits are in `infra/flux/flux-values.yaml`, not in the chart.
 
 ### Values and secrets
