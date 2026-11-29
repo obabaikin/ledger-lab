@@ -8,6 +8,8 @@
 # the pointer moved; WAIT=1 also waits until the last release of the chain is ready on the new revision. ONLY_IMAGES=1
 # stops once the commit's images are in the node and moves nothing.
 # The deploy window is off, so the pointer is applied at once; WINDOW=on keeps it (schedules: infra/flux/window.sh).
+# The cluster has no GitHub: Flux tells GitHub nothing of the chain (install.sh, GITHUB=off), so its Kustomization does
+# not wait for the releases; WAIT=1 waits for the chain itself.
 # Which services get the release check is decided against the pointer the cluster runs in full: the one holding the
 # version control reports (infra/flux/deployed-release.sh). While control does not answer, no service is checked.
 # Needs docker, k3d, kubectl, helm, git, curl and python3 on PATH.
@@ -103,7 +105,7 @@ if [ ! -f "$SERVER_PID" ] || ! kill -0 "$(cat "$SERVER_PID")" 2>/dev/null; then
   echo $! >"$SERVER_PID"
 fi
 
-NAMESPACE="$NAMESPACE" WINDOW="${WINDOW:-off}" "$ROOT/infra/flux/install.sh" "$url"
+NAMESPACE="$NAMESPACE" WINDOW="${WINDOW:-off}" GITHUB=off "$ROOT/infra/flux/install.sh" "$url"
 requested=$(date +%s)
 kubectl --namespace "$FLUX_NAMESPACE" annotate --overwrite gitrepository "$POINTER_BRANCH" \
   "reconcile.fluxcd.io/requestedAt=$requested" >/dev/null

@@ -348,6 +348,13 @@ case "$*" in
   cat >>"$APPLIED"
   echo --- >>"$APPLIED"
   ;;
+*"delete --ignore-not-found -f -"*)
+  cat >>"${DELETED:-/dev/null}"
+  echo --- >>"${DELETED:-/dev/null}"
+  ;;
+*" get secret "*)
+  exit "${SECRET_EXIT:-0}"
+  ;;
 esac
 EOF_KUBECTL
 helm_calls="$work/helm-calls"
@@ -398,6 +405,29 @@ check "the chart's alert on a failed job of the window takes both of the window'
 check "the window's jobs run in the namespace where the chart looks for them" \
   "$(grep -c "^  namespace: $flux_namespace\$" "$window")" 5
 check "install.sh gives no right over the whole cluster" "$(grep -c '^kind: ClusterRole' "$applied" || true)" 0
+check "the pointer's Kustomization waits for every release it applies, the whole chain, for 35 minutes" \
+  "$(applied_of Kustomization deploy | grep -o 'wait: true timeout: [0-9a-z]*')" "wait: true timeout: 35m"
+check "the end of the pointer's Kustomization goes to GitHub as a commit status and as a repository_dispatch" \
+  "$(for name in deploy-status deploy-dispatch; do applied_of Provider "$name"; done | grep -o 'type: [a-z]* address: [^ ]* secretRef: {name: [a-z-]*}' | tr '\n' ';')" \
+  "type: github address: $URL secretRef: {name: github-token};type: githubdispatch address: $URL secretRef: {name: github-token};"
+check "both GitHub Alerts take the events of the pointer's Kustomization alone, in Flux's namespace" \
+  "$(for name in deploy-status deploy-dispatch; do applied_of Alert "$name"; done | grep -o "namespace: $flux_namespace .* eventSources: - {kind: Kustomization, name: deploy}" | wc -l | tr -d ' ')" 2
+status=0
+PATH="$installer:$PATH" APPLIED="$work/applied-unsecret.yaml" HELM_CALLS="$helm_calls" SECRET_EXIT=1 \
+  "$HERE/install.sh" "$URL" >"$work/unsecret" 2>&1 || status=$?
+check "without the Secret github-token in Flux's namespace install.sh refuses before Flux is installed" \
+  "$status $(grep -c . "$work/applied-unsecret.yaml" 2>/dev/null || echo 0) $(grep -c 'no Secret github-token in flux-system' "$work/unsecret")" "1 0 1"
+: >"$work/deleted.yaml"
+PATH="$installer:$PATH" APPLIED="$work/applied-off.yaml" DELETED="$work/deleted.yaml" HELM_CALLS="$helm_calls" \
+  SECRET_EXIT=1 GITHUB=off "$HERE/install.sh" "$URL" >/dev/null
+check "GITHUB=off needs no Secret, tells GitHub nothing and leaves the Kustomization without the wait" \
+  "$(grep -c -e 'type: github' -e '^  wait: true$' "$work/applied-off.yaml" || true)" 0
+check "GITHUB=off removes the GitHub Providers and Alerts and nothing else" \
+  "$(sed -n 's/^  name: \(deploy-status\|deploy-dispatch\|deploy-mail\)$/\1/p' "$work/deleted.yaml" | sort | tr '\n' ' ')" \
+  "deploy-dispatch deploy-dispatch deploy-status deploy-status "
+# shellcheck disable=SC2016
+check "infra/k3d/flux.sh, in a cluster without GitHub, installs Flux with GITHUB=off" \
+  "$(grep -c ' GITHUB=off "$ROOT/infra/flux/install.sh"' "$HERE/../k3d/flux.sh")" 1
 check "the chart mails a deploy's good end at the last release of the chain" "$(alertmanager_value lastRelease)" \
   "$(grep '^kind: HelmRelease$' -A2 "$first" | sed -n 's/^  name: //p' | tail -1)"
 minutes_of() { echo "${1%m}"; }
