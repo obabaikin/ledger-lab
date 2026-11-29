@@ -1,21 +1,23 @@
 #!/bin/sh
-# Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the newest commit of main after the one it
-# points at that is ready to deploy: the job ReadyToDeploy of its last e2e run passed, and it has something to deploy
-# (changed.sh, against the pointer's commit). The commits between are passed: the deploy goes from what runs to that
-# commit at once (ADR 0024).
-# The pointer moves only once the chain of the pointer before is through: Flux reports the end of its Kustomization,
-# which waits for every release of the chain, as a commit status on the pointer's commit (infra/flux/notifications.sh),
-# and the pointer stays until that status is success: none yet, pending, or failed (a release was rolled back, or the
-# chain did not end in time) all hold it.
-# A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back from it by hand.
+# Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the newest commit of main after the one that
+# runs on the server that is ready to deploy: the job ReadyToDeploy of its last e2e run passed, and it has something to
+# deploy (changed.sh, against the commit that runs). The commits between are passed: the deploy goes from what runs to
+# that commit at once (ADR 0024). What runs is the pointer holding the site's version (deployed-release.sh); the site
+# that does not answer, or runs a version no pointer holds, leaves the pointer.
+# The order is held by time: Flux starts a chain within :20-:22 UTC only and the chain ends by :55, so a run within
+# :20-:55 writes nothing and asks nothing; ANY_MINUTE=1 lifts that for the operator's run by hand.
+# A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back from it by hand,
+# or its chain failed; the next ready commit after it is the fix.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
 # its images were tagged by its module-tag.sh, whatever main's newest says. Its pointer names the server's values file
 # its changed.sh compares (SERVER_VALUES there), which Flux reads from the commit's tree, after the chart's own and
 # before the Secret's.
-# Usage: REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name> infra/ci/move-pointer.sh, in a clone
-# with the whole history; gh needs GH_TOKEN. Writes nothing but the branch deploy.
+# Usage: SITE_URL=<the site's address> REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name>
+# [ANY_MINUTE=1] infra/ci/move-pointer.sh, in a clone with the whole history; gh needs GH_TOKEN. Writes nothing but the
+# branch deploy.
 set -eu
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 REMOTE="${REMOTE:-origin}"
 MAIN_BRANCH=main
 POINTER_BRANCH=deploy
@@ -29,20 +31,32 @@ NO_JOB=no-job
 # Above any number of e2e runs one commit gets: its push, the nightly ones until the next merge, reruns by hand.
 E2E_RUNS_READ=100
 E2E_JOBS_READ=100
-# The context Flux's commit status of the pointer's Kustomization starts with: kind/name/, then its Provider's id.
-FLUX_STATUS_CONTEXT=kustomization/deploy/
-FLUX_DONE=success
+SITE_TIMEOUT_SECONDS=20
 # changed.sh's exit code for "nothing to deploy".
 NOTHING=3
 CHANGED=infra/ci/changed.sh
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
-# Above the statuses one pointer's commit gets: one per end of its Kustomization.
-STATUSES_READ=100
+# The minutes of the hour, UTC, a chain may be running in: from the window's start (infra/flux/window.sh) to its end.
+CHAIN_MINUTES_FROM=20
+CHAIN_MINUTES_TO=55
 
-if [ $# -ne 0 ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
-  echo "usage: REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
+if [ $# -ne 0 ] || [ -z "${SITE_URL:-}" ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
+  echo "usage: SITE_URL=<address> REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
   exit 2
+fi
+
+minute=$(date -u +%M)
+minute=${minute#0}
+if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -ge "$CHAIN_MINUTES_FROM" ] && [ "$minute" -le "$CHAIN_MINUTES_TO" ]; then
+  printf 'within :%02d-:%02d UTC a chain may be running: the pointer stays\n' "$CHAIN_MINUTES_FROM" "$CHAIN_MINUTES_TO"
+  exit 0
+fi
+
+site=$(curl -sf --max-time "$SITE_TIMEOUT_SECONDS" "$SITE_URL/api/site" | jq -er '.version | strings') || site=""
+if [ -z "$site" ]; then
+  echo "the site does not answer with its version: the pointer stays"
+  exit 0
 fi
 
 git fetch --quiet --prune --tags "$REMOTE"
@@ -56,27 +70,16 @@ previous=$(mktemp)
 release=$(mktemp)
 scripts=$(mktemp -d)
 trap 'rm -rf "$previous" "$release" "$scripts"' EXIT
-# GitHub lists a commit's statuses newest first.
-statuses=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$tip/statuses" -F per_page="$STATUSES_READ") ||
-  { echo "cannot read the statuses of the pointer's commit $tip" >&2; exit 1; }
-chain=$(echo "$statuses" |
-  jq -r --arg context "$FLUX_STATUS_CONTEXT" '[.[] | select(.context | startswith($context))] | first | .state // ""')
-case "$chain" in
-  "$FLUX_DONE") ;;
-  "")
-    echo "Flux has not reported the end of the chain of the pointer's commit $tip yet: the pointer stays"
-    exit 0 ;;
-  *)
-    echo "Flux reports $chain for the chain of the pointer's commit $tip: the pointer stays"
-    exit 0 ;;
-esac
-git show "$tip:$POINTER_FILE" >"$previous"
+if ! "$HERE/../flux/deployed-release.sh" "$site" "$tip" >"$previous" 2>/dev/null; then
+  echo "the site runs $site, which no pointer holds: the pointer stays"
+  exit 0
+fi
 
 # As release.sh writes it.
 pointed_commit() { sed -n 's/^  ref: {commit: "\([0-9a-f]*\)"}$/\1/p'; }
 deployed=$(pointed_commit <"$previous")
 if [ -z "$deployed" ] || ! git rev-list --first-parent "$main" | grep -qxF -- "$deployed"; then
-  echo "the pointer's commit '$deployed' is not a commit of $MAIN_BRANCH: the pointer is moved by hand" >&2
+  echo "the commit that runs, '$deployed', is not a commit of $MAIN_BRANCH: the pointer is moved by hand" >&2
   exit 1
 fi
 
@@ -118,9 +121,15 @@ own_scripts() {
 }
 
 # A merge counts as the one commit main got, not as the commits of its branch. Newest first: the first ready one wins.
+pointer_commit=$(git show "$tip:$POINTER_FILE" | pointed_commit)
 for candidate in $(git rev-list --first-parent "$deployed..$main"); do
+  # The pointer's own commit, not run yet or failed: an older ready commit would take the deploy back.
+  if [ "$candidate" = "$pointer_commit" ]; then
+    echo "$candidate: the pointer is there, and no newer commit is ready: the pointer stays"
+    exit 0
+  fi
   if pointed_before "$candidate"; then
-    echo "$candidate: the pointer was there before and was moved back by hand, passed"
+    echo "$candidate: the pointer was there before, passed"
     continue
   fi
   own_scripts "$candidate" || {

@@ -6,12 +6,9 @@ on:
     workflows: [e2e]
     types: [completed]
     branches: [main]
-  # Flux ended a chain on the server (infra/flux/notifications.sh): the next pointer may go.
-  repository_dispatch:
-    types: [Kustomization/deploy.flux-system]
-  # In case an event was lost.
+  # Hourly, for a commit whose run ended within :20-:55, when move-pointer.sh writes nothing, and for an event lost.
   schedule:
-    - cron: '30 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -32,8 +29,6 @@ jobs:
       # The push to the branch deploy; main takes pull requests only (its ruleset).
       contents: write
       actions: read
-      # Flux's commit status on the pointer's commit.
-      statuses: read
     steps:
       # The whole history, tags and the branch deploy: the commits after the pointer's, their versions, the pointers.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +37,7 @@ jobs:
           fetch-depth: 0
       - name: Move the pointer to the newest commit of main that is ReadyToDeploy
         env:
+          SITE_URL: ${{ vars.DEPLOY_SITE_URL }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]

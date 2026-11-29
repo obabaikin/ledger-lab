@@ -1,13 +1,14 @@
 #!/bin/sh
-# Checks move-pointer.sh on a scratch repository and its clone, with a gh that answers as GitHub's statuses of a commit,
-# its list of e2e runs and a run's jobs: the pointer stays until Flux's commit status on the pointer's commit says its
-# chain is through, and fails when GitHub does not answer; it goes to the newest commit of main after the pointer's
-# whose job ReadyToDeploy of its last e2e run passed and that has something to deploy, passing newer commits whose
-# ReadyToDeploy has not passed, has not finished or is missing, a merge counting as one commit; a commit the pointer was
-# at before is not pointed at again; a commit's pointer is written by that commit's own scripts and names the server's
-# values file after the chart's, and a commit that changes that file alone gets a pointer that checks every service;
-# and the workflow starts the script when ReadyToDeploy finished on main, when Flux ended a chain, by the hour and by
-# hand.
+# Checks move-pointer.sh on a scratch repository and its clone, with a curl that answers as the site, a gh that answers
+# as GitHub's list of e2e runs and a run's jobs, and a date that answers for the clock: a run within :20-:55 UTC leaves
+# the pointer and asks nothing, unless ANY_MINUTE=1; the commit that runs is the pointer holding the site's version, and
+# a site that does not answer or runs a version no pointer holds leaves the pointer; the pointer goes to the newest
+# commit of main after the one that runs whose job ReadyToDeploy of its last e2e run passed and that has something to
+# deploy against it, passing newer commits whose ReadyToDeploy has not passed, has not finished or is missing, a merge
+# counting as one commit; a commit the pointer was at before is not pointed at again; a commit's pointer is written by
+# that commit's own scripts and names the server's values file after the chart's, and a commit that changes that file
+# alone gets a pointer that checks every service; and the workflow starts the script when ReadyToDeploy finished on
+# main, by the hour and by hand.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,8 +19,9 @@ WORKFLOW="$HERE/../../.github/workflows/deploy-pointer.yml"
 OWN_SCRIPTS="infra/ci/changed.sh infra/ci/module-tag.sh infra/flux/release.sh"
 URL=http://git.example.invalid/ledger-lab.git
 SERVER_VALUES=infra/server/values.yaml
-# As Flux's github Provider names its status: kind/name/the Provider's id.
-FLUX_CONTEXT=kustomization/deploy/0c9c2e41
+SITE=http://site.example.invalid
+# A minute the pointer may move in, for the checks that are not about the minute.
+FREE_MINUTE=5
 failures=0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -39,8 +41,23 @@ tools="$work/tools"
 runs="$work/runs"
 calls="$work/calls"
 mkdir -p "$tools" "$runs"
-# Answers with the statuses written for the commit asked about, the runs written for the commit asked about, or the
-# jobs written for the run asked about; MEANWHILE is what happens while the script asks.
+cat >"$tools/curl" <<'EOF'
+#!/bin/sh
+echo "curl $*" >>"$CALLS"
+[ -n "${SITE_ANSWER:-}" ] || exit 22
+printf '%s' "$SITE_ANSWER"
+EOF
+# The minute of the hour is MINUTE's; any other date is the system's.
+cat >"$tools/date" <<EOF
+#!/bin/sh
+if [ "\$*" = "-u +%M" ]; then
+  echo "\$MINUTE"
+else
+  exec $(command -v date) "\$@"
+fi
+EOF
+# Answers with the runs written for the commit asked about, or the jobs written for the run asked about; MEANWHILE is
+# what happens while the script asks.
 cat >"$tools/gh" <<'EOF'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
@@ -48,17 +65,13 @@ echo "gh $*" >>"$CALLS"
 [ -z "${GH_FAILS:-}" ] || exit 1
 case "$*" in *head_sha=*) [ -z "${RUNS_FAIL:-}" ] || exit 1 ;; esac
 commit=""
-statuses=""
 for argument in "$@"; do
   case "$argument" in
     head_sha=*) commit="${argument#head_sha=}" ;;
-    repos/*/commits/*/statuses) statuses="${argument%/statuses}"; statuses="${statuses##*/}" ;;
     repos/*/actions/runs/*/jobs) run="${argument%/jobs}"; run="${run##*/}" ;;
   esac
 done
-if [ -n "$statuses" ]; then
-  if [ -f "$RUNS/statuses-$statuses" ]; then cat "$RUNS/statuses-$statuses"; else echo '[]'; fi
-elif [ -z "$commit" ]; then
+if [ -z "$commit" ]; then
   if [ -f "$RUNS/jobs-$run" ]; then cat "$RUNS/jobs-$run"; else echo '{"total_count": 0, "jobs": []}'; fi
 elif [ -f "$RUNS/$commit" ]; then
   cat "$RUNS/$commit"
@@ -66,20 +79,11 @@ else
   echo '{"total_count": 0, "workflow_runs": []}'
 fi
 EOF
-chmod +x "$tools/gh"
+chmod +x "$tools/curl" "$tools/gh" "$tools/date"
 
-# The statuses of a commit, newest first: statuses <commit> <context>=<state> ...
-statuses() {
-  commit="$1"
-  shift
-  list=""
-  for status in "$@"; do
-    list="$list${list:+, }{\"context\": \"${status%%=*}\", \"state\": \"${status#*=}\"}"
-  done
-  echo "[$list]" >"$runs/statuses-$commit"
-}
-# Flux reports the chain of the deploy branch's tip through.
-chain_done() { statuses "$(tip)" "$FLUX_CONTEXT=success"; }
+# The site runs the version of the deploy branch's tip: its chain is through.
+chain_done() { site_version=$(git show refs/heads/deploy:release.yaml | sed -n 's/^    version: "\(.*\)"$/\1/p' | head -n 1); }
+site_version=none
 
 # The e2e runs of a commit, as GitHub lists them, in the order given, and the jobs of each:
 # e2e_runs <commit> <ReadyToDeploy>@<started>[@<created>] ...; a run that was not rerun was created when it started.
@@ -140,13 +144,16 @@ point() {
 }
 tip() { git rev-parse --verify --quiet refs/heads/deploy || echo none; }
 pointed() { git show refs/heads/deploy:release.yaml | sed -n 's/^  ref: {commit: "\(.*\)"}$/\1/p'; }
-# Runs the script in the clone; the arguments are the environment of the run. Leaves the exit code in $status and the
-# output in $work/output.
+# Runs the script in the clone at a minute it may move in, the site answering with $site_version; the arguments are the
+# environment of the run. Leaves the exit code in $status and the output in $work/output. An ANY_MINUTE of the caller's
+# does not reach it.
 move() {
   status=0
   : >"$calls"
-  (cd "$clone" && env PATH="$tools:$PATH" CALLS="$calls" RUNS="$runs" REPOSITORY_URL="$URL" \
-    GITHUB_REPOSITORY=owner/bank "$@" "$SCRIPT") >"$work/output" 2>&1 || status=$?
+  (cd "$clone" && env PATH="$tools:$PATH" CALLS="$calls" RUNS="$runs" SITE_URL="$SITE" REPOSITORY_URL="$URL" \
+    GITHUB_REPOSITORY=owner/bank MINUTE="$FREE_MINUTE" ANY_MINUTE= \
+    SITE_ANSWER="{\"turnstileSiteKey\": null, \"version\": \"$site_version\"}" "$@" "$SCRIPT") \
+    >"$work/output" 2>&1 || status=$?
 }
 stays() {
   check "$1" "$status $(tip)" "0 $before"
@@ -174,36 +181,37 @@ point "$base"
 git show refs/heads/deploy:release.yaml >"$work/base.yaml"
 before=$(tip)
 
+passed "$gateway"
 move
-stays "before Flux reports the end of the pointer's chain, the pointer stays"
-check "and the run says Flux has not reported it" "$(last_line)" \
-  "Flux has not reported the end of the chain of the pointer's commit $before yet: the pointer stays"
-check "and no e2e run is asked about then" "$(grep -c 'actions' "$calls" || true)" 0
-check "the statuses asked about are those of the pointer's commit on the deploy branch" "$(grep '^gh ' "$calls")" \
-  "gh api --method GET repos/owner/bank/commits/$before/statuses -F per_page=100"
-statuses "$before" "$FLUX_CONTEXT=pending"
-move
-stays "while Flux's status of the pointer's chain is pending, the pointer stays"
-statuses "$before" "$FLUX_CONTEXT=failure" "$FLUX_CONTEXT=success"
-move
-stays "a chain Flux reported done and then failed, newest first, holds the pointer"
-check "and the run says what Flux reports" "$(last_line)" \
-  "Flux reports failure for the chain of the pointer's commit $before: the pointer stays"
-statuses "$before" "ci/other=success"
-move
-stays "another status than Flux's is not the end of the chain"
-statuses "$before" "kustomization/other/0c9c2e41=success"
-move
-stays "Flux's status of another Kustomization is not the end of the pointer's chain"
-statuses "$before" "$FLUX_CONTEXT=error"
-move
-stays "a chain Flux reports in error holds the pointer"
+stays "a site that runs a version no pointer holds leaves the pointer where it is"
+check "and the run says so, asking GitHub nothing" "$(last_line) $(grep -c '^gh ' "$calls" || true)" \
+  "the site runs none, which no pointer holds: the pointer stays 0"
 chain_done
+move SITE_ANSWER=
+stays "a site that does not answer leaves the pointer where it is"
+move SITE_ANSWER='{"turnstileSiteKey": null}'
+stays "a site that answers without a version leaves the pointer where it is"
+check "the site is asked for its version at /api/site" "$(grep -c "^curl .* $SITE/api/site\$" "$calls")" 1
+for minute in 20 30 55; do
+  move MINUTE="$minute"
+  stays "a run at :$minute, within :20-:55 UTC, leaves the pointer"
+done
+check "and says a chain may be running, asking neither the site nor GitHub" \
+  "$(last_line) $(grep -c '^\(curl\|gh\) ' "$calls" || true)" \
+  "within :20-:55 UTC a chain may be running: the pointer stays 0"
+move MINUTE=30 ANY_MINUTE=1
+check "with ANY_MINUTE=1 the pointer moves at :30 too" "$status $(pointed)" "0 $gateway"
+git update-ref refs/heads/deploy "$before"
+for minute in 19 56 00 09; do
+  move MINUTE="$minute"
+  check "a run at :$minute, outside :20-:55 UTC, moves the pointer" "$status $(pointed)" "0 $gateway"
+  git update-ref refs/heads/deploy "$before"
+done
 move GH_FAILS=1
-check "an answer GitHub does not give about the statuses fails the run and leaves the pointer" \
+check "an answer GitHub does not give fails the run and leaves the pointer" \
   "$([ "$status" -ne 0 ] && echo failed || echo ended) $(tip)" "failed $before"
 move
-check "once Flux reports the pointer's chain done, the pointer moves" "$status $(pointed)" "0 $gateway"
+check "once the site runs the pointer's version, the pointer moves" "$status $(pointed)" "0 $gateway"
 git update-ref refs/heads/deploy "$before"
 
 failed "$gateway"
@@ -286,7 +294,7 @@ check "a newer commit that is not ready is passed" \
   "$(grep -c "^$later_docs: ReadyToDeploy failure, passed$" "$work/output")" 1
 check "the commits older than the one chosen are not asked about" "$(grep -c -e "$both" -e "$gateway" "$calls" || true)" 0
 PREVIOUS_RELEASE="$work/base.yaml" "$RELEASE" "$third" "$URL" "$SERVER_VALUES" >"$work/expected.yaml"
-check "the pointer is the commit's release.yaml, its checks decided against the pointer whose chain Flux reported done" \
+check "the pointer is the commit's release.yaml, its checks decided against the pointer holding the site's version" \
   "$(git show refs/heads/deploy:release.yaml | cmp -s - "$work/expected.yaml" && echo same || echo differs)" same
 check "every release of the pointer reads the server's values file after the chart's, then the Secret" \
   "$(git show refs/heads/deploy:release.yaml | tr '\n' '|' |
@@ -302,7 +310,16 @@ git show refs/heads/deploy:release.yaml >"$work/third.yaml"
 
 before=$(tip)
 move
-stays "until Flux reports the new pointer's chain done, the pointer stays, though the commit before is done"
+stays "while the site runs the version before, a ready commit older than the pointer's does not take the pointer back"
+check "and the run says the pointer is at the newest ready commit" "$(last_line)" \
+  "$third: the pointer is there, and no newer commit is ready: the pointer stays"
+passed "$later_docs"
+move
+check "a ready commit newer than the pointer's goes, compared with what runs, not with the pointer" \
+  "$status $(pointed) $(git show refs/heads/deploy:release.yaml | grep -c '^    releaseCheck: {enabled: true}$')" \
+  "0 $later_docs 3"
+failed "$later_docs"
+git update-ref refs/heads/deploy "$before"
 chain_done
 move
 stays "with nothing ready after the pointer's commit, the pointer stays"
@@ -316,7 +333,7 @@ move
 check "a commit the pointer was at before is not pointed at again: after a move back by hand the newest other one is" \
   "$status $(pointed)" "0 $both"
 check "the run says it passed that commit" \
-  "$(grep -c "^$third: the pointer was there before and was moved back by hand, passed$" "$work/output")" 1
+  "$(grep -c "^$third: the pointer was there before, passed$" "$work/output")" 1
 check "and no e2e run is asked about for it" "$(grep -c "$third" "$calls" || true)" 0
 point "$third" "$work/third.yaml"
 chain_done
@@ -392,18 +409,15 @@ status=0
   >/dev/null 2>&1 || status=$?
 check "a call without the repository's URL is refused" "$status $(tip)" "2 $by_hand"
 
-check "the workflow starts a run when ReadyToDeploy finished on main, when Flux ended a chain, by the hour and by hand" \
+check "the workflow starts a run when ReadyToDeploy finished on main, by the hour and by hand" \
   "$(sed -n '/^on:$/,/^$/p' "$WORKFLOW" | grep -E '^  [a-z_]+:' | tr -d ' \n')" \
-  "workflow_run:repository_dispatch:schedule:workflow_dispatch:"
+  "workflow_run:schedule:workflow_dispatch:"
 check "the finished run it starts on is e2e's, which ends with ReadyToDeploy, on main" \
   "$(sed -n '/^  workflow_run:$/,/^  [a-z_]*:$/p' "$WORKFLOW" | grep -E '^    ' | tr -s ' ' | tr '\n' ';')" \
   " workflows: [e2e]; types: [completed]; branches: [main];"
-check "the event from Flux it starts on is the one Flux's githubdispatch sends for the pointer's Kustomization" \
-  "$(sed -n '/^  repository_dispatch:$/,/^  [a-z_]*:$/s/^    types: //p' "$WORKFLOW")" \
-  "[Kustomization/deploy.flux-system]"
-check "the hourly run is the fallback for an event that was lost" \
-  "$(sed -n '/^  schedule:$/,/^  [a-z_]*:$/s/^    - cron: //p' "$WORKFLOW")" "'30 * * * *'"
-check "the job may read the commit statuses Flux writes" "$(grep -c '^      statuses: read$' "$WORKFLOW")" 1
+check "the hourly run is at :00, outside :20-:55" \
+  "$(sed -n '/^  schedule:$/,/^  [a-z_]*:$/s/^    - cron: //p' "$WORKFLOW")" "'0 * * * *'"
+check "the job gets the site's address" "$(grep -cF "SITE_URL: \${{ vars.DEPLOY_SITE_URL }}" "$WORKFLOW")" 1
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"
