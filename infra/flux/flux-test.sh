@@ -3,7 +3,8 @@
 # the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
 # given differs from the pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
 # digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
-# pointer's Kustomization and listing Kustomizations, fail when the Kustomization is not left as they were to leave it,
+# pointer's Kustomization and listing Kustomizations, the opening one only once the last period that is over has its
+# verdict and failing when it cannot read the periods, fail when the Kustomization is not left as they were to leave it,
 # do not both start after a time without the node, and end, the opening one without waiting for a reconciliation,
 # before the job of the other kind is due; and notifications.sh: every event of the releases, the good ends too, goes
 # to the chart's Alertmanager, which takes the chain's last release for a deploy's end and keeps a failure until its
@@ -191,12 +192,12 @@ cd "$HERE/../.."
 window="$work/window.yaml"
 "$HERE/window.sh" >"$window"
 schedule_of() { object_of "$1" "$2" | grep -E '^  schedule:|^ +flux |^ +kubectl .* patch ' | sed 's/^ *//' | tr '\n' ' '; }
-check "the window opens at ten past every hour by removing the pointer's pause" \
+check "the window opens at twenty past every hour by removing the pointer's pause" \
   "$(schedule_of "$window" deploy-window-open)" \
-  'schedule: "10 * * * *" kubectl --namespace flux-system patch kustomization deploy --type merge \ '
-check "the window closes at twenty past every hour by suspending the pointer" \
+  'schedule: "20 * * * *" kubectl --namespace flux-system patch kustomization deploy --type merge \ '
+check "the window closes at twenty-five past every hour by suspending the pointer" \
   "$(schedule_of "$window" deploy-window-close)" \
-  'schedule: "20 * * * *" flux suspend kustomization deploy --namespace flux-system '
+  'schedule: "25 * * * *" flux suspend kustomization deploy --namespace flux-system '
 
 minute_of() { object_of "$window" "$1" | sed -n 's/^  schedule: "\([0-9]*\) .*/\1/p'; }
 deadline_of() { object_of "$window" "$1" | sed -n 's/^  startingDeadlineSeconds: //p'; }
@@ -233,13 +234,21 @@ case " $* " in *" get "*) ;; *) exit 0 ;; esac
 printf '%s' "$SUSPEND_STATE"
 exit "$KUBECTL_EXIT"
 EOF
-chmod +x "$tools/flux" "$tools/kubectl"
+# Answers as control's list of periods with PERIODS, or fails when WGET_EXIT is not 0.
+cat >"$tools/wget" <<'EOF'
+#!/bin/sh
+echo "wget $*" >>"$CALLS"
+[ "${WGET_EXIT:-0}" -eq 0 ] || exit "$WGET_EXIT"
+printf '%s' "$PERIODS"
+EOF
+chmod +x "$tools/flux" "$tools/kubectl" "$tools/wget"
+RECONCILED='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"RECONCILED","verdict":"BALANCED","failure":null}]}'
 script_of() {
   object_of "$window" "$1" | awk '/^ +- \|$/ { on = 1; next } /^ +securityContext:$/ { on = 0 } on' | sed 's/^ *//'
 }
 job_ends() {
-  if CALLS="$work/calls" SUSPEND_STATE="$2" KUBECTL_EXIT="${3:-0}" PATH="$tools:$PATH" \
-      sh -euc "$(script_of "$1")" 2>/dev/null; then
+  if CALLS="$work/calls" SUSPEND_STATE="$2" KUBECTL_EXIT="${3:-0}" PERIODS="${PERIODS-$RECONCILED}" PATH="$tools:$PATH" \
+      sh -euc "$(script_of "$1")" >/dev/null 2>&1; then
     echo ended
   else
     echo failed
@@ -257,10 +266,34 @@ check "the opening job fails when the pointer is still suspended after the patch
   "$(job_ends deploy-window-open true)" failed
 check "a job that cannot read the pointer's state fails" "$(job_ends deploy-window-open false 1)" failed
 check "the jobs change the pause, then read the state, of the pointer alone" \
-  "$(sort -u "$work/calls" | tr '\n' ';')" \
+  "$(grep -v '^wget ' "$work/calls" | sort -u | tr '\n' ';')" \
   "--namespace flux-system get kustomization deploy -o jsonpath={.spec.suspend};\
 --namespace flux-system patch kustomization deploy --type merge --patch {\"spec\":{\"suspend\":false}};\
 suspend kustomization deploy --namespace flux-system;"
+# The opening job's run: <ended or failed> <opened if it removed the pause, else closed> <its last line>.
+opening() {
+  : >"$work/calls"
+  result=$(job_ends deploy-window-open false)
+  if grep -q ' patch ' "$work/calls"; then patched=opened; else patched=closed; fi
+  output=$(CALLS=/dev/null SUSPEND_STATE=false KUBECTL_EXIT=0 PERIODS="${PERIODS-$RECONCILED}" PATH="$tools:$PATH" \
+    sh -euc "$(script_of deploy-window-open)" 2>&1 | grep -v '^--' | tail -n 1 || true)
+  echo "$result $patched $output"
+}
+check "with a verdict for the last period that is over, the window opens at :20" \
+  "$(opening)" "ended opened the last period that is over has its verdict: the window opens"
+check "the opening job asks control's API for the last period that is over, in the bank's namespace, on control's port" \
+  "$(grep '^wget ' "$work/calls")" \
+  "wget -q -T 20 -O - http://control.ledger-lab:$(sed -n '/^  control:$/,/^  [a-z]/s/^    port: //p' "$HERE/../helm/ledger-lab/values.yaml")/api/bank/periods?limit=1"
+check "without a verdict for the last period, the window stays closed this hour and the job says so" \
+  "$(PERIODS='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"DRAINING","verdict":null,"failure":null}]}' opening)" \
+  "ended closed skipped: no verdict for the last period that is over: the window stays closed this hour"
+check "with no period over yet, the window stays closed" \
+  "$(PERIODS='{"periods":[]}' opening | cut -d' ' -f1,2)" "ended closed"
+check "a check that cannot read the periods fails the job and leaves the window closed" \
+  "$(WGET_EXIT=1 opening)" "failed closed cannot read the periods from control: the window stays closed"
+status=0
+CHART_VALUES=/dev/null "$HERE/window.sh" >/dev/null 2>&1 || status=$?
+check "values without control's port give no window" "$status" 1
 check "both jobs run their script with a shell that stops at the first failure" \
   "$(grep -c '^ *command: \[sh, -euc\]$' "$window")" 2
 check "both jobs keep UTC" "$(grep -c '^  timeZone: Etc/UTC$' "$window")" 2

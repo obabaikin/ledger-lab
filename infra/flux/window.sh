@@ -1,12 +1,19 @@
 #!/bin/sh
-# The deploy window: the hours' minutes in which a new pointer may start a deploy. Outside it the Kustomization that
-# applies the pointer is suspended; a chain of releases that has started is not held by it and runs to its end.
+# The deploy window: the hours' minutes in which a new pointer may start a deploy, :20-:25 UTC, after the closing of
+# the hour's period has ended (ADR 0024). Outside it the Kustomization that applies the pointer is suspended; a chain of
+# releases that has started is not held by it and runs to its end.
+# The window opens only when the last period that is over has its verdict (control's /api/bank/periods); otherwise
+# the hour is skipped, and the job's log says so. A job that cannot read the periods fails and leaves the window closed.
 # Prints the manifest of the two CronJobs that open and close the window and of their rights; install.sh applies it.
+# NAMESPACE is the bank's; CHART_VALUES names the chart's values file, whose services.control.port is control's port.
 # WINDOW_OPENS and WINDOW_CLOSES take the place of the two schedules (cron, UTC); moved schedules need
 # WINDOW_START_DEADLINE_SECONDS and WINDOW_ACTIVE_DEADLINE_SECONDS that together stay below the window's length and
 # below the time it stays closed.
 set -eu
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
+NAMESPACE="${NAMESPACE:-ledger-lab}"
+CHART_VALUES="${CHART_VALUES:-$HERE/../helm/ledger-lab/values.yaml}"
 FLUX_NAMESPACE=flux-system
 POINTER=deploy
 # The CLI of the Flux that install.sh puts in the cluster: the app version of its FLUX_CHART_VERSION, 2.10.0 for the
@@ -14,21 +21,43 @@ POINTER=deploy
 FLUX_CLI_IMAGE=ghcr.io/fluxcd/flux-cli:v2.10.0@sha256:1a5178b1770052d6e88ab1c7c8434c5ac9bca8a8ab984dcaf6b9df31814ce9f2
 MEMORY=64Mi
 ACCOUNT=deploy-window
-OPENS="${WINDOW_OPENS:-10 * * * *}"
-CLOSES="${WINDOW_CLOSES:-20 * * * *}"
+OPENS="${WINDOW_OPENS:-20 * * * *}"
+CLOSES="${WINDOW_CLOSES:-25 * * * *}"
 # A run missed for longer, as after the node was down, is skipped. Shorter than the window and than the time it stays
 # closed, so of the two missed runs at most one starts and the Kustomization is left as the later schedule says.
-START_DEADLINE_SECONDS="${WINDOW_START_DEADLINE_SECONDS:-300}"
+START_DEADLINE_SECONDS="${WINDOW_START_DEADLINE_SECONDS:-60}"
 # A job, its retries included, ends this long after it was created, also when its pod never started, as while the
 # image is pulled. With the start deadline it stays below the window and the time it stays closed, so a late job
 # never acts after the job of the other kind; the spare minute holds the 30 s a stopped pod is given to end.
-ACTIVE_DEADLINE_SECONDS="${WINDOW_ACTIVE_DEADLINE_SECONDS:-240}"
+ACTIVE_DEADLINE_SECONDS="${WINDOW_ACTIVE_DEADLINE_SECONDS:-180}"
 SUSPENDED=true
 RESUMED=false
 # flux resume waits for the reconciliation, 5 minutes by default, and fails when the wait runs out; its retry then
 # opened a window that had closed meanwhile. The patch removes the pause and returns.
 RESUME="kubectl --namespace $FLUX_NAMESPACE patch kustomization $POINTER --type merge \\
                     --patch '{\"spec\":{\"suspend\":$RESUMED}}'"
+PERIODS_READ_SECONDS=20
+# The newest period that is over, alone.
+PERIODS_LIMIT=1
+
+port=$(sed -n '/^services:$/,/^[a-z]/p' "$CHART_VALUES" | sed -n '/^  control:$/,/^  [a-z]/s/^    port: \([0-9]*\)$/\1/p')
+if [ -z "$port" ]; then
+  echo "no services.control.port in $CHART_VALUES" >&2
+  exit 1
+fi
+PERIODS_URL="http://control.$NAMESPACE:$port/api/bank/periods?limit=$PERIODS_LIMIT"
+# A period with a verdict has "verdict" set; before its reconciliation, and for a failed one, it is null.
+VERDICT_GIVEN='"verdict":"[A-Z_]+"'
+OPEN_IF_VERDICT="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL') || {
+                    echo 'cannot read the periods from control: the window stays closed' >&2
+                    exit 1
+                  }
+                  if ! echo \"\$periods\" | grep -qE '$VERDICT_GIVEN'; then
+                    echo 'skipped: no verdict for the last period that is over: the window stays closed this hour'
+                    exit 0
+                  fi
+                  echo 'the last period that is over has its verdict: the window opens'
+                  $RESUME"
 SUSPEND="flux suspend kustomization $POINTER --namespace $FLUX_NAMESPACE"
 
 cat <<EOF
@@ -118,5 +147,5 @@ spec:
                 limits: {memory: $MEMORY}
 EOF
 }
-window_job open "$OPENS" "$RESUME" "$RESUMED"
+window_job open "$OPENS" "$OPEN_IF_VERDICT" "$RESUMED"
 window_job close "$CLOSES" "$SUSPEND" "$SUSPENDED"

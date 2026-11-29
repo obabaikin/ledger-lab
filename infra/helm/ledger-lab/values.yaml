@@ -178,7 +178,7 @@ alerts:
     # MemAvailable of the node: the limits together exceed the server while the gateway is replaced.
     nodeAvailableMiB: 300
   deploy:
-    # A deploy starts in the window from :10 to :20 (infra/flux/window.sh); one still running from this minute of the
+    # A deploy starts in the window from :20 to :25 (infra/flux/window.sh); one still running from this minute of the
     # hour on is an alert.
     deadlineMinute: 55
     # A deploy is running while helm-controller's worker was busy for more than busyShare of the last busyWindow: an

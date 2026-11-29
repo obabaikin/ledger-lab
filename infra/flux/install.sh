@@ -120,9 +120,9 @@ EOF
 NAMESPACE="$NAMESPACE" "$HERE/notifications.sh" | kubectl apply -f -
 
 if [ "$WINDOW" = "$WINDOW_OFF" ]; then
-  "$HERE/window.sh" | kubectl delete --ignore-not-found -f - >/dev/null
+  NAMESPACE="$NAMESPACE" "$HERE/window.sh" | kubectl delete --ignore-not-found -f - >/dev/null
   # The window may have been closed when its jobs went.
   kubectl --namespace "$FLUX_NAMESPACE" patch kustomization "$POINTER_BRANCH" --type merge -p '{"spec":{"suspend":false}}' >/dev/null
 else
-  "$HERE/window.sh" | kubectl apply -f -
+  NAMESPACE="$NAMESPACE" "$HERE/window.sh" | kubectl apply -f -
 fi
