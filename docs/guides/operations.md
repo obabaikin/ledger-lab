@@ -129,8 +129,8 @@ The hour of a deploy (UTC):
 | Minute | What happens |
 |---|---|
 | :56-:19 | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the one that runs (the pointer holding the site's version) whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the one that runs (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed) |
-| :00 | CI's hourly run of `deploy pointer` |
 | :00-:15 | control closes the hour's period and gives its verdict |
+| :05, :12 | CI's scheduled runs of `deploy pointer`, two tries before the window |
 | :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`) and every HelmRelease of the bank is at rest (a failed and rolled back one counts): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :22 | the window closes; a chain that has started runs to its end |
 | :20-:55 | the pointer is not written: a chain may be running |
@@ -233,11 +233,11 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
 - **Not within :20-:55**, by hand either: a chain may be running. A pointer pushed outside the window waits for
   minute 20.
 - **CI's job** (`.github/workflows/deploy-pointer.yml`) runs only when the repository variable `DEPLOY_SITE_URL` is
-  set. It starts when `ReadyToDeploy` finished on main, every hour at :00, and by hand. Within :20-:55 UTC it writes
-  nothing and says `within :20-:55 UTC a chain may be running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run
-  of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
+  set. It starts when `ReadyToDeploy` finished on main, at :05 and :12 of every hour, and by hand. Within :20-:55
+  UTC, also when it reaches :20 while it decides, it writes nothing and says `within :20-:55 UTC a chain may be
+  running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
   pointer; while no commit newer than the pointer's is ready, the pointer stays.
-- **The commit's last run of `e2e.yml` counts**, pushed, nightly or by hand, a rerun by the time it started: the
+- **The commit's last run of `e2e.yml` on main counts**, pushed, nightly or by hand, a rerun by the time it started: the
   pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
   says for each newer commit why it passed it: no run or `ReadyToDeploy` not finished yet ("has not finished"),
   `ReadyToDeploy` failed or cancelled ("ReadyToDeploy failure"), or a run from before that job. A red nightly run

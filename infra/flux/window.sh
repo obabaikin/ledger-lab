@@ -56,13 +56,15 @@ PERIODS_URL="http://control.$NAMESPACE:$port/api/bank/periods?limit=$PERIODS_LIM
 CLOSING_ENDED='"state":"(RECONCILED|FAILED)"'
 # Per HelmRelease of the bank: name;generation;observedGeneration;Ready;Ready's reason;Reconciling. helm-controller
 # keeps Reconciling True while it installs, upgrades, tests or rolls back, and also while a release waits for the one
-# before it (Ready False, DependencyNotReady); a failure whose rollback has ended leaves Ready False without Reconciling.
+# before it (Ready False, DependencyNotReady), whose observedGeneration then stays below its generation; a failure whose
+# rollback has ended leaves Ready False without Reconciling.
 RELEASE_FIELDS='{range .items[*]}{.metadata.name};{.metadata.generation};{.status.observedGeneration};{.status.conditions[?(@.type=="Ready")].status};{.status.conditions[?(@.type=="Ready")].reason};{.status.conditions[?(@.type=="Reconciling")].status}{"\n"}{end}'
 WAITING="\$5 == \"DependencyNotReady\""
 FAILED_AT_REST="\$2 == \$3 && \$4 == \"False\" && !($WAITING) && \$6 != \"True\""
-# Busy: a spec the controller has not taken yet, a release at work, or one waiting for a release before it that has
-# not failed, as in the seconds between two releases of a chain.
-BUSY="\$1 != \"\" && (\$2 != \$3 || ($WAITING ? failed == \"\" : \$6 == \"True\"))"
+# Busy: a release waiting for one before it while none has failed, as in the seconds between two releases of a chain;
+# or one not waiting with a spec the controller has not taken yet or at work. A waiting release's generations differ,
+# so they are not read for it.
+BUSY="\$1 != \"\" && ($WAITING ? failed == \"\" : (\$2 != \$3 || \$6 == \"True\"))"
 OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL') || {
                     echo 'cannot read the periods from control: the window stays closed' >&2
                     exit 1

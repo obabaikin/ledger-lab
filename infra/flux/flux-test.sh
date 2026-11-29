@@ -317,13 +317,23 @@ check "while a release's new spec is not yet taken by the controller, the window
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
 check "while a release waits for one before it that is at work, the window stays closed" \
   "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
-    -e 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
+    -e 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
 check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening)" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+# As helm-controller left them on k3d after reporting's upgrade failed and was rolled back, the pointer having changed
+# the spec of all six: the releases that wait keep their observedGeneration below their generation.
+ROLLED_BACK='platform;9;9;True;UpgradeSucceeded;
+reporting;9;9;False;RollbackSucceeded;
+ledger;9;8;False;DependencyNotReady;True
+gateway;11;10;False;DependencyNotReady;True
+generator;9;8;False;DependencyNotReady;True
+control;9;8;False;DependencyNotReady;True'
 check "a release that failed and was rolled back is at rest, with the ones waiting for it: the window opens" \
-  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;False;UpgradeFailed;\\n/' \
-    -e 's/^\(gateway\|generator\|control\);.*/\1;3;3;False;DependencyNotReady;True\\n/')" opening)" "$opened"
+  "$(RELEASES="$ROLLED_BACK" opening)" "$opened"
+check "while the releases' source cannot be read, the window stays closed this hour and the job names the release" \
+  "$(RELEASES="$(echo "$AT_REST" | sed 's/^platform;.*/platform;8;8;False;SourceNotReady;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, platform: the window stays closed this hour"
 check "with no release of the bank yet, as before the first install, the window opens" "$(RELEASES='' opening)" "$opened"
 check "a check that cannot read the releases fails the job and leaves the window closed" \
   "$(RELEASES_EXIT=1 opening)" "failed closed cannot read the releases of the bank: the window stays closed"
@@ -362,28 +372,6 @@ sed 's/^  port: [0-9]*$/  port: 9999/' "$CHART_VALUES" >"$work/values.yaml"
 check "the port is the one of the chart's values, whatever it is" \
   "$(CHART_VALUES="$work/values.yaml" "$HERE/notifications.sh" | sed -n 's/^  address: //p')" \
   "http://alertmanager.ledger-lab:9999/api/v2/alerts/"
-opened='ended opened the last period that is over has finished closing and the releases are at rest: the window opens'
-check "with every release of the bank at rest, the window opens" "$(RELEASES="$AT_REST" opening)" "$opened"
-check "the opening job reads the HelmReleases in the bank's namespace" \
-  "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls")" 1
-check "while a release is being upgraded, the window stays closed this hour and the job names it" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')" opening)" \
-  "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
-check "while a release's new spec is not yet taken by the controller, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
-  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
-check "while a release waits for one before it that is at work, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
-    -e 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
-check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;3;False;DependencyNotReady;True\\n/')" opening)" \
-  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
-check "a release that failed and was rolled back is at rest, with the ones waiting for it: the window opens" \
-  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;False;UpgradeFailed;\\n/' \
-    -e 's/^\(gateway\|generator\|control\);.*/\1;3;3;False;DependencyNotReady;True\\n/')" opening)" "$opened"
-check "with no release of the bank yet, as before the first install, the window opens" "$(RELEASES='' opening)" "$opened"
-check "a check that cannot read the releases fails the job and leaves the window closed" \
-  "$(RELEASES_EXIT=1 opening)" "failed closed cannot read the releases of the bank: the window stays closed"
 status=0
 CHART_VALUES=/dev/null "$HERE/notifications.sh" >/dev/null 2>&1 || status=$?
 check "values without Alertmanager's port give no manifest" "$status" 1

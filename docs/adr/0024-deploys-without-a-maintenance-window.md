@@ -55,11 +55,12 @@ the pointer's is ready the pointer stays, so an older ready one never takes it b
 branch `deploy`; `main` takes pull requests only.
 
 - **The order is held by time.** A chain starts within :20-:22 (below) and is to end by :55, so the pointer writes
-  nothing within :20-:55: a run then ends with "a chain may be running" and asks nothing. Outside those minutes the
-  site's version tells what the last chain left. `ANY_MINUTE=1` lifts the minutes for the operator's run by hand.
-- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is), a run every
-  hour at :00, for a commit whose `ReadyToDeploy` finished within :20-:55 and for a lost event, and the operator by
-  hand.
+  nothing within :20-:55: a run then ends with "a chain may be running" and asks nothing, and a run that reaches :20
+  while it decides does not push. Outside those minutes the site's version tells what the last chain left.
+  `ANY_MINUTE=1` lifts the minutes for the operator's run by hand.
+- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is), runs at :05
+  and :12 of every hour, two tries before the window, for a commit whose `ReadyToDeploy` finished within :20-:55 and
+  for a lost event, and the operator by hand.
 
 **A deploy starts between minute 20 and 22 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
 over 7 days on the server (167 periods) every verdict came 15.0 minutes after the period's end, median, p90 and
@@ -149,7 +150,7 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 - **The order rests on the clock.** A chain that runs past :55 is not seen by the pointer, which may then write a new
   one; it is applied at the next :20, and the alert at :55 has told the operator.
 - **A pointer moved right after :55 waits for the next :20**, up to 25 minutes, and a merge whose `ReadyToDeploy`
-  finished within :20-:55 waits for the run at :00.
+  finished within :20-:55 waits for the run at :05 or :12.
 - **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
 
 ## Considered

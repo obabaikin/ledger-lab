@@ -8,7 +8,7 @@
 # counting as one commit; a commit the pointer was at before is not pointed at again; a commit's pointer is written by
 # that commit's own scripts and names the server's values file after the chart's, and a commit that changes that file
 # alone gets a pointer that checks every service; and the workflow starts the script when ReadyToDeploy finished on
-# main, by the hour and by hand.
+# main, twice an hour before the window and by hand.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -47,11 +47,11 @@ echo "curl $*" >>"$CALLS"
 [ -n "${SITE_ANSWER:-}" ] || exit 22
 printf '%s' "$SITE_ANSWER"
 EOF
-# The minute of the hour is MINUTE's; any other date is the system's.
+# The minute of the hour is MINUTE's, or the one in MINUTE_FILE once it is written; any other date is the system's.
 cat >"$tools/date" <<EOF
 #!/bin/sh
 if [ "\$*" = "-u +%M" ]; then
-  echo "\$MINUTE"
+  if [ -n "\${MINUTE_FILE:-}" ] && [ -f "\$MINUTE_FILE" ]; then cat "\$MINUTE_FILE"; else echo "\$MINUTE"; fi
 else
   exec $(command -v date) "\$@"
 fi
@@ -199,6 +199,14 @@ done
 check "and says a chain may be running, asking neither the site nor GitHub" \
   "$(last_line) $(grep -c '^\(curl\|gh\) ' "$calls" || true)" \
   "within :20-:55 UTC a chain may be running: the pointer stays 0"
+rm -f "$work/minute"
+move MINUTE_FILE="$work/minute" MEANWHILE="echo 20 >'$work/minute'"
+stays "a run that reaches :20 while it decides does not push"
+check "and says a chain may be running" "$(last_line)" "within :20-:55 UTC a chain may be running: the pointer stays"
+rm -f "$work/minute"
+move MINUTE_FILE="$work/minute" MEANWHILE="echo 20 >'$work/minute'" ANY_MINUTE=1
+check "with ANY_MINUTE=1 a run that reaches :20 while it decides pushes" "$status $(pointed)" "0 $gateway"
+git update-ref refs/heads/deploy "$before"
 move MINUTE=30 ANY_MINUTE=1
 check "with ANY_MINUTE=1 the pointer moves at :30 too" "$status $(pointed)" "0 $gateway"
 git update-ref refs/heads/deploy "$before"
@@ -264,9 +272,9 @@ git update-ref refs/heads/deploy "$before"
 failed "$both"
 passed "$gateway"
 move
-check "the e2e runs asked about are all those of the e2e workflow for that commit, then the jobs of the last one" \
+check "the e2e runs asked about are those of the e2e workflow for that commit on main, then the jobs of the last one" \
   "$(grep -A1 "head_sha=$gateway" "$calls")" \
-  "gh api --method GET repos/owner/bank/actions/workflows/e2e.yml/runs -f head_sha=$gateway -F per_page=100
+  "gh api --method GET repos/owner/bank/actions/workflows/e2e.yml/runs -f head_sha=$gateway -f branch=main -F per_page=100
 gh api --method GET repos/owner/bank/actions/runs/$last_run/jobs -F per_page=100"
 git update-ref refs/heads/deploy "$before"
 
@@ -415,8 +423,8 @@ check "the workflow starts a run when ReadyToDeploy finished on main, by the hou
 check "the finished run it starts on is e2e's, which ends with ReadyToDeploy, on main" \
   "$(sed -n '/^  workflow_run:$/,/^  [a-z_]*:$/p' "$WORKFLOW" | grep -E '^    ' | tr -s ' ' | tr '\n' ';')" \
   " workflows: [e2e]; types: [completed]; branches: [main];"
-check "the hourly run is at :00, outside :20-:55" \
-  "$(sed -n '/^  schedule:$/,/^  [a-z_]*:$/s/^    - cron: //p' "$WORKFLOW")" "'0 * * * *'"
+check "the hourly runs are at :05 and :12, outside :20-:55, two tries before the window" \
+  "$(sed -n '/^  schedule:$/,/^  [a-z_]*:$/s/^    - cron: //p' "$WORKFLOW")" "'5,12 * * * *'"
 check "the job gets the site's address" "$(grep -cF "SITE_URL: \${{ vars.DEPLOY_SITE_URL }}" "$WORKFLOW")" 1
 
 if [ "$failures" -gt 0 ]; then

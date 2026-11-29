@@ -6,9 +6,10 @@ on:
     workflows: [e2e]
     types: [completed]
     branches: [main]
-  # Hourly, for a commit whose run ended within :20-:55, when move-pointer.sh writes nothing, and for an event lost.
+  # For a commit whose run ended within :20-:55, when move-pointer.sh writes nothing, and for an event lost: twice an
+  # hour before the window opens at :20, as a scheduled run may start late or be dropped.
   schedule:
-    - cron: '0 * * * *'
+    - cron: '5,12 * * * *'
   workflow_dispatch:
 
 permissions:

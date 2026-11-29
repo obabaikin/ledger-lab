@@ -1,11 +1,12 @@
 #!/bin/sh
 # Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the newest commit of main after the one that
-# runs on the server that is ready to deploy: the job ReadyToDeploy of its last e2e run passed, and it has something to
+# runs on the server that is ready to deploy: the job ReadyToDeploy of its last e2e run on main passed, and it has something to
 # deploy (changed.sh, against the commit that runs). The commits between are passed: the deploy goes from what runs to
 # that commit at once (ADR 0024). What runs is the pointer holding the site's version (deployed-release.sh); the site
 # that does not answer, or runs a version no pointer holds, leaves the pointer.
 # The order is held by time: Flux starts a chain within :20-:22 UTC only and the chain ends by :55, so a run within
-# :20-:55 writes nothing and asks nothing; ANY_MINUTE=1 lifts that for the operator's run by hand.
+# :20-:55 writes nothing and asks nothing, and a run that reaches :20 while it decides does not push; ANY_MINUTE=1
+# lifts that for the operator's run by hand.
 # A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back from it by hand,
 # or its chain failed; the next ready commit after it is the fix.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
@@ -46,12 +47,16 @@ if [ $# -ne 0 ] || [ -z "${SITE_URL:-}" ] || [ -z "${REPOSITORY_URL:-}" ] || [ -
   exit 2
 fi
 
-minute=$(date -u +%M)
-minute=${minute#0}
-if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -ge "$CHAIN_MINUTES_FROM" ] && [ "$minute" -le "$CHAIN_MINUTES_TO" ]; then
-  printf 'within :%02d-:%02d UTC a chain may be running: the pointer stays\n' "$CHAIN_MINUTES_FROM" "$CHAIN_MINUTES_TO"
-  exit 0
-fi
+# Ends the run, writing nothing, within the minutes a chain may be running in.
+stay_while_chain_may_run() {
+  minute=$(date -u +%M)
+  minute=${minute#0}
+  if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -ge "$CHAIN_MINUTES_FROM" ] && [ "$minute" -le "$CHAIN_MINUTES_TO" ]; then
+    printf 'within :%02d-:%02d UTC a chain may be running: the pointer stays\n' "$CHAIN_MINUTES_FROM" "$CHAIN_MINUTES_TO"
+    exit 0
+  fi
+}
+stay_while_chain_may_run
 
 site=$(curl -sf --max-time "$SITE_TIMEOUT_SECONDS" "$SITE_URL/api/site" | jq -er '.version | strings') || site=""
 if [ -z "$site" ]; then
@@ -83,11 +88,12 @@ if [ -z "$deployed" ] || ! git rev-list --first-parent "$main" | grep -qxF -- "$
   exit 1
 fi
 
-# Prints the state of ReadyToDeploy in the commit's last e2e run: $NO_RUN, $NO_JOB, or the job's status and conclusion.
+# Prints the state of ReadyToDeploy in the commit's last e2e run on main: $NO_RUN, $NO_JOB, or the job's status and
+# conclusion.
 # Runs of every status are read: a run not completed, a rerun among them, is the last one and holds the pointer.
 ready_to_deploy() {
   runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$E2E_WORKFLOW/runs" \
-    -f head_sha="$1" -F per_page="$E2E_RUNS_READ") || return 1
+    -f head_sha="$1" -f branch="$MAIN_BRANCH" -F per_page="$E2E_RUNS_READ") || return 1
   # A rerun keeps the run's created_at and gets a new run_started_at.
   run=$(echo "$runs" |
     jq -r '.workflow_runs | sort_by(.run_started_at) | last | if . then "\(.id) \(.status)" else "" end')
@@ -168,6 +174,8 @@ for candidate in $(git rev-list --first-parent "$deployed..$main"); do
   blob=$(git hash-object -w "$release")
   tree=$(printf '100644 blob %s\t%s\n' "$blob" "$POINTER_FILE" | git mktree)
   pointer=$(git commit-tree "$tree" -p "$tip" -m "deploy $candidate")
+  # The run may have reached the window's minutes while it was deciding.
+  stay_while_chain_may_run
   # Not forced: a pointer moved meanwhile, by hand or by another run, is kept and this run fails.
   git push --quiet "$REMOTE" "$pointer:refs/heads/$POINTER_BRANCH"
   echo "pointer moved from $deployed to $candidate"
