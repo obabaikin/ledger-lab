@@ -1,13 +1,13 @@
 #!/bin/sh
 # Checks move-pointer.sh on a scratch repository and its clone, with a curl that answers as the site and a gh that
-# answers as GitHub's list of e2e runs: the pointer stays while the site runs another version or does not answer and
-# while the next commit's last completed e2e run did not pass; a commit with nothing to deploy is passed; a passed e2e
-# gives one commit on deploy, to the next commit of main and no further, a merge counting as one commit; a commit the
-# pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts and names
-# the server's values file after the chart's, and a commit that changes that file alone gets a pointer that checks
-# every service; a run
-# outside :55-:09 UTC, told the minute by a date that answers for the clock, leaves the pointer unless ANY_MINUTE=1;
-# and the workflow starts the script by the hour and by hand only.
+# answers as GitHub's list of e2e runs and of a run's jobs: the pointer stays while the site runs another version or
+# does not answer and while the job ReadyToDeploy of the next commit's last e2e run has not passed, has not finished or
+# is missing; a commit with nothing to deploy is passed; a passed ReadyToDeploy gives one commit on deploy, to the next
+# commit of main and no further, a merge counting as one commit; a commit the pointer was at before is left to the
+# operator; a commit's pointer is written by that commit's own scripts and names the server's values file after the
+# chart's, and a commit that changes that file alone gets a pointer that checks every service; a run outside :55-:09
+# UTC, told the minute by a date that answers for the clock, leaves the pointer unless ANY_MINUTE=1; and the workflow
+# starts the script by the hour and by hand only.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,17 +44,27 @@ echo "curl $*" >>"$CALLS"
 [ -n "${SITE_ANSWER:-}" ] || exit 22
 printf '%s' "$SITE_ANSWER"
 EOF
-# Answers with the runs written for the commit asked about; MEANWHILE is what happens while the script asks.
+# Answers with the runs written for the commit asked about, only the completed ones when asked so, or with the jobs
+# written for the run asked about; MEANWHILE is what happens while the script asks.
 cat >"$tools/gh" <<'EOF'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
 [ -z "${MEANWHILE:-}" ] || sh -c "$MEANWHILE"
 [ -z "${GH_FAILS:-}" ] || exit 1
+commit=""
+status=""
 for argument in "$@"; do
-  case "$argument" in head_sha=*) commit="${argument#head_sha=}" ;; esac
+  case "$argument" in
+    head_sha=*) commit="${argument#head_sha=}" ;;
+    status=*) status="${argument#status=}" ;;
+    repos/*/actions/runs/*/jobs) run="${argument%/jobs}"; run="${run##*/}" ;;
+  esac
 done
-if [ -f "$RUNS/$commit" ]; then
-  cat "$RUNS/$commit"
+if [ -z "$commit" ]; then
+  if [ -f "$RUNS/jobs-$run" ]; then cat "$RUNS/jobs-$run"; else echo '{"total_count": 0, "jobs": []}'; fi
+elif [ -f "$RUNS/$commit" ]; then
+  jq --arg status "$status" '.workflow_runs |= map(select($status == "" or .status == $status))
+    | .total_count = (.workflow_runs | length)' "$RUNS/$commit"
 else
   echo '{"total_count": 0, "workflow_runs": []}'
 fi
@@ -72,15 +82,35 @@ chmod +x "$tools/curl" "$tools/gh" "$tools/date"
 # A minute the pointer may move in, for the checks that are not about the minute.
 IN_WINDOW=57
 
-# The completed e2e runs of a commit, as GitHub lists them, in the order given:
-# e2e_runs <commit> <conclusion>@<started>[@<created>] ...; a run that was not rerun was created when it started.
+# The e2e runs of a commit, as GitHub lists them, in the order given, and the jobs of each:
+# e2e_runs <commit> <ReadyToDeploy>@<started>[@<created>] ...; a run that was not rerun was created when it started.
+# <ReadyToDeploy> is the job's conclusion, the run's too; running: the run and the job are in progress; no-job: a run
+# that passed, from before the job. The id of the last run given is left in $last_run.
+run_ids=0
 e2e_runs() {
   commit="$1"
   shift
   list=""
   for run in "$@"; do
+    run_ids=$((run_ids + 1))
+    last_run=$run_ids
     times="${run#*@}"
-    list="$list${list:+, }{\"head_sha\": \"$commit\", \"status\": \"completed\", \"conclusion\": \"${run%%@*}\", \"run_started_at\": \"${times%%@*}\", \"created_at\": \"${times##*@}\"}"
+    ready="${run%%@*}"
+    status=completed
+    conclusion="\"$ready\""
+    job="{\"name\": \"ReadyToDeploy\", \"status\": \"completed\", \"conclusion\": \"$ready\"}"
+    case "$ready" in
+      running)
+        status=in_progress
+        conclusion=null
+        job="{\"name\": \"ReadyToDeploy\", \"status\": \"queued\", \"conclusion\": null}" ;;
+      no-job)
+        conclusion='"success"'
+        job="" ;;
+    esac
+    e2e_job='{"name": "e2e", "status": "completed", "conclusion": "success"}'
+    echo "{\"total_count\": 2, \"jobs\": [$e2e_job${job:+, $job}]}" >"$runs/jobs-$run_ids"
+    list="$list${list:+, }{\"id\": $run_ids, \"head_sha\": \"$commit\", \"status\": \"$status\", \"conclusion\": $conclusion, \"run_started_at\": \"${times%%@*}\", \"created_at\": \"${times##*@}\"}"
   done
   echo "{\"total_count\": $#, \"workflow_runs\": [$list]}" >"$runs/$commit"
 }
@@ -176,6 +206,35 @@ move "$(version_of "$base")" GH_FAILS=1
 check "an answer GitHub does not give about the e2e runs fails the run and leaves the pointer" \
   "$([ "$status" -ne 0 ] && echo failed || echo ended) $(tip)" "failed $before"
 
+passed "$gateway"
+move "$(version_of "$base")"
+check "a commit whose ReadyToDeploy passed gets the pointer" "$status $(pointed)" "0 $gateway"
+git update-ref refs/heads/deploy "$before"
+e2e_runs "$gateway" failure@2026-11-26T10:00:00Z
+move "$(version_of "$base")"
+check "a failed ReadyToDeploy: the pointer stays and the run says failure" \
+  "$status $(tip) $(tail -n 1 "$work/output")" "0 $before ReadyToDeploy of $gateway: failure: the pointer stays"
+e2e_runs "$gateway" success@2026-11-26T10:00:00Z running@2026-11-26T12:00:00Z
+move "$(version_of "$base")"
+check "a chain not finished: the pointer stays and says it has not finished, though an earlier run passed" \
+  "$status $(tip) $(tail -n 1 "$work/output")" "0 $before ReadyToDeploy of $gateway has not finished: the pointer stays"
+rm "$runs/$gateway"
+move "$(version_of "$base")"
+check "no e2e run yet: the pointer stays and says ReadyToDeploy has not finished" \
+  "$status $(tip) $(tail -n 1 "$work/output")" \
+  "0 $before no e2e run of $gateway yet: ReadyToDeploy of $gateway has not finished: the pointer stays"
+e2e_runs "$gateway" no-job@2026-11-26T10:00:00Z
+move "$(version_of "$base")"
+check "a run without ReadyToDeploy: the pointer stays, though the run passed" \
+  "$status $(tip) $(tail -n 1 "$work/output")" \
+  "0 $before the last e2e run of $gateway has no job ReadyToDeploy, a run from before it: the pointer stays"
+e2e_runs "$gateway" success@2026-11-26T13:00:00Z@2026-11-26T09:00:00Z failure@2026-11-26T10:00:00Z
+move "$(version_of "$base")"
+check "a rerun's ReadyToDeploy wins over the first run's: a run created first and rerun green last gets the pointer" \
+  "$status $(pointed)" "0 $gateway"
+git update-ref refs/heads/deploy "$before"
+passed "$gateway"
+
 operator=$(git commit-tree "$before^{tree}" -p "$before" -m "by hand, meanwhile")
 move "$(version_of "$base")" MEANWHILE="git -C '$bank' update-ref refs/heads/deploy $operator"
 check "a pointer moved by hand while the run was deciding is kept and the run fails" \
@@ -209,9 +268,10 @@ check "a next commit whose last completed e2e run passed gives one commit on dep
 check "the pointer passes a commit with nothing to deploy and goes to the next one of main, not to its newest" \
   "$(pointed)" "$gateway"
 check "a commit with nothing to deploy is passed without asking about its e2e run" "$(grep -c "$docs" "$calls" || true)" 0
-check "the e2e runs asked about are the completed ones of the e2e workflow for that commit" \
+check "the e2e runs asked about are all those of the e2e workflow for that commit, then the jobs of the last one" \
   "$(grep '^gh ' "$calls")" \
-  "gh api --method GET repos/owner/bank/actions/workflows/e2e.yml/runs -f head_sha=$gateway -f status=completed -F per_page=100"
+  "gh api --method GET repos/owner/bank/actions/workflows/e2e.yml/runs -f head_sha=$gateway -F per_page=100
+gh api --method GET repos/owner/bank/actions/runs/$last_run/jobs -F per_page=100"
 check "the site is asked for its version at /api/site" "$(grep -c "^curl .* $SITE/api/site\$" "$calls")" 1
 PREVIOUS_RELEASE="$work/base.yaml" "$RELEASE" "$gateway" "$URL" "$SERVER_VALUES" >"$work/expected.yaml"
 check "the pointer is the commit's release.yaml, its checks decided against the pointer deployed in full" \

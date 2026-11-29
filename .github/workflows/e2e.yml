@@ -74,8 +74,6 @@ jobs:
             esac
           done
 
-  # The deploy pointer (infra/ci/move-pointer.sh) reads this workflow by its file's name and moves to a commit of main
-  # only when the commit's last completed run here passed: renaming the file stops the deploys.
   e2e:
     needs: images-ready
     if: >-
@@ -210,3 +208,34 @@ jobs:
           name: e2e-artifacts
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+
+  # The one point that says a commit is ready to deploy. The deploy pointer (infra/ci/move-pointer.sh) reads this
+  # workflow by its file's name and this job by its name, of the commit's last run here: renaming either stops the
+  # deploys. A check of this workflow the deploy has to wait for is one more line in needs. It sees ci.yml's jobs only
+  # through images-ready's wait for the images job: a check of ci.yml after images is joined through that wait.
+  # On main every needed job has to succeed: there images-ready always runs, the e2e job always runs after it (a push
+  # with nothing to deploy succeeds in its step "Nothing to deploy"), so a skipped one there means one before it failed
+  # or was cancelled. Elsewhere a skipped job counts as passed: images-ready runs on main only, the e2e job of a pull
+  # request only with its label; a failed or cancelled one never does.
+  ready-to-deploy:
+    name: ReadyToDeploy
+    needs: [images-ready, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every needed job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          PASSED: ${{ github.ref == 'refs/heads/main' && 'success' || 'success skipped' }}
+        run: |
+          not_passed=$(echo "$NEEDS" | jq -r --arg passed "$PASSED" \
+            '($passed | split(" ")) as $ok | to_entries[] | select(.value.result as $r | $ok | index($r) | not)
+             | "\(.key): \(.value.result)"')
+          if [ -n "$not_passed" ]; then
+            echo "not passed:" >&2
+            echo "$not_passed" >&2
+            exit 1
+          fi
+          echo "every needed job passed ($PASSED)"

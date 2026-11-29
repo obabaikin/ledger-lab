@@ -46,10 +46,10 @@ any moment, and a failure names its service.
 first-parent commit of `main` that has something to deploy: a change to what the server renders, a module's image,
 the chart or the server's values file, or to the script that writes the pointer (`infra/ci/changed.sh`, run by
 `infra/ci/move-pointer.sh`); and only if the site reports
-the version of the current pointer, so its whole chain is through, and the commit's last completed end-to-end run
-passed. Flux by itself would run the newest commit. Each commit is deployed over the one before it because a change
-of a contract between the services is two commits, the reader first, then the writer; skipping the first would run a
-writer no reader understands. The end-to-end test makes exactly that step: it installs the commit's parent in k3d
+the version of the current pointer, so its whole chain is through, and the job `ReadyToDeploy` of the commit's last
+end-to-end run passed: the one job that needs every check the commit has to pass. Flux by itself would run the newest
+commit. Each commit is deployed over the one before it because a change of a contract between the services is two
+commits, the reader first, then the writer; skipping the first would run a writer no reader understands. The end-to-end test makes exactly that step: it installs the commit's parent in k3d
 through Flux, deploys the commit over it under load and then crashes a ledger pod and the gateway. A commit the pointer
 was at before is not deployed again, so a pointer the operator moved back stays back. The job writes nothing but
 the branch `deploy`; `main` takes pull requests only.

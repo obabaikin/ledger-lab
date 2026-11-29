@@ -128,7 +128,7 @@ The hour of a deploy (UTC):
 
 | Minute | What happens |
 |---|---|
-| :55-:09 | CI's job `deploy pointer` (scheduled at :55) moves the branch `deploy` to the next commit of `main` with something to deploy (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed), if the site shows the version of the current pointer and the commit's last completed e2e run passed |
+| :55-:09 | CI's job `deploy pointer` (scheduled at :55) moves the branch `deploy` to the next commit of `main` with something to deploy (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed), if the site shows the version of the current pointer and the job `ReadyToDeploy` of the commit's last run of `e2e.yml` passed |
 | :10 | the window opens: Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :20 | the window closes; a chain that has started runs to its end |
 | :55 | a chain still running is an alert |
@@ -222,8 +222,11 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   the same minutes. `ANY_MINUTE=1` lifts that only for `infra/ci/move-pointer.sh` run by hand, and not while a chain
   runs: control shows the new version 2 minutes before its own check ends, and the run would take the chain for
   done.
-- **Every completed e2e run of a commit counts**, pushed, nightly or by hand: a red nightly run after a green one holds
-  the queue until a rerun is green.
+- **The commit's last run of `e2e.yml` counts**, pushed, nightly or by hand, a rerun by the time it started: the
+  pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
+  says which case holds it: no run or `ReadyToDeploy` not finished yet ("has not finished"), `ReadyToDeploy` failed
+  or cancelled ("ReadyToDeploy of <commit>: failure"), or a run from before that job. A red nightly run after a green
+  one holds the queue until a rerun is green, and a run still going holds it until it ends.
 
 ### Holding deploys
 

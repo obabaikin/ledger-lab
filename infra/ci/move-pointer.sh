@@ -2,7 +2,8 @@
 # Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the next commit of main that has something to
 # deploy, one commit a run, so every commit of main is deployed over the one before it. The pointer stays while the site
 # reports another version than the pointer's (its chain is not through, or was rolled back), while the site does not
-# answer, and while the commit's last completed e2e run did not pass. A commit with nothing to deploy (changed.sh) is
+# answer, and while the job ReadyToDeploy of the commit's last e2e run has not passed: not run yet, not finished,
+# failed, or a run from before that job. A commit with nothing to deploy (changed.sh) is
 # passed without a pointer of its own: the site keeps the version of the last pointer, so the next run is not held.
 # A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back by hand, and it
 # stays until the operator moves it forward, to that commit or a later one.
@@ -27,10 +28,14 @@ MAIN_BRANCH=main
 POINTER_BRANCH=deploy
 POINTER_FILE=release.yaml
 E2E_WORKFLOW="${E2E_WORKFLOW:-e2e.yml}"
-E2E_PASSED=success
-E2E_NO_RUN=none
+READY_JOB=ReadyToDeploy
+READY_PASSED=success
+COMPLETED=completed
+NO_RUN=none
+NO_JOB=no-job
 # Above any number of e2e runs one commit gets: its push, the nightly ones until the next merge, reruns by hand.
 E2E_RUNS_READ=100
+E2E_JOBS_READ=100
 SITE_TIMEOUT_SECONDS=20
 # changed.sh's exit code for "nothing to deploy".
 NOTHING=3
@@ -85,11 +90,24 @@ if [ -z "$deployed" ] || ! git rev-list --first-parent "$main" | grep -qxF -- "$
   exit 1
 fi
 
-e2e_conclusion() {
+# Prints the state of ReadyToDeploy in the commit's last e2e run: $NO_RUN, $NO_JOB, or the job's status and conclusion.
+# Runs of every status are read: a run not completed, a rerun among them, is the last one and holds the pointer.
+ready_to_deploy() {
   runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$E2E_WORKFLOW/runs" \
-    -f head_sha="$1" -f status=completed -F per_page="$E2E_RUNS_READ") || return 1
+    -f head_sha="$1" -F per_page="$E2E_RUNS_READ") || return 1
   # A rerun keeps the run's created_at and gets a new run_started_at.
-  echo "$runs" | jq -r --arg none "$E2E_NO_RUN" '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // $none'
+  run=$(echo "$runs" |
+    jq -r '.workflow_runs | sort_by(.run_started_at) | last | if . then "\(.id) \(.status)" else "" end')
+  if [ -z "$run" ]; then
+    echo "$NO_RUN"
+    return 0
+  fi
+  # The jobs listed are those of the run's latest attempt.
+  jobs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/${run%% *}/jobs" -F per_page="$E2E_JOBS_READ") ||
+    return 1
+  echo "$jobs" | jq -r --arg name "$READY_JOB" --arg run_status "${run#* }" --arg completed "$COMPLETED" \
+    --arg no_job "$NO_JOB" '[.jobs[] | select(.name == $name)] | last
+      | if . then "\(.status) \(.conclusion)" elif $run_status == $completed then $no_job else $run_status end'
 }
 pointed_before() {
   for pointer in $(git rev-list "$tip"); do
@@ -131,11 +149,22 @@ for candidate in $(git rev-list --first-parent --reverse "$deployed..$main"); do
   fi
   echo "$candidate:"
   echo "$changes"
-  conclusion=$(e2e_conclusion "$candidate") || { echo "cannot read the e2e runs of $candidate" >&2; exit 1; }
-  if [ "$conclusion" != "$E2E_PASSED" ]; then
-    echo "the last completed e2e run of $candidate: $conclusion; the pointer stays"
-    exit 0
-  fi
+  ready=$(ready_to_deploy "$candidate") || { echo "cannot read the e2e runs of $candidate" >&2; exit 1; }
+  case "$ready" in
+    "$COMPLETED $READY_PASSED") ;;
+    "$NO_RUN")
+      echo "no e2e run of $candidate yet: $READY_JOB of $candidate has not finished: the pointer stays"
+      exit 0 ;;
+    "$NO_JOB")
+      echo "the last e2e run of $candidate has no job $READY_JOB, a run from before it: the pointer stays"
+      exit 0 ;;
+    "$COMPLETED "*)
+      echo "$READY_JOB of $candidate: ${ready#"$COMPLETED "}: the pointer stays"
+      exit 0 ;;
+    *)
+      echo "$READY_JOB of $candidate has not finished: the pointer stays"
+      exit 0 ;;
+  esac
   PREVIOUS_RELEASE="$previous" "$own/$RELEASE" "$candidate" "$REPOSITORY_URL" "$server_values" >"$release"
   blob=$(git hash-object -w "$release")
   tree=$(printf '100644 blob %s\t%s\n' "$blob" "$POINTER_FILE" | git mktree)
