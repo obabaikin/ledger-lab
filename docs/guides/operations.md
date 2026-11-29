@@ -128,7 +128,7 @@ The hour of a deploy (UTC):
 
 | Minute | What happens |
 |---|---|
-| :55-:09 | CI's job `deploy pointer` (scheduled at :55) moves the branch `deploy` to the next commit of `main` with something to deploy, if the site shows the version of the current pointer and the commit's last completed e2e run passed |
+| :55-:09 | CI's job `deploy pointer` (scheduled at :55) moves the branch `deploy` to the next commit of `main` with something to deploy (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed), if the site shows the version of the current pointer and the commit's last completed e2e run passed |
 | :10 | the window opens: Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :20 | the window closes; a chain that has started runs to its end |
 | :55 | a chain still running is an alert |
@@ -207,7 +207,8 @@ PREVIOUS_RELEASE=<deployed.yaml> infra/flux/release.sh <commit> https://github.c
 Then commit the file as `release.yaml` on top of `deploy` and push, without force.
 
 - **`PREVIOUS_RELEASE` decides which services are checked**: those whose tag differs from that file's, all five when
-  the chart differs. Without it, as for the first pointer, no service is checked. `deployed-release.sh` exits 1 when no
+  the chart or a values file given (`infra/server/values.yaml`) differs. Without it, as for the first pointer, no
+  service is checked. `deployed-release.sh` exits 1 when no
   pointer holds the site's version.
 - **Forward** after a rollback: to the commit with the fix. The pointer's commit has to be a first-parent commit of
   `main`, or CI's job fails and waits for a hand. Skipping commits is possible, and breaks a change of contract made as

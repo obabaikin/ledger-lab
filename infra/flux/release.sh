@@ -7,9 +7,9 @@
 # it), not of the pointer before: after a rollback the services below the failed one still run what that one left them.
 # A service whose image tag differs from the one there gets the release check (the chart's
 # templates/release-check.yaml); one that keeps its tag, or has none there, gets none and does not wait for it. A chart
-# that differs from the one at that pointer's commit can replace any pod, so then every service is checked; so it is
-# when that commit is not in this repository and the charts cannot be compared. Without PREVIOUS_RELEASE, as on a first
-# install, no service is checked.
+# or a values file given that differs from the one at that pointer's commit can replace any pod, so then every service
+# is checked; so it is when that commit is not in this repository and they cannot be compared. Without
+# PREVIOUS_RELEASE, as on a first install, no service is checked.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -57,7 +57,7 @@ if [ -n "$PREVIOUS_RELEASE" ]; then
   if [ -z "$deployed" ] || ! git cat-file -e "$deployed^{commit}" 2>/dev/null; then
     echo "no commit '$deployed' of $PREVIOUS_RELEASE here to compare the chart with: every service is checked" >&2
     chart_changed=true
-  elif ! git diff --quiet "$deployed" "$commit" -- ":/$CHART"; then
+  elif ! git -C "$(git rev-parse --show-toplevel)" diff --quiet "$deployed" "$commit" -- "$CHART" "$@"; then
     chart_changed=true
   fi
 fi

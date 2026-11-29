@@ -1,6 +1,7 @@
 #!/bin/sh
-# Whether there is anything to deploy between two commits: a module's image tag (module-tag.sh), the chart or the
-# script that writes the deploy pointer (the chain and the settings of the releases) changed.
+# Whether there is anything to deploy between two commits: a module's image tag (module-tag.sh), the chart, the server's
+# values file (the deploy pointer names it, Flux reads it from the commit) or the script that writes the deploy pointer
+# (the chain and the settings of the releases) changed. move-pointer.sh takes the server's values file from here.
 # Usage: infra/ci/changed.sh <from> <to>; prints what changed, one line each, and exits 0 if anything did, 3 if nothing
 # did ("nothing to deploy"), any other code on an error.
 set -eu
@@ -8,6 +9,7 @@ set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHART=infra/helm
 POINTER_SCRIPT=infra/flux/release.sh
+SERVER_VALUES=infra/server/values.yaml
 USAGE="usage: $0 <deployed commit> <new commit>"
 # Not 1: a failure that set -e turns into an exit must never read as "nothing to deploy".
 NOTHING=3
@@ -59,6 +61,8 @@ for module in $({ modules "$from"; modules "$to"; } | sort -u); do
 done
 # shellcheck disable=SC2046
 if ! git diff --quiet "$from" "$to" -- $({ chart_paths "$from"; chart_paths "$to"; } | sort -u); then changes="$changes$CHART changed
+"; fi
+if ! git diff --quiet "$from" "$to" -- "$SERVER_VALUES"; then changes="$changes$SERVER_VALUES changed
 "; fi
 if ! git diff --quiet "$from" "$to" -- "$POINTER_SCRIPT"; then changes="$changes$POINTER_SCRIPT changed
 "; fi

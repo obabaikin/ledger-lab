@@ -1,6 +1,6 @@
 #!/bin/sh
-# Checks changed.sh on a scratch repository: a module, common, the chart or the script that writes the deploy pointer
-# is something to deploy, docs alone are not.
+# Checks changed.sh on a scratch repository: a module, common, the chart, the server's values file or the script that
+# writes the deploy pointer is something to deploy, docs or another file of the server alone are not.
 set -eu
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/changed.sh"
@@ -21,7 +21,9 @@ echo 'class Gateway' >gateway/Gateway.java
 echo 'class Control' >control/Control.java
 echo 'FROM jre' >infra/docker/Dockerfile
 echo 'replicas: 1' >infra/helm/ledger-lab/values.yaml
-mkdir -p infra/kafka infra/helm/ledger-lab/files infra/flux
+mkdir -p infra/kafka infra/helm/ledger-lab/files infra/flux infra/server
+echo 'load: {}' >infra/server/values.yaml
+echo 'helm template' >infra/server/flux-values.sh
 echo 'CHAIN="platform gateway control"' >infra/flux/release.sh
 echo 'kubectl apply' >infra/flux/install.sh
 echo 'kafka-topics --create' >infra/kafka/create-topics.sh
@@ -76,6 +78,10 @@ something "a change to the Dockerfile is something to deploy" infra/docker/Docke
 something "a change to the script that writes the pointer alone is something to deploy" infra/flux/release.sh \
   'RELEASE_TIMEOUT=11m' "infra/flux/release.sh changed"
 nothing "a change to another script of the deploy alone is nothing to deploy" infra/flux/install.sh '# more'
+something "a commit that changes only infra/server/values.yaml has something to deploy" infra/server/values.yaml \
+  'load: {rate: 2}' "infra/server/values.yaml changed"
+nothing "a commit that changes neither images, chart nor the server's values has nothing to deploy" \
+  infra/server/flux-values.sh '# more'
 
 before=$(git rev-parse HEAD)
 commit control/Control.java 'void stop() {}'

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks release.sh, deployed-release.sh and window.sh by their output: every release waits for the one before it in
-# the chain, rolls back on a failure and detects drift, a service is checked when its tag or the chart differs from the
-# pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
+# the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
+# given differs from the pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
 # digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
 # pointer's Kustomization and listing Kustomizations, fail when the Kustomization is not left as they were to leave it,
 # do not both start after a time without the node, and end, the opening one without waiting for a reconciliation,
@@ -177,6 +177,15 @@ sed 's/^  ref: {commit: "[0-9a-f]*"}$/  ref: {commit: "0000000000000000000000000
 PREVIOUS_RELEASE="$work/unknown.yaml" "$HERE/release.sh" "$elsewhere" "$URL" >"$work/blind.yaml" 2>/dev/null
 check "a deployed pointer whose commit is not here has every service checked" "$(checked "$work/blind.yaml")" \
   "$ALL_SERVICES"
+SERVER_VALUES=infra/server/values.yaml
+served=$(commit_change "$SERVER_VALUES")
+PREVIOUS_RELEASE="$work/elsewhere.yaml" "$HERE/release.sh" "$served" "$URL" "$SERVER_VALUES" >"$work/served.yaml"
+check "a commit that changes only a values file given, as the server's, has its pointer check every service" \
+  "$(checked "$work/served.yaml")" "$ALL_SERVICES"
+quiet=$(commit_change README.md)
+PREVIOUS_RELEASE="$work/served.yaml" "$HERE/release.sh" "$quiet" "$URL" "$SERVER_VALUES" >"$work/quiet.yaml"
+check "a commit that changes neither a tag, the chart nor a values file given has no service checked" \
+  "$(checked "$work/quiet.yaml")" ""
 cd "$HERE/../.."
 
 window="$work/window.yaml"

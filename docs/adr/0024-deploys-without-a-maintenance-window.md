@@ -43,7 +43,9 @@ any moment, and a failure names its service.
   (measured on k3d), and a new pod reports ready only once it holds partitions.
 
 **Every commit of `main`, in order, one an hour.** A CI job at minute 57 of every hour moves the pointer to the next
-first-parent commit of `main` that has something to deploy (`infra/ci/move-pointer.sh`), and only if the site reports
+first-parent commit of `main` that has something to deploy: a change to what the server renders, a module's image,
+the chart or the server's values file, or to the script that writes the pointer (`infra/ci/changed.sh`, run by
+`infra/ci/move-pointer.sh`); and only if the site reports
 the version of the current pointer, so its whole chain is through, and the commit's last completed end-to-end run
 passed. Flux by itself would run the newest commit. Each commit is deployed over the one before it because a change
 of a contract between the services is two commits, the reader first, then the writer; skipping the first would run a
@@ -58,7 +60,7 @@ window. Opening is a patch that removes the pause and returns, as `flux resume` 
 retry once opened a window that had closed meanwhile; closing is `flux suspend`. Each job reads back the state it was
 to leave and fails otherwise, and their deadlines (300 s to start, 240 s to end) stay below the window's 10 minutes,
 so a late job never acts after the job of the other kind. Their account may get and patch that one Kustomization and
-list the Kustomizations of Flux's namespace. This gives the hour a fixed order: the pointer at :57, the start at :10,
+list the Kustomizations of Flux's namespace. This gives the hour a fixed order: the pointer at :55, the start at :10,
 an alert when a chain still runs at :55.
 
 **The guarantee is checked per service; a failure rolls that service back.** Flux runs the release's test once its
@@ -69,7 +71,7 @@ timeouts keep the guarantee. The check only asks Prometheus and prints one line;
 checked" and fails.
 
 - Only a service whose tag differs from the last pointer deployed in full is checked, and every service when the chart
-  differs from that pointer's. A release without a check does not wait.
+  or a values file the pointer names (the server's) differs from that pointer's. A release without a check does not wait.
 - The check leaves out what the service levels leave out ([SLO guide](../guides/slo.md)): a crash from the page until
   60 s after it, and a load raised above 1300 transfers per second until 30 s after its end. Such a check passes as
   "not checked". One difference: the service levels judge such a load after all if an instance restarted during it;

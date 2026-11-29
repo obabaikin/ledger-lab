@@ -4,7 +4,8 @@
 # while the next commit's last completed e2e run did not pass; a commit with nothing to deploy is passed; a passed e2e
 # gives one commit on deploy, to the next commit of main and no further, a merge counting as one commit; a commit the
 # pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts and names
-# the server's values file after the chart's; a run
+# the server's values file after the chart's, and a commit that changes that file alone gets a pointer that checks
+# every service; a run
 # outside :55-:09 UTC, told the minute by a date that answers for the clock, leaves the pointer unless ANY_MINUTE=1;
 # and the workflow starts the script by the hour and by hand only.
 set -eu
@@ -287,10 +288,17 @@ check "a commit's pointer names its images by its own module-tag.sh" \
 move "$(version_of "$own_rule")"
 check "and the commit after it gets its pointer by its own scripts in turn" \
   "$(pointed) $(git show refs/heads/deploy:release.yaml | grep -c '^  timeout: 12m$')" "$later_rule 6"
+served=$(commit_change "$SERVER_VALUES")
+passed "$served"
+move "$(version_of "$later_rule")"
+check "a commit that changes only infra/server/values.yaml has something to deploy: it gets the pointer" \
+  "$status $(pointed)" "0 $served"
+check "and its pointer checks every service" \
+  "$(git show refs/heads/deploy:release.yaml | grep -c '^    releaseCheck: {enabled: true}$')" 5
 before=$(tip)
 git rm -q infra/ci/changed.sh
 git commit -q -m 'no changed.sh'
-move "$(version_of "$later_rule")"
+move "$(version_of "$served")"
 check "a commit without the scripts that decide its pointer fails the run and leaves the pointer" \
   "$([ "$status" -ne 0 ] && echo failed || echo ended) $(tip)" "failed $before"
 
