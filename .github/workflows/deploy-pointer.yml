@@ -1,0 +1,48 @@
+name: deploy pointer
+
+on:
+  # ReadyToDeploy finished on main. ReadyToDeploy is the last job of e2e.yml, so that workflow completes when it does.
+  workflow_run:
+    workflows: [e2e]
+    types: [completed]
+    branches: [main]
+  # For a commit whose run ended within :20-:55, when move-pointer.sh writes nothing, and for an event lost: twice an
+  # hour before the window opens at :20, as a scheduled run may start late or be dropped.
+  schedule:
+    - cron: '5,12 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run decides at a time; a run that lost the race for the pointer fails on its push.
+  group: deploy-pointer
+  cancel-in-progress: false
+
+jobs:
+  move:
+    # Without the site's address there is no deployment to move the pointer for.
+    if: vars.DEPLOY_SITE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The push to the branch deploy; main takes pull requests only (its ruleset).
+      contents: write
+      actions: read
+    steps:
+      # The whole history, tags and the branch deploy: the commits after the pointer's, their versions, the pointers.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Move the pointer to the newest commit of main that is ReadyToDeploy
+        env:
+          SITE_URL: ${{ vars.DEPLOY_SITE_URL }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: infra/ci/move-pointer.sh
