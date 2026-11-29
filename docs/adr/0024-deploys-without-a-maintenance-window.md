@@ -21,7 +21,8 @@ messages between the services have no schema registry, so their compatibility re
 **Flux pulls a pointer; nothing pushes to the cluster.** Flux runs in the cluster with four controllers (source,
 kustomize, helm, notification) and follows the branch `deploy` of the public repository. The branch holds one file,
 `release.yaml`, written by `infra/flux/release.sh`: the commit of `main` to run and six Helm releases of the one chart
-at that commit. GitHub holds no key of the cluster and the cluster no token of GitHub. Passwords and keys reach the
+at that commit. GitHub holds no key of the cluster; the cluster holds one token of GitHub, fine-grained and for this repository
+only, with which Flux reports the end of a chain (below). Passwords and keys reach the
 releases from a Secret in the cluster, never from git.
 
 **Six releases in a chain, one service at a time.** `platform` (Kafka, Postgres, monitoring, what the services share),
@@ -34,7 +35,7 @@ any moment, and a failure names its service.
 - **Only what changed.** A service's image tag is a hash of what its image is built from (its module, `common` for
   the bank's services, the Dockerfile, the build files). A service whose tag stays keeps its pods; the end-to-end test
   checks that by their uids. Control restarts on every deploy, as it shows the version, and it is the last of the
-  chain: the version on the page is how the outside learns that a chain is through.
+  chain.
 - **How each is replaced.** The gateway, reporting and the generator start the new pod beside the old one, which stops
   once the new one is ready. Two generators would double the load, so one holds a sender lease in Postgres (5 s,
   renewed every second) and the new pod stays silent until the old one lets go. Control stops first: it is outside the
@@ -42,26 +43,35 @@ any moment, and a failure names its service.
   under the cooperative assignor: a stopping pod leaves the group and only its partitions move, in about a second
   (measured on k3d), and a new pod reports ready only once it holds partitions.
 
-**Every commit of `main`, in order, one an hour.** A CI job scheduled at minute 55 of every hour moves the pointer to the next
-first-parent commit of `main` that has something to deploy: a change to what the server renders, a module's image,
-the chart or the server's values file, or to the script that writes the pointer (`infra/ci/changed.sh`, run by
-`infra/ci/move-pointer.sh`); and only if the site reports
-the version of the current pointer, so its whole chain is through, and the job `ReadyToDeploy` of the commit's last
-end-to-end run passed: the one job that needs every check the commit has to pass. Flux by itself would run the newest
-commit. Each commit is deployed over the one before it because a change of a contract between the services is two
-commits, the reader first, then the writer; skipping the first would run a writer no reader understands. The end-to-end test makes exactly that step: it installs the commit's parent in k3d
-through Flux, deploys the commit over it under load and then crashes a ledger pod and the gateway. A commit the pointer
-was at before is not deployed again, so a pointer the operator moved back stays back. The job writes nothing but
-the branch `deploy`; `main` takes pull requests only.
+**The newest ready commit of `main`.** `infra/ci/move-pointer.sh` moves the pointer to the newest first-parent commit
+of `main` after the pointer's whose job `ReadyToDeploy` of its last end-to-end run passed (the one job that needs every
+check the commit has to pass) and that has something to deploy against the pointer's commit: a change to what the
+server renders, a module's image, the chart or the server's values file, or to the script that writes the pointer
+(`infra/ci/changed.sh`). The commits between are passed, and the deploy goes from what runs to that commit at once. A
+commit the pointer was at before is not pointed at again, so the operator's move back is not undone by the next run.
+The job writes nothing but the branch `deploy`; `main` takes pull requests only.
 
-**A deploy starts between minute 10 and 20 of the hour (UTC).** Outside that window the Kustomization that applies the
-pointer is suspended; a chain that has started is not held by it and runs to its end. Two CronJobs open and close the
-window. Opening is a patch that removes the pause and returns, as `flux resume` waits for the reconciliation and its
-retry once opened a window that had closed meanwhile; closing is `flux suspend`. Each job reads back the state it was
-to leave and fails otherwise, and their deadlines (300 s to start, 240 s to end) stay below the window's 10 minutes,
-so a late job never acts after the job of the other kind. Their account may get and patch that one Kustomization and
-list the Kustomizations of Flux's namespace. This gives the hour a fixed order: the pointer at :55, the start at :10,
-an alert when a chain still runs at :55.
+- **Only once the chain before is through.** The Kustomization that applies the pointer waits for every release it
+  applies (`wait`, at most 35 minutes), and a HelmRelease is ready only once its upgrade and its test passed, so the
+  Kustomization's end is the end of the whole chain. Flux's notification-controller reports that end as a commit status
+  on the pointer's commit of the branch `deploy` (provider `github`, only the Kustomization's final event of a
+  reconciliation), and the pointer moves only when that status is `success`: none yet, pending or failed hold it.
+- **Who starts it.** `ReadyToDeploy` finished on main (the end of `e2e.yml`), the end of a chain on the server (Flux's
+  `githubdispatch` provider sends a `repository_dispatch`), a run every hour in case an event was lost, and the
+  operator by hand. No minute of the hour is kept: the window below holds the start, and the status above the order.
+
+**A deploy starts between minute 20 and 25 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
+over 7 days on the server (167 periods) every verdict came 15.0 minutes after the period's end, median, p90 and
+maximum alike, all `RECONCILED`. So the window opens at :20, and only once control's `/api/bank/periods` gives the
+last period that is over its verdict; without one the hour is skipped and the opening job's log says why, and a job
+that cannot read the periods fails, which is an alert, and leaves the window closed. Outside the window the
+Kustomization that applies the pointer is suspended; a chain that has started is not held by it and runs to its end,
+by :55. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
+`flux resume` waits for the reconciliation and its retry once opened a window that had closed meanwhile; closing is
+`flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (60 s to start,
+180 s to end) stay below the window's 5 minutes, so a late job never acts after the job of the other kind. Their
+account may get and patch that one Kustomization and list the Kustomizations of Flux's namespace. This gives the hour
+a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
 
 **The guarantee is checked per service; a failure rolls that service back.** Flux runs the release's test once its
 new pods are ready: a Job that waits 2 minutes, so the new version is judged under load, and then asks Prometheus about
@@ -79,8 +89,8 @@ checked" and fails.
 - A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
-  version, the generator and control were not touched. The site then reports the old version, so the queue of commits
-  waits until the operator moves the pointer.
+  version, the generator and control were not touched. Flux then reports the chain failed on the pointer's commit, so the
+  pointer waits until the operator moves it.
 - Flux also restores a field of the chart that was changed by hand in the cluster.
 
 **The operator learns the outcome by mail.** Flux's events go to Alertmanager (one pod), which mails the ends of a
@@ -122,9 +132,10 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 - **What the cluster's Secret changes is not checked**, and a changed database password restarts no pod.
 - **Drift is corrected at the release's interval of an hour**, and a field added by hand that the chart does not set
   is not removed.
-- **The version on the page is ahead of control's own check** by its 2 minutes. The hourly job is scheduled long
-  after; a job started by hand in the middle of a chain, or a scheduled one that GitHub starts late, can take the chain
-  for done.
+- **A chain that runs past 35 minutes is reported failed** while it may still end well; the pointer then waits for
+  the next window, whose reconciliation finds the chain through and reports it done.
+- **A token of GitHub lives in the cluster**, for the commit status and the dispatch. It is fine-grained, for this
+  repository only, and kept in a Secret of Flux's namespace, never in git.
 - **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
 
 ## Considered
@@ -139,8 +150,12 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
   queries are knowledge of the bank in any tool. To revisit with a mesh or an ingress in front of the gateway, or a
   second node.
 - **One Helm release under Flux.** Every changed JVM starts at once, and a rollback takes them all back.
-- **Always the newest commit**, as Flux and Argo CD do by default: it skips commits, which the two-commit change of a
-  contract does not survive without a schema registry.
+- **Every commit of `main` in order, one a run**, so each is deployed over the one before it, as a change of a
+  contract between the services was made in two commits, the reader first. Built first and replaced: the order of a
+  contract's change is kept by the rules of its fields (a reader tolerates a field it does not know, a field is added
+  before it is read), not by the queue; the step from one version to the next is checked by the end-to-end test commit
+  by commit; and a queue of several merges took as many hours, each waiting for the site to report the version of the
+  one before.
 - **Kargo for the queue of commits.** Not measured; the queue is one CI script with tests. To revisit if that script
   starts to fail.
 - **Blue/green.** Twice the bank's memory.
@@ -159,9 +174,9 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 ## Consequences
 
 - A merge needs no hand: CI builds the images that are missing, the end-to-end test deploys the commit over its
-  parent, the pointer moves within the hour, the chain runs in the next window and the mail says how it ended. Several
-  merges are deployed one an hour.
-- A change of a contract between the services is made as two commits, each compatible with the one before.
+  parent, the pointer moves when `ReadyToDeploy` finished on main, the chain runs in the next window and the mail says
+  how it ended. Several merges in an hour are deployed as one, the newest that is ready.
+- A change of a contract between the services keeps the rules of its fields, as a deploy may pass commits.
 - A chain with every service checked took 13 to 19 minutes on k3d, with two about 7, with none 2 to 3.
 - The server is moved to Flux once, by hand; in the rehearsal on k3d Flux took the running bank over with every pod
   kept (same uids), and the hour of the move ended `BALANCED`. Until then it is deployed with `deploy.sh` as before.
