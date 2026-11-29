@@ -42,7 +42,7 @@ any moment, and a failure names its service.
   under the cooperative assignor: a stopping pod leaves the group and only its partitions move, in about a second
   (measured on k3d), and a new pod reports ready only once it holds partitions.
 
-**Every commit of `main`, in order, one an hour.** A CI job at minute 57 of every hour moves the pointer to the next
+**Every commit of `main`, in order, one an hour.** A CI job scheduled at minute 55 of every hour moves the pointer to the next
 first-parent commit of `main` that has something to deploy: a change to what the server renders, a module's image,
 the chart or the server's values file, or to the script that writes the pointer (`infra/ci/changed.sh`, run by
 `infra/ci/move-pointer.sh`); and only if the site reports
