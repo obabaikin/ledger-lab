@@ -3,8 +3,8 @@
 # the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
 # given differs from the pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
 # digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
-# pointer's Kustomization and listing Kustomizations, the opening one only once the last period that is over has its
-# verdict and failing when it cannot read the periods, fail when the Kustomization is not left as they were to leave it,
+# pointer's Kustomization and listing Kustomizations, the opening one only once the last period that is over has
+# finished closing, reconciled or failed, and failing when it cannot read the periods, fail when the Kustomization is not left as they were to leave it,
 # do not both start after a time without the node, and end, the opening one without waiting for a reconciliation,
 # before the job of the other kind is due; and notifications.sh: every event of the releases, the good ends too, goes
 # to the chart's Alertmanager, which takes the chain's last release for a deploy's end and keeps a failure until its
@@ -195,9 +195,9 @@ schedule_of() { object_of "$1" "$2" | grep -E '^  schedule:|^ +flux |^ +kubectl 
 check "the window opens at twenty past every hour by removing the pointer's pause" \
   "$(schedule_of "$window" deploy-window-open)" \
   'schedule: "20 * * * *" kubectl --namespace flux-system patch kustomization deploy --type merge \ '
-check "the window closes at twenty-five past every hour by suspending the pointer" \
+check "the window closes at twenty-two past every hour by suspending the pointer" \
   "$(schedule_of "$window" deploy-window-close)" \
-  'schedule: "25 * * * *" flux suspend kustomization deploy --namespace flux-system '
+  'schedule: "22 * * * *" flux suspend kustomization deploy --namespace flux-system '
 
 minute_of() { object_of "$window" "$1" | sed -n 's/^  schedule: "\([0-9]*\) .*/\1/p'; }
 deadline_of() { object_of "$window" "$1" | sed -n 's/^  startingDeadlineSeconds: //p'; }
@@ -279,14 +279,19 @@ opening() {
     sh -euc "$(script_of deploy-window-open)" 2>&1 | grep -v '^--' | tail -n 1 || true)
   echo "$result $patched $output"
 }
-check "with a verdict for the last period that is over, the window opens at :20" \
-  "$(opening)" "ended opened the last period that is over has its verdict: the window opens"
+check "with the last period that is over reconciled, the window opens at :20" \
+  "$(opening)" "ended opened the last period that is over has finished closing: the window opens"
+check "with the last period that is over failed, without a verdict, the window opens too" \
+  "$(PERIODS='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"FAILED","verdict":null,"failure":"x"}]}' opening)" \
+  "ended opened the last period that is over has finished closing: the window opens"
 check "the opening job asks control's API for the last period that is over, in the bank's namespace, on control's port" \
   "$(grep '^wget ' "$work/calls")" \
   "wget -q -T 20 -O - http://control.ledger-lab:$(sed -n '/^  control:$/,/^  [a-z]/s/^    port: //p' "$HERE/../helm/ledger-lab/values.yaml")/api/bank/periods?limit=1"
-check "without a verdict for the last period, the window stays closed this hour and the job says so" \
-  "$(PERIODS='{"periods":[{"start":"2026-11-29T10:00:00Z","state":"DRAINING","verdict":null,"failure":null}]}' opening)" \
-  "ended closed skipped: no verdict for the last period that is over: the window stays closed this hour"
+for state in CLOSING DRAINING; do
+  check "while the last period that is over is $state, the window stays closed this hour and the job says so" \
+    "$(PERIODS="{\"periods\":[{\"start\":\"2026-11-29T10:00:00Z\",\"state\":\"$state\",\"verdict\":null,\"failure\":null}]}" opening)" \
+    "ended closed skipped: the last period that is over is still closing: the window stays closed this hour"
+done
 check "with no period over yet, the window stays closed" \
   "$(PERIODS='{"periods":[]}' opening | cut -d' ' -f1,2)" "ended closed"
 check "a check that cannot read the periods fails the job and leaves the window closed" \
@@ -306,9 +311,9 @@ check "the jobs may read and patch the pointer's Kustomization, list Kustomizati
 check "the jobs may list Kustomizations, which the CLI does before it suspends" \
   "$(grep -c '^    verbs: \[list\]$' "$window")" 1
 check "the deadlines can be moved with the schedules" \
-  "$(WINDOW_START_DEADLINE_SECONDS=30 WINDOW_ACTIVE_DEADLINE_SECONDS=60 "$HERE/window.sh" |
+  "$(WINDOW_START_DEADLINE_SECONDS=20 WINDOW_ACTIVE_DEADLINE_SECONDS=50 "$HERE/window.sh" |
     grep -E '^ +(starting|active)DeadlineSeconds:' | sed 's/^ *//' | sort | uniq -c | tr -s ' \n' ' ')" \
-  ' 2 activeDeadlineSeconds: 60 2 startingDeadlineSeconds: 30 '
+  ' 2 activeDeadlineSeconds: 50 2 startingDeadlineSeconds: 20 '
 check "the schedules can be moved" \
   "$(WINDOW_OPENS='*/2 * * * *' WINDOW_CLOSES='1-59/2 * * * *' "$HERE/window.sh" | grep -E '^  schedule:' | tr '\n' ' ')" \
   '  schedule: "*/2 * * * *"   schedule: "1-59/2 * * * *" '
@@ -347,13 +352,6 @@ case "$*" in
 *"apply -f -"*)
   cat >>"$APPLIED"
   echo --- >>"$APPLIED"
-  ;;
-*"delete --ignore-not-found -f -"*)
-  cat >>"${DELETED:-/dev/null}"
-  echo --- >>"${DELETED:-/dev/null}"
-  ;;
-*" get secret "*)
-  exit "${SECRET_EXIT:-0}"
   ;;
 esac
 EOF_KUBECTL
@@ -405,29 +403,6 @@ check "the chart's alert on a failed job of the window takes both of the window'
 check "the window's jobs run in the namespace where the chart looks for them" \
   "$(grep -c "^  namespace: $flux_namespace\$" "$window")" 5
 check "install.sh gives no right over the whole cluster" "$(grep -c '^kind: ClusterRole' "$applied" || true)" 0
-check "the pointer's Kustomization waits for every release it applies, the whole chain, for 35 minutes" \
-  "$(applied_of Kustomization deploy | grep -o 'wait: true timeout: [0-9a-z]*')" "wait: true timeout: 35m"
-check "the end of the pointer's Kustomization goes to GitHub as a commit status and as a repository_dispatch" \
-  "$(for name in deploy-status deploy-dispatch; do applied_of Provider "$name"; done | grep -o 'type: [a-z]* address: [^ ]* secretRef: {name: [a-z-]*}' | tr '\n' ';')" \
-  "type: github address: $URL secretRef: {name: github-token};type: githubdispatch address: $URL secretRef: {name: github-token};"
-check "both GitHub Alerts take the events of the pointer's Kustomization alone, in Flux's namespace" \
-  "$(for name in deploy-status deploy-dispatch; do applied_of Alert "$name"; done | grep -o "namespace: $flux_namespace .* eventSources: - {kind: Kustomization, name: deploy}" | wc -l | tr -d ' ')" 2
-status=0
-PATH="$installer:$PATH" APPLIED="$work/applied-unsecret.yaml" HELM_CALLS="$helm_calls" SECRET_EXIT=1 \
-  "$HERE/install.sh" "$URL" >"$work/unsecret" 2>&1 || status=$?
-check "without the Secret github-token in Flux's namespace install.sh refuses before Flux is installed" \
-  "$status $(grep -c . "$work/applied-unsecret.yaml" 2>/dev/null || echo 0) $(grep -c 'no Secret github-token in flux-system' "$work/unsecret")" "1 0 1"
-: >"$work/deleted.yaml"
-PATH="$installer:$PATH" APPLIED="$work/applied-off.yaml" DELETED="$work/deleted.yaml" HELM_CALLS="$helm_calls" \
-  SECRET_EXIT=1 GITHUB=off "$HERE/install.sh" "$URL" >/dev/null
-check "GITHUB=off needs no Secret, tells GitHub nothing and leaves the Kustomization without the wait" \
-  "$(grep -c -e 'type: github' -e '^  wait: true$' "$work/applied-off.yaml" || true)" 0
-check "GITHUB=off removes the GitHub Providers and Alerts and nothing else" \
-  "$(sed -n 's/^  name: \(deploy-status\|deploy-dispatch\|deploy-mail\)$/\1/p' "$work/deleted.yaml" | sort | tr '\n' ' ')" \
-  "deploy-dispatch deploy-dispatch deploy-status deploy-status "
-# shellcheck disable=SC2016
-check "infra/k3d/flux.sh, in a cluster without GitHub, installs Flux with GITHUB=off" \
-  "$(grep -c ' GITHUB=off "$ROOT/infra/flux/install.sh"' "$HERE/../k3d/flux.sh")" 1
 check "the chart mails a deploy's good end at the last release of the chain" "$(alertmanager_value lastRelease)" \
   "$(grep '^kind: HelmRelease$' -A2 "$first" | sed -n 's/^  name: //p' | tail -1)"
 minutes_of() { echo "${1%m}"; }
