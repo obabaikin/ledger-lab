@@ -230,6 +230,15 @@ class UidTest(unittest.TestCase):
     def test_a_new_pod_fails(self):
         self.assertFalse(self.check(self.pods(), self.pods() + [pod("gateway-y", "g3", "gateway")]).ok)
 
+    def test_a_new_release_check_pod_after_the_deploy_passes(self):
+        before = self.pods() + [pod("release-check-ledger-old", "r0", scenario.RELEASE_CHECK)]
+        after = self.pods() + [pod("release-check-control-csstg", "r1", scenario.RELEASE_CHECK),
+                               pod("release-check-ledger-8wmwz", "r2", scenario.RELEASE_CHECK)]
+        self.assertTrue(self.check(before, after).ok)
+
+    def test_a_new_setup_job_pod_still_fails(self):
+        self.assertFalse(self.check(self.pods(), self.pods() + [pod("create-topics-y", "j2")]).ok)
+
     def test_a_terminating_pod_is_not_counted(self):
         pods = self.pods() + [pod("gateway-old", "g0", "gateway", terminating=True)]
         self.assertNotIn("gateway-old", scenario.pods_except(pods, {"control"}))
