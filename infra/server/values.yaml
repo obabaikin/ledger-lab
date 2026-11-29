@@ -1,4 +1,5 @@
-# The server's values over the chart's defaults; passwords and the host come from deploy.sh.
+# The server's values over the chart's defaults. They reach the server through the deploy pointer's valuesFiles (Flux)
+# and through deploy.sh (a fresh install); passwords and the host come from deploy.sh or the Secret ledger-lab-values.
 image:
   repository: ghcr.io/obabaikin/ledger-lab
 

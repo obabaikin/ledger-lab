@@ -128,7 +128,7 @@ The hour of a deploy (UTC):
 
 | Minute | What happens |
 |---|---|
-| :57 | CI's job `deploy pointer` moves the branch `deploy` to the next commit of `main` with something to deploy, if the site shows the version of the current pointer and the commit's last completed e2e run passed |
+| :55-:09 | CI's job `deploy pointer` (scheduled at :55) moves the branch `deploy` to the next commit of `main` with something to deploy, if the site shows the version of the current pointer and the commit's last completed e2e run passed |
 | :10 | the window opens: Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :20 | the window closes; a chain that has started runs to its end |
 | :55 | a chain still running is an alert |
@@ -159,21 +159,25 @@ window. It needs `kubectl` and `helm` pointed at the cluster.
 
 ### Values and secrets
 
-A release takes the chart's `values.yaml` at the pointer's commit, then the Secret `ledger-lab-values` (key
-`values.yaml`) of the bank's namespace, then its own component, version and image tag from the pointer. The pointer CI
-writes names no other values file, so on the server the Secret holds everything set over the chart's defaults: what
-`infra/server/values.yaml` sets, `ingress.host`, `passwords`, `keys`, `invites` and `alertmanager.mail`.
+A release takes the chart's `values.yaml` at the pointer's commit, then the values files the pointer names at that
+commit, then the Secret `ledger-lab-values` (key `values.yaml`) of the bank's namespace, then its own component, version
+and image tag from the pointer. The pointer CI writes names `infra/server/values.yaml`, so the server's profile (load,
+warm-up, certificate issuer) comes from git; the Secret holds what stays out of git: `passwords`, `keys`, `invites`,
+`ingress.host`, `image.repository` and `alertmanager.mail`.
 
 ```bash
-infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -   # the server: from the files deploy.sh reads
+infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -   # the server: its passwords, server.env, the domain
 kubectl -n ledger-lab create secret generic ledger-lab-values --from-file=values.yaml=<file outside the repository> \
   --dry-run=client -o yaml | kubectl apply -f -                    # any other cluster
 ```
 
-`flux-values.sh` prints the Secret and writes nothing to the cluster. It takes what `deploy.sh` gives the chart
-(`infra/server/values.yaml`, the passwords file, `server.env`, the domain, the image repository) but the image tags
-and the version, which the pointer sets. It refuses, printing nothing, when a setting of
-[mailed invites](#mailed-invites) is missing or a `change-me` password would reach the server.
+`flux-values.sh` prints the Secret and writes nothing to the cluster; it needs the tunnel. The passwords are the ones
+the server runs with, read from its Secret `db-passwords`; a role of the chart missing there gets a new random one,
+named on stderr, and a password there is never changed. The laptop's passwords file is not read: after the move a
+deploy needs no laptop. The rest comes from `server.env`, the domain and the image repository; the image tags and the
+version are the pointer's. It refuses, printing nothing, when a setting of [mailed invites](#mailed-invites) is
+missing, when the server has no `db-passwords` or kubectl cannot read it, or when a `change-me` password would reach the
+server with `infra/server/values.yaml` and the Secret together.
 
 - **Create it before the first pointer.** Flux treats it as optional: without it the releases run the chart's
   placeholders, `change-me` passwords and local image names.
@@ -196,7 +200,8 @@ deploy, as a commit's own scripts write its pointer:
 git fetch origin --tags
 version=$(curl -s https://<domain>/api/site | jq -r .version)
 infra/flux/deployed-release.sh "$version" origin/deploy > <deployed.yaml>   # the pointer the cluster runs in full
-PREVIOUS_RELEASE=<deployed.yaml> infra/flux/release.sh <commit> https://github.com/<owner>/<repository> > <release.yaml>
+PREVIOUS_RELEASE=<deployed.yaml> infra/flux/release.sh <commit> https://github.com/<owner>/<repository> \
+  infra/server/values.yaml > <release.yaml>
 ```
 
 Then commit the file as `release.yaml` on top of `deploy` and push, without force.
@@ -211,9 +216,11 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   stays back until the operator moves it forward, to that commit or a later one.
 - **A pointer pushed outside the window waits** for minute 10.
 - **CI's job** (`.github/workflows/deploy-pointer.yml`) runs only when the repository variable `DEPLOY_SITE_URL` is
-  set. It can be started by hand, but not while a chain runs: control shows the new version 2 minutes before its own
-  check ends, and the job would take the chain for done. So would a scheduled run that GitHub starts late, into the
-  next hour's chain.
+  set, scheduled at :55. It moves the pointer only within :55-:09 UTC: outside it a run exits 0 and asks neither the
+  site nor GitHub, so a scheduled run that GitHub starts after :09 skips the hour, and a run started by hand is held to
+  the same minutes. `ANY_MINUTE=1` lifts that only for `infra/ci/move-pointer.sh` run by hand, and not while a chain
+  runs: control shows the new version 2 minutes before its own check ends, and the run would take the chain for
+  done.
 - **Every completed e2e run of a commit counts**, pushed, nightly or by hand: a red nightly run after a green one holds
   the queue until a rerun is green.
 
@@ -338,11 +345,12 @@ its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
    kubectl -n ledger-lab delete secret -l owner=helm,name=ledger-lab
    ```
 
-   The rehearsal moved 32 objects this way.
+   The rehearsal moved 32 objects this way. From here until step 3 is done, do not run `deploy.sh`: with no HelmRelease
+   yet its Flux check passes, and it would upgrade cert-manager before Helm refuses on the objects' new owners.
 
-3. **Flux takes them.** Create the Secret `ledger-lab-values` with the values the release ran with,
+3. **Flux takes them.** Create the Secret `ledger-lab-values`, its passwords from the server's `db-passwords`,
    `infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -`, install Flux, and push the first pointer, at the
-   commit the cluster runs and without `PREVIOUS_RELEASE`. In the rehearsal the six releases were installed over the
+   commit the cluster runs, naming `infra/server/values.yaml` (the profile, from git) and without `PREVIOUS_RELEASE`. In the rehearsal the six releases were installed over the
    running objects in about 2.5 minutes. Then set `DEPLOY_SITE_URL`, and the next merge is deployed by CI and Flux.
    From here on `deploy.sh` refuses, before it changes anything, while a HelmRelease is in the bank's namespace (Helm
    would refuse its one release on objects that belong to the six, but only after cert-manager was upgraded), and

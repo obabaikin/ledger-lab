@@ -3,7 +3,8 @@
 # answers as GitHub's list of e2e runs: the pointer stays while the site runs another version or does not answer and
 # while the next commit's last completed e2e run did not pass; a commit with nothing to deploy is passed; a passed e2e
 # gives one commit on deploy, to the next commit of main and no further, a merge counting as one commit; a commit the
-# pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts; a run
+# pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts and names
+# the server's values file after the chart's; a run
 # outside :55-:09 UTC, told the minute by a date that answers for the clock, leaves the pointer unless ANY_MINUTE=1;
 # and the workflow starts the script by the hour and by hand only.
 set -eu
@@ -15,6 +16,7 @@ WORKFLOW="$HERE/../../.github/workflows/deploy-pointer.yml"
 # The scripts a commit decides its own pointer with.
 OWN_SCRIPTS="infra/ci/changed.sh infra/ci/module-tag.sh infra/flux/release.sh"
 URL=http://git.example.invalid/ledger-lab.git
+SERVER_VALUES=infra/server/values.yaml
 SITE=http://site.example.invalid
 failures=0
 work=$(mktemp -d)
@@ -99,7 +101,7 @@ commit_change() {
 }
 # A pointer made by hand, as the first one is: point <commit> [<the pointer deployed in full>].
 point() {
-  PREVIOUS_RELEASE="${2:-}" "$RELEASE" "$1" "$URL" >"$work/pointed.yaml"
+  PREVIOUS_RELEASE="${2:-}" "$RELEASE" "$1" "$URL" "$SERVER_VALUES" >"$work/pointed.yaml"
   blob=$(git hash-object -w "$work/pointed.yaml")
   tree=$(printf '100644 blob %s\trelease.yaml\n' "$blob" | git mktree)
   parent=$(git rev-parse --verify --quiet refs/heads/deploy || true)
@@ -109,14 +111,14 @@ version_of() { git describe --tags --match 'v[0-9]*' --long --always "$1"; }
 tip() { git rev-parse --verify --quiet refs/heads/deploy || echo none; }
 pointed() { git show refs/heads/deploy:release.yaml | sed -n 's/^  ref: {commit: "\(.*\)"}$/\1/p'; }
 # Runs the script in the clone, the site answering with a version; the rest of the line is the environment of the run.
-# Leaves the exit code in $status and the output in $work/output.
+# Leaves the exit code in $status and the output in $work/output. An ANY_MINUTE of the caller's does not reach it.
 move() {
   site_version="$1"
   shift
   status=0
   : >"$calls"
   (cd "$clone" && env PATH="$tools:$PATH" CALLS="$calls" RUNS="$runs" SITE_URL="$SITE" REPOSITORY_URL="$URL" \
-    GITHUB_REPOSITORY=owner/bank MINUTE="$IN_WINDOW" SITE_ANSWER="{\"turnstileSiteKey\": null, \"version\": \"$site_version\"}" "$@" \
+    GITHUB_REPOSITORY=owner/bank MINUTE="$IN_WINDOW" ANY_MINUTE= SITE_ANSWER="{\"turnstileSiteKey\": null, \"version\": \"$site_version\"}" "$@" \
     "$SCRIPT") >"$work/output" 2>&1 || status=$?
 }
 stays() {
@@ -128,7 +130,7 @@ for script in $OWN_SCRIPTS; do
   cp "$HERE/../../$script" "$script"
 done
 base=$(commit_change reporting/build.gradle.kts ledger-service/build.gradle.kts gateway/build.gradle.kts \
-  generator/build.gradle.kts control/build.gradle.kts infra/helm/ledger-lab/values.yaml)
+  generator/build.gradle.kts control/build.gradle.kts infra/helm/ledger-lab/values.yaml "$SERVER_VALUES")
 git clone -q "$bank" "$clone"
 # After the clone: the script has to bring the tags itself, the versions are counted from them.
 git tag v1.0.0 "$base"
@@ -210,9 +212,13 @@ check "the e2e runs asked about are the completed ones of the e2e workflow for t
   "$(grep '^gh ' "$calls")" \
   "gh api --method GET repos/owner/bank/actions/workflows/e2e.yml/runs -f head_sha=$gateway -f status=completed -F per_page=100"
 check "the site is asked for its version at /api/site" "$(grep -c "^curl .* $SITE/api/site\$" "$calls")" 1
-PREVIOUS_RELEASE="$work/base.yaml" "$RELEASE" "$gateway" "$URL" >"$work/expected.yaml"
+PREVIOUS_RELEASE="$work/base.yaml" "$RELEASE" "$gateway" "$URL" "$SERVER_VALUES" >"$work/expected.yaml"
 check "the pointer is the commit's release.yaml, its checks decided against the pointer deployed in full" \
   "$(git show refs/heads/deploy:release.yaml | cmp -s - "$work/expected.yaml" && echo same || echo differs)" same
+check "every release of the pointer reads the server's values file after the chart's, then the Secret" \
+  "$(git show refs/heads/deploy:release.yaml | tr '\n' '|' |
+    grep -oF "|      valuesFiles:|        - infra/helm/ledger-lab/values.yaml|        - $SERVER_VALUES|  valuesFrom:|" |
+    wc -l | tr -d ' ')" 6
 check "so the service whose tag changed gets the release check" \
   "$(grep -c '^    releaseCheck: {enabled: true}$' "$work/expected.yaml")" 1
 check "the pointer's commit holds release.yaml alone" "$(git ls-tree -r --name-only refs/heads/deploy)" release.yaml

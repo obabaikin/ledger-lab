@@ -7,7 +7,8 @@
 # A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back by hand, and it
 # stays until the operator moves it forward, to that commit or a later one.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
-# its images were tagged by its module-tag.sh, whatever main's newest says.
+# its images were tagged by its module-tag.sh, whatever main's newest says. Its pointer names the server's values file
+# at that commit, which Flux reads from the commit's tree, after the chart's own and before the Secret's.
 # A run outside :55-:09 UTC, the minutes between the hour's chain and the next window, leaves the pointer and asks
 # nothing; ANY_MINUTE=1 lifts that for the operator's run by hand.
 # Usage: SITE_URL=<the site's address> REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name>
@@ -35,6 +36,7 @@ NOTHING=3
 CHANGED=infra/ci/changed.sh
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
+SERVER_VALUES=infra/server/values.yaml
 # The minutes of the hour, UTC, a run may move the pointer in; the span wraps over the full hour.
 POINTER_MINUTES_FROM=55
 POINTER_MINUTES_TO=9
@@ -131,7 +133,7 @@ for candidate in $(git rev-list --first-parent --reverse "$deployed..$main"); do
     echo "the last completed e2e run of $candidate: $conclusion; the pointer stays"
     exit 0
   fi
-  PREVIOUS_RELEASE="$previous" "$own/$RELEASE" "$candidate" "$REPOSITORY_URL" >"$release"
+  PREVIOUS_RELEASE="$previous" "$own/$RELEASE" "$candidate" "$REPOSITORY_URL" "$SERVER_VALUES" >"$release"
   blob=$(git hash-object -w "$release")
   tree=$(printf '100644 blob %s\t%s\n' "$blob" "$POINTER_FILE" | git mktree)
   pointer=$(git commit-tree "$tree" -p "$tip" -m "deploy $candidate")

@@ -2,11 +2,12 @@ name: deploy pointer
 
 on:
   schedule:
-    # After the hour's deploy has had its time (the window opens at :10, a chain still running at :55 is alerted) and
-    # before the next window, so a pointer moved here is applied in it. A passed e2e does not start a run: the pointer
-    # is applied in the window only, and a run in the middle of a chain could take the chain for done
-    # (move-pointer.sh's known limit, which a run started by hand keeps).
-    - cron: '57 * * * *'
+    # The pointer moves only within :55-:09 UTC (move-pointer.sh): after the hour's chain has had its time and before
+    # the next window opens at :10, so a pointer moved here is applied in it. A run GitHub starts after :09 leaves the
+    # pointer, and the deploy waits for the next hour. A run started by hand is held to the same minutes; ANY_MINUTE=1
+    # is for the operator running the script by hand. A passed e2e does not start a run: a run in the middle of a chain
+    # could take the chain for done (move-pointer.sh's known limit).
+    - cron: '55 * * * *'
   workflow_dispatch:
 
 permissions:
