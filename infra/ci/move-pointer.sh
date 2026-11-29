@@ -8,12 +8,15 @@
 # stays until the operator moves it forward, to that commit or a later one.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
 # its images were tagged by its module-tag.sh, whatever main's newest says.
+# A run outside :55-:09 UTC, the minutes between the hour's chain and the next window, leaves the pointer and asks
+# nothing; ANY_MINUTE=1 lifts that for the operator's run by hand.
 # Usage: SITE_URL=<the site's address> REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name>
-# infra/ci/move-pointer.sh, in a clone with the whole history; gh needs GH_TOKEN. Writes nothing but the branch deploy.
+# [ANY_MINUTE=1] infra/ci/move-pointer.sh, in a clone with the whole history; gh needs GH_TOKEN. Writes nothing but the
+# branch deploy.
 # Known limit: control reports a version as soon as its pod runs, while its own release check (the chart's
 # releaseCheck.settleSeconds and its queries) is still to end; a run within that time takes the chain for done and may
-# move the pointer although control is then rolled back. The workflow's hourly run comes after the hour's chain has had
-# its time; the limit is left for a run started by hand while a chain is running.
+# move the pointer although control is then rolled back. A run within :55-:09 comes after the hour's chain has had its
+# time; the limit is left for a run with ANY_MINUTE=1 while a chain is running.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -32,10 +35,20 @@ NOTHING=3
 CHANGED=infra/ci/changed.sh
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
+# The minutes of the hour, UTC, a run may move the pointer in; the span wraps over the full hour.
+POINTER_MINUTES_FROM=55
+POINTER_MINUTES_TO=9
 
 if [ $# -ne 0 ] || [ -z "${SITE_URL:-}" ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
   echo "usage: SITE_URL=<address> REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
   exit 2
+fi
+
+minute=$(date -u +%M)
+minute=${minute#0}
+if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -lt "$POINTER_MINUTES_FROM" ] && [ "$minute" -gt "$POINTER_MINUTES_TO" ]; then
+  printf 'outside :%02d-:%02d UTC (now :%02d): the pointer stays\n' "$POINTER_MINUTES_FROM" "$POINTER_MINUTES_TO" "$minute"
+  exit 0
 fi
 
 site=$(curl -sf --max-time "$SITE_TIMEOUT_SECONDS" "$SITE_URL/api/site" | jq -er '.version | strings') || site=""

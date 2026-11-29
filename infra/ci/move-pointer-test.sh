@@ -3,8 +3,9 @@
 # answers as GitHub's list of e2e runs: the pointer stays while the site runs another version or does not answer and
 # while the next commit's last completed e2e run did not pass; a commit with nothing to deploy is passed; a passed e2e
 # gives one commit on deploy, to the next commit of main and no further, a merge counting as one commit; a commit the
-# pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts; and the
-# workflow starts the script by the hour and by hand only.
+# pointer was at before is left to the operator; a commit's pointer is written by that commit's own scripts; a run
+# outside :55-:09 UTC, told the minute by a date that answers for the clock, leaves the pointer unless ANY_MINUTE=1;
+# and the workflow starts the script by the hour and by hand only.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -55,7 +56,18 @@ else
   echo '{"total_count": 0, "workflow_runs": []}'
 fi
 EOF
-chmod +x "$tools/curl" "$tools/gh"
+# The minute of the hour is MINUTE's; any other date is the system's.
+cat >"$tools/date" <<EOF
+#!/bin/sh
+if [ "\$*" = "-u +%M" ]; then
+  echo "\$MINUTE"
+else
+  exec $(command -v date) "\$@"
+fi
+EOF
+chmod +x "$tools/curl" "$tools/gh" "$tools/date"
+# A minute the pointer may move in, for the checks that are not about the minute.
+IN_WINDOW=57
 
 # The completed e2e runs of a commit, as GitHub lists them, in the order given:
 # e2e_runs <commit> <conclusion>@<started>[@<created>] ...; a run that was not rerun was created when it started.
@@ -104,7 +116,7 @@ move() {
   status=0
   : >"$calls"
   (cd "$clone" && env PATH="$tools:$PATH" CALLS="$calls" RUNS="$runs" SITE_URL="$SITE" REPOSITORY_URL="$URL" \
-    GITHUB_REPOSITORY=owner/bank SITE_ANSWER="{\"turnstileSiteKey\": null, \"version\": \"$site_version\"}" "$@" \
+    GITHUB_REPOSITORY=owner/bank MINUTE="$IN_WINDOW" SITE_ANSWER="{\"turnstileSiteKey\": null, \"version\": \"$site_version\"}" "$@" \
     "$SCRIPT") >"$work/output" 2>&1 || status=$?
 }
 stays() {
@@ -165,6 +177,25 @@ operator=$(git commit-tree "$before^{tree}" -p "$before" -m "by hand, meanwhile"
 move "$(version_of "$base")" MEANWHILE="git -C '$bank' update-ref refs/heads/deploy $operator"
 check "a pointer moved by hand while the run was deciding is kept and the run fails" \
   "$([ "$status" -ne 0 ] && echo failed || echo ended) $(tip)" "failed $operator"
+git update-ref refs/heads/deploy "$before"
+
+passed "$gateway"
+move "$(version_of "$base")" MINUTE=30
+stays "at :30 the pointer stays and the run ends well"
+check "and neither the site nor GitHub is asked then" "$(grep -c '^\(curl\|gh\) ' "$calls" || true)" 0
+check "the run says the minute is outside :55-:09 UTC" \
+  "$(cat "$work/output")" "outside :55-:09 UTC (now :30): the pointer stays"
+for minute in 55 00 09; do
+  move "$(version_of "$base")" MINUTE="$minute"
+  check "at :$minute the pointer moves" "$status $(pointed)" "0 $gateway"
+  git update-ref refs/heads/deploy "$before"
+done
+for minute in 54 10; do
+  move "$(version_of "$base")" MINUTE="$minute"
+  stays "at :$minute the pointer stays"
+done
+move "$(version_of "$base")" MINUTE=30 ANY_MINUTE=1
+check "with ANY_MINUTE=1 the pointer moves at :30 too" "$status $(pointed)" "0 $gateway"
 git update-ref refs/heads/deploy "$before"
 
 e2e_runs "$gateway" failure@2026-11-26T10:00:00Z success@2026-11-26T12:00:00Z
