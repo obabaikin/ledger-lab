@@ -1429,7 +1429,9 @@ class WorkflowTest(unittest.TestCase):
 
     def setUp(self):
         self.text = WORKFLOW.read_text()
-        self.job = self.text[self.text.index("\n  e2e:\n"):]
+        start = self.text.index("\n  e2e:\n")
+        following = re.search(r"\n  [a-zA-Z-]+:\n", self.text[start + 1:])
+        self.job = self.text[start:start + 1 + following.start()] if following else self.text[start:]
 
     def one(self, pattern, text=None):
         found = re.findall(pattern, self.text if text is None else text, re.MULTILINE)
