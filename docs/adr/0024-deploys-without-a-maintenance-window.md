@@ -21,8 +21,7 @@ messages between the services have no schema registry, so their compatibility re
 **Flux pulls a pointer; nothing pushes to the cluster.** Flux runs in the cluster with four controllers (source,
 kustomize, helm, notification) and follows the branch `deploy` of the public repository. The branch holds one file,
 `release.yaml`, written by `infra/flux/release.sh`: the commit of `main` to run and six Helm releases of the one chart
-at that commit. GitHub holds no key of the cluster; the cluster holds one token of GitHub, fine-grained and for this repository
-only, with which Flux reports the end of a chain (below). Passwords and keys reach the
+at that commit. GitHub holds no key of the cluster, and the cluster none of GitHub. Passwords and keys reach the
 releases from a Secret in the cluster, never from git.
 
 **Six releases in a chain, one service at a time.** `platform` (Kafka, Postgres, monitoring, what the services share),
@@ -44,32 +43,38 @@ any moment, and a failure names its service.
   (measured on k3d), and a new pod reports ready only once it holds partitions.
 
 **The newest ready commit of `main`.** `infra/ci/move-pointer.sh` moves the pointer to the newest first-parent commit
-of `main` after the pointer's whose job `ReadyToDeploy` of its last end-to-end run passed (the one job that needs every
-check the commit has to pass) and that has something to deploy against the pointer's commit: a change to what the
+of `main` after the one that runs whose job `ReadyToDeploy` of its last end-to-end run passed (the one job that needs
+every check the commit has to pass) and that has something to deploy against the one that runs: a change to what the
 server renders, a module's image, the chart or the server's values file, or to the script that writes the pointer
-(`infra/ci/changed.sh`). The commits between are passed, and the deploy goes from what runs to that commit at once. A
-commit the pointer was at before is not pointed at again, so the operator's move back is not undone by the next run.
-The job writes nothing but the branch `deploy`; `main` takes pull requests only.
+(`infra/ci/changed.sh`). What runs is the pointer holding the version the site reports (`infra/flux/deployed-release.sh`;
+control is the last release of the chain, so it reports a pointer's version only once the whole chain is through); a
+site that does not answer leaves the pointer. The commits between are passed, and the deploy goes from what runs to
+that commit at once. A commit the pointer was at before is not pointed at again, so the operator's move back is not
+undone by the next run, and a commit whose chain failed is followed by the next ready one; while no commit newer than
+the pointer's is ready the pointer stays, so an older ready one never takes it back. The job writes nothing but the
+branch `deploy`; `main` takes pull requests only.
 
-- **Only once the chain before is through.** The Kustomization that applies the pointer waits for every release it
-  applies (`wait`, at most 35 minutes), and a HelmRelease is ready only once its upgrade and its test passed, so the
-  Kustomization's end is the end of the whole chain. Flux's notification-controller reports that end as a commit status
-  on the pointer's commit of the branch `deploy` (provider `github`, only the Kustomization's final event of a
-  reconciliation), and the pointer moves only when that status is `success`: none yet, pending or failed hold it.
-- **Who starts it.** `ReadyToDeploy` finished on main (the end of `e2e.yml`), the end of a chain on the server (Flux's
-  `githubdispatch` provider sends a `repository_dispatch`), a run every hour in case an event was lost, and the
-  operator by hand. No minute of the hour is kept: the window below holds the start, and the status above the order.
+- **The order is held by time.** A chain starts within :20-:22 (below) and is to end by :55, so the pointer writes
+  nothing within :20-:55: a run then ends with "a chain may be running" and asks nothing. Outside those minutes the
+  site's version tells what the last chain left. `ANY_MINUTE=1` lifts the minutes for the operator's run by hand.
+- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is), a run every
+  hour at :00, for a commit whose `ReadyToDeploy` finished within :20-:55 and for a lost event, and the operator by
+  hand.
 
-**A deploy starts between minute 20 and 25 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
+**A deploy starts between minute 20 and 22 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
 over 7 days on the server (167 periods) every verdict came 15.0 minutes after the period's end, median, p90 and
-maximum alike, all `RECONCILED`. So the window opens at :20, and only once control's `/api/bank/periods` gives the
-last period that is over its verdict; without one the hour is skipped and the opening job's log says why, and a job
-that cannot read the periods fails, which is an alert, and leaves the window closed. Outside the window the
-Kustomization that applies the pointer is suspended; a chain that has started is not held by it and runs to its end,
-by :55. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
+maximum alike, all `RECONCILED`. So the window opens at :20, and only once control's `/api/bank/periods` reports the
+closing of the last period that is over ended, `RECONCILED` or `FAILED`; while it is still closing the hour is
+skipped and the opening job's log says why, and a job that cannot read the periods fails, which is an alert, and
+leaves the window closed. The operator opens the window without that check by hand
+([operations](../guides/operations.md)). Outside the window the Kustomization that applies the pointer is suspended; a
+chain that has started is not held by it and runs to its end, which is to come by :55. Nothing stops a chain at :55:
+each release has 10 minutes to become ready, so six give at most 60; a chain with every service checked took 13 to
+19 minutes on k3d, and one still running at :55 is an alert. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
 `flux resume` waits for the reconciliation and its retry once opened a window that had closed meanwhile; closing is
-`flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (60 s to start,
-180 s to end) stay below the window's 5 minutes, so a late job never acts after the job of the other kind. Their
+`flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
+60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes, so a late job never acts after the job of
+the other kind. Their
 account may get and patch that one Kustomization and list the Kustomizations of Flux's namespace. This gives the hour
 a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
 
@@ -89,8 +94,10 @@ checked" and fails.
 - A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
-  version, the generator and control were not touched. Flux then reports the chain failed on the pointer's commit, so the
-  pointer waits until the operator moves it.
+  version, the generator and control were not touched. The failure is mailed; control did not get the pointer's
+  version, so the site still reports the one before, and after :55 the pointer goes to the next ready commit, the fix.
+- **After a rollback the next merged pull request is the fix or a revert**: it is the newest commit and is deployed by
+  itself, and the operator who moved the pointer back does not have to move it again.
 - Flux also restores a field of the chart that was changed by hand in the cluster.
 
 **The operator learns the outcome by mail.** Flux's events go to Alertmanager (one pod), which mails the ends of a
@@ -132,10 +139,10 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 - **What the cluster's Secret changes is not checked**, and a changed database password restarts no pod.
 - **Drift is corrected at the release's interval of an hour**, and a field added by hand that the chart does not set
   is not removed.
-- **A chain that runs past 35 minutes is reported failed** while it may still end well; the pointer then waits for
-  the next window, whose reconciliation finds the chain through and reports it done.
-- **A token of GitHub lives in the cluster**, for the commit status and the dispatch. It is fine-grained, for this
-  repository only, and kept in a Secret of Flux's namespace, never in git.
+- **The order rests on the clock.** A chain that runs past :55 is not seen by the pointer, which may then write a new
+  one; it is applied at the next :20, and the alert at :55 has told the operator.
+- **A pointer moved right after :55 waits for the next :20**, up to 25 minutes, and a merge whose `ReadyToDeploy`
+  finished within :20-:55 waits for the run at :00.
 - **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
 
 ## Considered
@@ -156,6 +163,12 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
   before it is read), not by the queue; the step from one version to the next is checked by the end-to-end test commit
   by commit; and a queue of several merges took as many hours, each waiting for the site to report the version of the
   one before.
+- **Flux's commit status and `repository_dispatch` for "the chain before is through".** Flux's notification-controller
+  can set a commit status on the pointer's commit when its Kustomization, waiting for every release, is ready, and send
+  a dispatch that starts the pointer's job. Built and dropped: the dispatch needs a GitHub token with write access to
+  the repository's contents in the cluster, and the status, the dispatch, the token's Secret and a switch for k3d
+  added flags and ways to fail; the order is held by the minutes instead (decided by the author: the fewer flags, the
+  fewer errors). To revisit if the minutes hold deploys back too long.
 - **Kargo for the queue of commits.** Not measured; the queue is one CI script with tests. To revisit if that script
   starts to fail.
 - **Blue/green.** Twice the bank's memory.

@@ -128,11 +128,13 @@ The hour of a deploy (UTC):
 
 | Minute | What happens |
 |---|---|
-| any | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the pointer's whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the pointer's commit (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed), once Flux's commit status on the pointer's commit says its chain is through |
+| :56-:19 | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the one that runs (the pointer holding the site's version) whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the one that runs (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed) |
+| :00 | CI's hourly run of `deploy pointer` |
 | :00-:15 | control closes the hour's period and gives its verdict |
-| :20 | the window opens, if the last period that is over has its verdict: Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
-| :25 | the window closes; a chain that has started runs to its end |
-| :55 | a chain still running is an alert; Flux reports it failed after 35 minutes |
+| :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
+| :22 | the window closes; a chain that has started runs to its end |
+| :20-:55 | the pointer is not written: a chain may be running |
+| :55 | a chain still running is an alert; nothing stops it (each release has 10 minutes) |
 
 A chain replaces one service at a time and only the services whose image changed; control restarts every time, as it
 shows the version. A changed service is checked 2 minutes after its new pods are ready: no transfer over 3 s, no `503`
@@ -147,32 +149,21 @@ with two about 7, with none 2 to 3.
 infra/flux/install.sh https://github.com/<owner>/<repository>   # safe to run again; WINDOW=off leaves out the window
 ```
 
-It refuses without the Secret `github-token` in `flux-system`, with which Flux tells GitHub that a chain is through: a
-fine-grained token of this repository only, with the permissions "Commit statuses: write" (the status on the pointer's
-commit) and the one GitHub's API asks for a `repository_dispatch` (GitHub lists that endpoint under "Contents: write").
-Created on the server once, as `ledger-lab-values`, and never in git:
-
-```bash
-kubectl -n flux-system create secret generic github-token --from-literal=token=<token>
-```
-
 It installs Flux 2.10 (the chart `fluxcd-community/flux2` 2.20.0, four controllers) into `flux-system`, the source and
-the Kustomization `deploy` that read the branch every minute and waits for every release it applies (at most
-35 minutes), the Provider and Alert that send the releases' events to Alertmanager, two Providers and Alerts that
-report the Kustomization's end to GitHub (a commit status on the pointer's commit, a `repository_dispatch` that starts
-CI's job), the rights of Prometheus and kube-state-metrics to read Flux's namespace, and the two CronJobs of the
+the Kustomization `deploy` that read the branch every minute, the Provider and Alert that send the releases' events to
+Alertmanager, the rights of Prometheus and kube-state-metrics to read Flux's namespace, and the two CronJobs of the
 window. It needs `kubectl` and `helm` pointed at the cluster.
 
 - **A first install can run out of time** (5 minutes): on a slow network the controllers' images took 3 to 4 minutes
   each. Run it again, or set `FLUX_INSTALL_TIMEOUT=15m`; the bank's pods are not touched.
 - **Right after an install the window is open**, whatever the minute: the Kustomization is suspended first by the
-  closing job at :25. A pointer that is already there is applied at once.
-- **The window's opening job reads control's `/api/bank/periods?limit=1`.** Without a verdict for the last period that
-  is over its log says `skipped: no verdict ...` and the hour is skipped; a failed read fails the job
-  (`DeployWindowJobFailed`) and the window stays closed:
-  `kubectl -n flux-system logs job/<deploy-window-open-...>`.
-- **`GITHUB=off`**, as k3d and the end-to-end test install it, needs no token: Flux tells GitHub nothing, and the
-  Kustomization does not wait for the releases.
+  closing job at :22. A pointer that is already there is applied at once.
+- **The window's opening job reads control's `/api/bank/periods?limit=1`.** While the last period that is over is
+  still closing (its state is neither `RECONCILED` nor `FAILED`) its log says `skipped: ... still closing` and the hour
+  is skipped; a failed read fails the job (`DeployWindowJobFailed`) and the window stays closed:
+  `kubectl -n flux-system logs job/<deploy-window-open-...>`. To open the window without that check, as when control
+  does not answer, remove the pause by hand within :20-:22; the closing job pauses it again at :22:
+  `kubectl -n flux-system patch kustomization deploy --type merge -p '{"spec":{"suspend":false}}'`.
 - **Flux's own pods are outside the memory alert**: their limits are in `infra/flux/flux-values.yaml`, not in the chart.
 
 ### Values and secrets
@@ -211,7 +202,7 @@ server with `infra/server/values.yaml` and the Secret together.
 ### Moving the pointer by hand
 
 The pointer is `release.yaml`, the only file of the branch `deploy`. The operator writes it for the first pointer, after
-a rollback (CI waits, as Flux reports the pointer's chain failed) and to go back. From a checkout of the commit to
+a rollback, when the fix is not merged yet, and to go back. From a checkout of the commit to
 deploy, as a commit's own scripts write its pointer:
 
 ```bash
@@ -228,16 +219,19 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   the chart or a values file given (`infra/server/values.yaml`) differs. Without it, as for the first pointer, no
   service is checked. `deployed-release.sh` exits 1 when no
   pointer holds the site's version.
-- **Forward** after a rollback: to the commit with the fix. The pointer's commit has to be a first-parent commit of
-  `main`, or CI's job fails and waits for a hand.
+- **After a rollback the next merged pull request is the fix or a revert.** It is the newest commit of `main`, and CI
+  deploys it after :55 without a hand; the failed commit is not pointed at again.
+- **Forward** by hand: to the commit with the fix. The pointer's commit has to be a first-parent commit of `main`, or
+  CI's job fails and waits for a hand.
 - **Back:** the pointer to the commit before. CI does not point at a commit again that the pointer was at before; it
-  moves on to a newer ready commit it has not been at, once Flux reports the chain of the pointer back through.
-- **A pointer pushed outside the window waits** for minute 20.
+  moves on to a newer ready commit it has not been at.
+- **Not within :20-:55**, by hand either: a chain may be running. A pointer pushed outside the window waits for
+  minute 20.
 - **CI's job** (`.github/workflows/deploy-pointer.yml`) runs only when the repository variable `DEPLOY_SITE_URL` is
-  set. It starts when `ReadyToDeploy` finished on main, when Flux ended a chain (`repository_dispatch`), every hour at
-  :30 in case an event was lost, and by hand; no minute of the hour is kept. It moves the pointer only when Flux's
-  commit status `kustomization/deploy/...` on the pointer's commit is `success`; otherwise its run says that Flux has
-  not reported the chain's end yet, or what it reported.
+  set. It starts when `ReadyToDeploy` finished on main, every hour at :00, and by hand. Within :20-:55 UTC it writes
+  nothing and says `within :20-:55 UTC a chain may be running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run
+  of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
+  pointer; while no commit newer than the pointer's is ready, the pointer stays.
 - **The commit's last run of `e2e.yml` counts**, pushed, nightly or by hand, a rerun by the time it started: the
   pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
   says for each newer commit why it passed it: no run or `ReadyToDeploy` not finished yet ("has not finished"),
@@ -369,8 +363,8 @@ its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
    yet its Flux check passes, and it would upgrade cert-manager before Helm refuses on the objects' new owners.
 
 3. **Flux takes them.** Create the Secret `ledger-lab-values`, its passwords from the server's `db-passwords`,
-   `infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -`, and the Secret `github-token`
-   ([Installing Flux](#installing-flux)), install Flux, and push the first pointer, at the
+   `infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -`, install Flux
+   ([Installing Flux](#installing-flux)), and push the first pointer, at the
    commit the cluster runs, naming `infra/server/values.yaml` (the profile, from git) and without `PREVIOUS_RELEASE`. In the rehearsal the six releases were installed over the
    running objects in about 2.5 minutes. Then set `DEPLOY_SITE_URL`, and the next merge is deployed by CI and Flux.
    From here on `deploy.sh` refuses, before it changes anything, while a HelmRelease is in the bank's namespace (Helm
