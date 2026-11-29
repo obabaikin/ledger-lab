@@ -122,7 +122,7 @@ class RealPrometheusTest extends IntegrationTest {
                         + "        labels: {" + labels(target) + "}")
                 .collect(Collectors.joining("\n"));
             var config = "global:\n  scrape_interval: " + SCRAPE_INTERVAL.toSeconds() + "s\n  scrape_timeout: 800ms\nscrape_configs:\n" + jobs + "\n";
-            var container = new GenericContainer<>("prom/prometheus:v3.5.0")
+            var container = new GenericContainer<>("prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996")
                 .withCopyToContainer(Transferable.of(config), "/etc/prometheus/prometheus.yml")
                 .withExposedPorts(PROMETHEUS_PORT)
                 .waitingFor(Wait.forHttp("/-/ready").forPort(PROMETHEUS_PORT));
