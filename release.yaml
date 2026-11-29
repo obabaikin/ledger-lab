@@ -1,0 +1,198 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: ledger-lab
+  namespace: ledger-lab
+spec:
+  interval: 1h
+  url: https://github.com/obabaikin/ledger-lab
+  ref: {commit: "9a9d57ac1225fbbfba5f90e1e210d55e07cd83fe"}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: platform
+  namespace: ledger-lab
+spec:
+  releaseName: platform
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: platform
+    version: "v1.3.0-0-g9a9d57a"
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: reporting
+  namespace: ledger-lab
+spec:
+  releaseName: reporting
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  test: {enable: true}
+  dependsOn: [{name: platform}]
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: reporting
+    version: "v1.3.0-0-g9a9d57a"
+    services: {reporting: {tag: "a7d7e5a77ce9"}}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ledger
+  namespace: ledger-lab
+spec:
+  releaseName: ledger
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  test: {enable: true}
+  dependsOn: [{name: reporting}]
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: ledger
+    version: "v1.3.0-0-g9a9d57a"
+    services: {ledger: {tag: "58b317cb8cb9"}}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: gateway
+  namespace: ledger-lab
+spec:
+  releaseName: gateway
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  test: {enable: true}
+  dependsOn: [{name: ledger}]
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: gateway
+    version: "v1.3.0-0-g9a9d57a"
+    services: {gateway: {tag: "de339ce0ce03"}}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: generator
+  namespace: ledger-lab
+spec:
+  releaseName: generator
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  test: {enable: true}
+  dependsOn: [{name: gateway}]
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: generator
+    version: "v1.3.0-0-g9a9d57a"
+    services: {generator: {tag: "c1b9ce630865"}}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: control
+  namespace: ledger-lab
+spec:
+  releaseName: control
+  interval: 1h
+  timeout: 10m
+  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
+  # after it do not start.
+  upgrade:
+    remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
+  driftDetection: {mode: enabled}
+  test: {enable: true}
+  dependsOn: [{name: generator}]
+  chart:
+    spec:
+      chart: infra/helm/ledger-lab
+      sourceRef: {kind: GitRepository, name: ledger-lab}
+      # The chart's version stays 0.1.0; a new commit is a new chart.
+      reconcileStrategy: Revision
+      valuesFiles:
+        - infra/helm/ledger-lab/values.yaml
+        - infra/server/values.yaml
+  valuesFrom:
+    - {kind: Secret, name: ledger-lab-values, optional: true}
+  values:
+    component: control
+    version: "v1.3.0-0-g9a9d57a"
+    services: {control: {tag: "4a044d210ddf"}}
