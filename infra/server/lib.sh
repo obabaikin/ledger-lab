@@ -11,6 +11,13 @@ export KUBECONFIG
 NAMESPACE="${NAMESPACE:-ledger-lab}"
 TUNNEL_PORT="${TUNNEL_PORT:-16443}"
 TUNNEL_SOCKET="${TUNNEL_SOCKET:-$CONFIG_DIR/tunnel.sock}"
+IMAGE_REPOSITORY=ghcr.io/obabaikin/ledger-lab
+PASSWORDS="$CONFIG_DIR/values-server.yaml"
+PLACEHOLDER_PASSWORD=change-me
+# Mailed invites and the imprint (ADR 0017), the mails of deploys (ADR 0024); the values stay in server.env, outside
+# the repository.
+REQUIRED_SETTINGS="TURNSTILE_SITE_KEY TURNSTILE_SECRET MAILJET_API_KEY MAILJET_API_SECRET OPERATOR_NAME OPERATOR_ADDRESS OPERATOR_EMAIL DEPLOY_MAIL_TO"
+MAILJET_SMTP=in-v3.mailjet.com:587
 
 require_cluster() {
   if [ ! -f "$KUBECONFIG" ]; then
@@ -46,6 +53,40 @@ maintenance_notice_hours() {
     return 1
   fi
   echo "${notice%h}"
+}
+
+require_settings() {
+  for setting in $REQUIRED_SETTINGS; do
+    eval "value=\${$setting:-}"
+    if [ -z "$value" ]; then
+      echo "$setting is not set: add it to $SERVER_ENV (docs/guides/operations.md, mailed invites)" >&2
+      exit 1
+    fi
+  done
+}
+
+yaml_string() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
+
+# The values from server.env: the invites' keys and operator, and where Alertmanager mails the deploys.
+write_keys() {
+  cat >"$1" <<EOF
+invites:
+  turnstileSiteKey: $(yaml_string "$TURNSTILE_SITE_KEY")
+  mailFrom: $(yaml_string "no-reply@$DOMAIN")
+  operator:
+    name: $(yaml_string "$OPERATOR_NAME")
+    address: $(yaml_string "$OPERATOR_ADDRESS")
+    email: $(yaml_string "$OPERATOR_EMAIL")
+keys:
+  turnstileSecret: $(yaml_string "$TURNSTILE_SECRET")
+  mailjetApiKey: $(yaml_string "$MAILJET_API_KEY")
+  mailjetApiSecret: $(yaml_string "$MAILJET_API_SECRET")
+alertmanager:
+  mail:
+    to: $(yaml_string "$DEPLOY_MAIL_TO")
+    from: $(yaml_string "no-reply@$DOMAIN")
+    smarthost: $(yaml_string "$MAILJET_SMTP")
+EOF
 }
 
 psql_admin() {

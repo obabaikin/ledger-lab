@@ -11,16 +11,13 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
-IMAGE_REPOSITORY=ghcr.io/obabaikin/ledger-lab
 MODULES="ledger-service gateway generator control reporting"
 CERT_MANAGER_CHART="oci://quay.io/jetstack/charts/cert-manager:v1.21.2@sha256:634dce9c13b56677a2c05e2ab76c312d0be2664022d5dd05815da67e1fd5f610"
 MANIFEST_TYPES="application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json"
 CHART="$ROOT/infra/helm/ledger-lab"
-PASSWORDS="$CONFIG_DIR/values-server.yaml"
-PLACEHOLDER_PASSWORD=change-me
 USAGE="usage: $0 <release tag, vX.Y.Z or vX.Y.Z-rc.N> [--contract] [helm args]"
-# Mailed invites and the imprint (ADR 0017); the values stay in server.env, outside the repository.
-REQUIRED_SETTINGS="TURNSTILE_SITE_KEY TURNSTILE_SECRET MAILJET_API_KEY MAILJET_API_SECRET OPERATOR_NAME OPERATOR_ADDRESS OPERATOR_EMAIL"
+FLUX_RELEASES=helmreleases.helm.toolkit.fluxcd.io
+NO_RESOURCE_TYPE="the server doesn't have a resource type"
 
 RELEASE="${1:-}"
 if ! echo "$RELEASE" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?'; then
@@ -39,14 +36,26 @@ if [ "${1:-}" = --contract ]; then
   shift
 fi
 require_domain
-for setting in $REQUIRED_SETTINGS; do
-  eval "value=\${$setting:-}"
-  if [ -z "$value" ]; then
-    echo "$setting is not set: add it to $SERVER_ENV (docs/guides/operations.md, mailed invites)" >&2
+require_settings
+require_cluster
+
+# mktemp -d makes it its owner's only; it holds the keys.
+WORK=$(mktemp -d)
+KEYS="$WORK/keys.yaml"
+trap 'rm -rf "$WORK"' EXIT
+# dash runs the EXIT trap on exit, not on a signal; exiting on one runs it.
+trap 'exit 1' INT TERM HUP
+
+# Helm would refuse its one release on the objects of Flux's six, but only after cert-manager was upgraded.
+if ! flux_releases=$(kubectl get "$FLUX_RELEASES" --namespace "$NAMESPACE" -o name 2>"$WORK/flux-error"); then
+  if ! grep -qF "$NO_RESOURCE_TYPE" "$WORK/flux-error"; then
+    echo "cannot tell whether Flux deploys the cluster: $(cat "$WORK/flux-error")" >&2
     exit 1
   fi
-done
-require_cluster
+elif [ -n "$flux_releases" ]; then
+  echo "the cluster is deployed by Flux: a deploy moves the pointer, docs/guides/operations.md, Deploys through Flux" >&2
+  exit 1
+fi
 
 installed=false
 if helm status ledger-lab --namespace "$NAMESPACE" >/dev/null 2>&1; then
@@ -79,26 +88,7 @@ if [ "$contract" = true ] && [ "$installed" = true ]; then
 fi
 
 ensure_passwords "$CHART/values.yaml" "$PASSWORDS"
-
-yaml_string() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
-# mktemp makes it readable by its owner only; it holds the keys.
-KEYS=$(mktemp)
-trap 'rm -f "$KEYS"' EXIT
-# dash runs the EXIT trap on exit, not on a signal; exiting on one runs it.
-trap 'exit 1' INT TERM HUP
-cat >"$KEYS" <<EOF
-invites:
-  turnstileSiteKey: $(yaml_string "$TURNSTILE_SITE_KEY")
-  mailFrom: $(yaml_string "no-reply@$DOMAIN")
-  operator:
-    name: $(yaml_string "$OPERATOR_NAME")
-    address: $(yaml_string "$OPERATOR_ADDRESS")
-    email: $(yaml_string "$OPERATOR_EMAIL")
-keys:
-  turnstileSecret: $(yaml_string "$TURNSTILE_SECRET")
-  mailjetApiKey: $(yaml_string "$MAILJET_API_KEY")
-  mailjetApiSecret: $(yaml_string "$MAILJET_API_SECRET")
-EOF
+write_keys "$KEYS"
 
 # Anonymously, as the server's kubelet pulls them.
 for module in $MODULES; do

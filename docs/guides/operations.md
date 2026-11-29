@@ -165,14 +165,22 @@ writes names no other values file, so on the server the Secret holds everything 
 `infra/server/values.yaml` sets, `ingress.host`, `passwords`, `keys`, `invites` and `alertmanager.mail`.
 
 ```bash
+infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -   # the server: from the files deploy.sh reads
 kubectl -n ledger-lab create secret generic ledger-lab-values --from-file=values.yaml=<file outside the repository> \
-  --dry-run=client -o yaml | kubectl apply -f -
+  --dry-run=client -o yaml | kubectl apply -f -                    # any other cluster
 ```
+
+`flux-values.sh` prints the Secret and writes nothing to the cluster. It takes what `deploy.sh` gives the chart
+(`infra/server/values.yaml`, the passwords file, `server.env`, the domain, the image repository) but the image tags
+and the version, which the pointer sets. It refuses, printing nothing, when a setting of
+[mailed invites](#mailed-invites) is missing or a `change-me` password would reach the server.
 
 - **Create it before the first pointer.** Flux treats it as optional: without it the releases run the chart's
   placeholders, `change-me` passwords and local image names.
 - **Mail:** `alertmanager.mail.to`, `from` and `smarthost` (host:port); the login defaults to the Mailjet keys of the
-  invites. With an empty `to` nothing is mailed, and the alerts show on Alertmanager's own page.
+  invites. With an empty `to` nothing is mailed, and the alerts show on Alertmanager's own page. On the server
+  `deploy.sh` and `flux-values.sh` set them: to `DEPLOY_MAIL_TO`, from `no-reply@<domain>`, through Mailjet's SMTP
+  relay `in-v3.mailjet.com:587`.
 - **A changed Secret reaches a release at its next reconciliation**: with the next pointer, within the hour, or at
   once when forced (below). What it changes is not checked by the release check.
 - **A changed key** (`keys`) restarts control and Alertmanager. **A changed database password restarts no pod**, and a
@@ -332,11 +340,13 @@ its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
 
    The rehearsal moved 32 objects this way.
 
-3. **Flux takes them.** Create the Secret `ledger-lab-values` with exactly the values the release ran with, install
-   Flux, and push the first pointer, at the commit the cluster runs and without `PREVIOUS_RELEASE`. In the rehearsal
-   the six releases were installed over the running objects in about 2.5 minutes. Then set `DEPLOY_SITE_URL`, and the
-   next merge is deployed by CI and Flux. From here on `deploy.sh` is not used: Helm refuses its one release on
-   objects that belong to the six (invalid ownership metadata). cert-manager stays the release it installed.
+3. **Flux takes them.** Create the Secret `ledger-lab-values` with the values the release ran with,
+   `infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -`, install Flux, and push the first pointer, at the
+   commit the cluster runs and without `PREVIOUS_RELEASE`. In the rehearsal the six releases were installed over the
+   running objects in about 2.5 minutes. Then set `DEPLOY_SITE_URL`, and the next merge is deployed by CI and Flux.
+   From here on `deploy.sh` refuses, before it changes anything, while a HelmRelease is in the bank's namespace (Helm
+   would refuse its one release on objects that belong to the six, but only after cert-manager was upgraded), and
+   when it cannot ask the cluster for them. cert-manager stays the release it installed.
 
 Still to check on the server, as k3d cannot: `NodeMemoryLow` (a k3d node reports no available memory),
 `DeployWindowJobFailed` on a real failed job, kube-state-metrics' memory with the server's resource definitions, and
@@ -374,7 +384,7 @@ delete it by the link in any mail (`/delete?ref=<token>`).
 
 ### Mailed invites
 
-`deploy.sh` refuses to deploy until `~/.config/ledger-lab/server.env` (`SERVER`, `DOMAIN`, outside the
+`deploy.sh` and `flux-values.sh` refuse until `~/.config/ledger-lab/server.env` (`SERVER`, `DOMAIN`, outside the
 repository) also has:
 
 ```sh
@@ -385,6 +395,7 @@ MAILJET_API_SECRET=<secret key>
 OPERATOR_NAME='<name>'              # the imprint and the privacy page's contact
 OPERATOR_ADDRESS='<postal address>'
 OPERATOR_EMAIL=<contact address>
+DEPLOY_MAIL_TO=<address>            # the deploys' and alerts' mails; not the contact address, which the imprint shows
 ```
 
 - **Mailjet:** add the domain under Senders & Domains, then put its DKIM value and ownership record into

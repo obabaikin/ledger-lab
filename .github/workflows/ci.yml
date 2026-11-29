@@ -123,6 +123,8 @@ jobs:
         run: |
           helm lint infra/helm/ledger-lab
           infra/ci/chart-test.sh
+      - name: Server deploy script tests
+        run: infra/server/server-test.sh
 
   images:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
