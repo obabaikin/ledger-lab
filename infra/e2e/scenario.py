@@ -62,6 +62,9 @@ GATEWAY = "gateway"
 LEDGER = "ledger"
 CRASHED_LEDGER_POD = "ledger-0"
 NAME_LABEL = "app.kubernetes.io/name"
+# The name label of the chart's release check Jobs (templates/release-check.yaml): a deploy starts them for the services
+# it changes, so their pods are not pods the deploy should have kept.
+RELEASE_CHECK = "release-check"
 
 # The chart's release check: the scenario asks Prometheus its questions before it moves the pointer.
 sys.path.insert(0, str(ROOT / CHART / "files"))
@@ -464,7 +467,7 @@ def pods_except(pods, services):
     return {pod["metadata"]["name"]: (pod["metadata"]["uid"], tuple(sorted(
                 (container["name"], container.get("restartCount", 0))
                 for container in pod.get("status", {}).get("containerStatuses", []))))
-            for pod in live(pods) if pod["metadata"].get("labels", {}).get(NAME_LABEL) not in services}
+            for pod in live(pods) if pod["metadata"].get("labels", {}).get(NAME_LABEL) not in {*services, RELEASE_CHECK}}
 
 
 def output(argv, **options):
