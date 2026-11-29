@@ -1,13 +1,17 @@
 name: deploy pointer
 
 on:
+  # ReadyToDeploy finished on main. ReadyToDeploy is the last job of e2e.yml, so that workflow completes when it does.
+  workflow_run:
+    workflows: [e2e]
+    types: [completed]
+    branches: [main]
+  # Flux ended a chain on the server (infra/flux/notifications.sh): the next pointer may go.
+  repository_dispatch:
+    types: [Kustomization/deploy.flux-system]
+  # In case an event was lost.
   schedule:
-    # The pointer moves only within :55-:09 UTC (move-pointer.sh): after the hour's chain has had its time and before
-    # the next window opens at :10, so a pointer moved here is applied in it. A run GitHub starts after :09 leaves the
-    # pointer, and the deploy waits for the next hour. A run started by hand is held to the same minutes; ANY_MINUTE=1
-    # is for the operator running the script by hand. A passed ReadyToDeploy does not start a run: a run in the middle of a chain
-    # could take the chain for done (move-pointer.sh's known limit).
-    - cron: '55 * * * *'
+    - cron: '30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,15 +32,16 @@ jobs:
       # The push to the branch deploy; main takes pull requests only (its ruleset).
       contents: write
       actions: read
+      # Flux's commit status on the pointer's commit.
+      statuses: read
     steps:
       # The whole history, tags and the branch deploy: the commits after the pointer's, their versions, the pointers.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-      - name: Move the pointer to the next commit of main that is ReadyToDeploy
+      - name: Move the pointer to the newest commit of main that is ReadyToDeploy
         env:
-          SITE_URL: ${{ vars.DEPLOY_SITE_URL }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]

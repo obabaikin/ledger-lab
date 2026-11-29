@@ -1,28 +1,21 @@
 #!/bin/sh
-# Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the next commit of main that has something to
-# deploy, one commit a run, so every commit of main is deployed over the one before it. The pointer stays while the site
-# reports another version than the pointer's (its chain is not through, or was rolled back), while the site does not
-# answer, and while the job ReadyToDeploy of the commit's last e2e run has not passed: not run yet, not finished,
-# failed, or a run from before that job. A commit with nothing to deploy (changed.sh) is
-# passed without a pointer of its own: the site keeps the version of the last pointer, so the next run is not held.
-# A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back by hand, and it
-# stays until the operator moves it forward, to that commit or a later one.
+# Moves the deploy pointer (the branch deploy, infra/flux/release.sh) to the newest commit of main after the one it
+# points at that is ready to deploy: the job ReadyToDeploy of its last e2e run passed, and it has something to deploy
+# (changed.sh, against the pointer's commit). The commits between are passed: the deploy goes from what runs to that
+# commit at once (ADR 0024).
+# The pointer moves only once the chain of the pointer before is through: Flux reports the end of its Kustomization,
+# which waits for every release of the chain, as a commit status on the pointer's commit (infra/flux/notifications.sh),
+# and the pointer stays until that status is success: none yet, pending, or failed (a release was rolled back, or the
+# chain did not end in time) all hold it.
+# A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back from it by hand.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
 # its images were tagged by its module-tag.sh, whatever main's newest says. Its pointer names the server's values file
 # its changed.sh compares (SERVER_VALUES there), which Flux reads from the commit's tree, after the chart's own and
 # before the Secret's.
-# A run outside :55-:09 UTC, the minutes between the hour's chain and the next window, leaves the pointer and asks
-# nothing; ANY_MINUTE=1 lifts that for the operator's run by hand.
-# Usage: SITE_URL=<the site's address> REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name>
-# [ANY_MINUTE=1] infra/ci/move-pointer.sh, in a clone with the whole history; gh needs GH_TOKEN. Writes nothing but the
-# branch deploy.
-# Known limit: control reports a version as soon as its pod runs, while its own release check (the chart's
-# releaseCheck.settleSeconds and its queries) is still to end; a run within that time takes the chain for done and may
-# move the pointer although control is then rolled back. A run within :55-:09 comes after the hour's chain has had its
-# time; the limit is left for a run with ANY_MINUTE=1 while a chain is running.
+# Usage: REPOSITORY_URL=<git URL the cluster reads> GITHUB_REPOSITORY=<owner/name> infra/ci/move-pointer.sh, in a clone
+# with the whole history; gh needs GH_TOKEN. Writes nothing but the branch deploy.
 set -eu
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
 REMOTE="${REMOTE:-origin}"
 MAIN_BRANCH=main
 POINTER_BRANCH=deploy
@@ -36,32 +29,20 @@ NO_JOB=no-job
 # Above any number of e2e runs one commit gets: its push, the nightly ones until the next merge, reruns by hand.
 E2E_RUNS_READ=100
 E2E_JOBS_READ=100
-SITE_TIMEOUT_SECONDS=20
+# The context Flux's commit status of the pointer's Kustomization starts with: kind/name/, then its Provider's id.
+FLUX_STATUS_CONTEXT=kustomization/deploy/
+FLUX_DONE=success
 # changed.sh's exit code for "nothing to deploy".
 NOTHING=3
 CHANGED=infra/ci/changed.sh
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
-# The minutes of the hour, UTC, a run may move the pointer in; the span wraps over the full hour.
-POINTER_MINUTES_FROM=55
-POINTER_MINUTES_TO=9
+# Above the statuses one pointer's commit gets: one per end of its Kustomization.
+STATUSES_READ=100
 
-if [ $# -ne 0 ] || [ -z "${SITE_URL:-}" ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
-  echo "usage: SITE_URL=<address> REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
+if [ $# -ne 0 ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
+  echo "usage: REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
   exit 2
-fi
-
-minute=$(date -u +%M)
-minute=${minute#0}
-if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -lt "$POINTER_MINUTES_FROM" ] && [ "$minute" -gt "$POINTER_MINUTES_TO" ]; then
-  printf 'outside :%02d-:%02d UTC (now :%02d): the pointer stays\n' "$POINTER_MINUTES_FROM" "$POINTER_MINUTES_TO" "$minute"
-  exit 0
-fi
-
-site=$(curl -sf --max-time "$SITE_TIMEOUT_SECONDS" "$SITE_URL/api/site" | jq -er '.version | strings') || site=""
-if [ -z "$site" ]; then
-  echo "the site does not answer with its version: the pointer stays"
-  exit 0
 fi
 
 git fetch --quiet --prune --tags "$REMOTE"
@@ -75,12 +56,21 @@ previous=$(mktemp)
 release=$(mktemp)
 scripts=$(mktemp -d)
 trap 'rm -rf "$previous" "$release" "$scripts"' EXIT
-# The pointer deployed in full is the newest one holding the site's version; the chain is through when that is the tip.
-if ! "$HERE/../flux/deployed-release.sh" "$site" "$tip" >"$previous" ||
-    ! git show "$tip:$POINTER_FILE" | cmp -s - "$previous"; then
-  echo "the site runs $site, not the pointer's version: the pointer stays"
-  exit 0
-fi
+# GitHub lists a commit's statuses newest first.
+statuses=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$tip/statuses" -F per_page="$STATUSES_READ") ||
+  { echo "cannot read the statuses of the pointer's commit $tip" >&2; exit 1; }
+chain=$(echo "$statuses" |
+  jq -r --arg context "$FLUX_STATUS_CONTEXT" '[.[] | select(.context | startswith($context))] | first | .state // ""')
+case "$chain" in
+  "$FLUX_DONE") ;;
+  "")
+    echo "Flux has not reported the end of the chain of the pointer's commit $tip yet: the pointer stays"
+    exit 0 ;;
+  *)
+    echo "Flux reports $chain for the chain of the pointer's commit $tip: the pointer stays"
+    exit 0 ;;
+esac
+git show "$tip:$POINTER_FILE" >"$previous"
 
 # As release.sh writes it.
 pointed_commit() { sed -n 's/^  ref: {commit: "\([0-9a-f]*\)"}$/\1/p'; }
@@ -127,11 +117,11 @@ own_scripts() {
   [ -n "$server_values" ]
 }
 
-# A merge counts as the one commit main got, not as the commits of its branch.
-for candidate in $(git rev-list --first-parent --reverse "$deployed..$main"); do
+# A merge counts as the one commit main got, not as the commits of its branch. Newest first: the first ready one wins.
+for candidate in $(git rev-list --first-parent "$deployed..$main"); do
   if pointed_before "$candidate"; then
-    echo "the pointer was at $candidate before and was moved back by hand: the operator moves it forward; the pointer stays"
-    exit 0
+    echo "$candidate: the pointer was there before and was moved back by hand, passed"
+    continue
   fi
   own_scripts "$candidate" || {
     echo "$candidate lacks $CHANGED, $MODULE_TAG, $RELEASE or SERVER_VALUES in $CHANGED: the pointer is moved by hand" >&2
@@ -147,24 +137,24 @@ for candidate in $(git rev-list --first-parent --reverse "$deployed..$main"); do
     echo "cannot compare $deployed with $candidate" >&2
     exit 1
   fi
-  echo "$candidate:"
-  echo "$changes"
   ready=$(ready_to_deploy "$candidate") || { echo "cannot read the e2e runs of $candidate" >&2; exit 1; }
   case "$ready" in
     "$COMPLETED $READY_PASSED") ;;
     "$NO_RUN")
-      echo "no e2e run of $candidate yet: $READY_JOB of $candidate has not finished: the pointer stays"
-      exit 0 ;;
+      echo "$candidate: no e2e run yet, $READY_JOB has not finished, passed"
+      continue ;;
     "$NO_JOB")
-      echo "the last e2e run of $candidate has no job $READY_JOB, a run from before it: the pointer stays"
-      exit 0 ;;
+      echo "$candidate: its last e2e run has no job $READY_JOB, a run from before it, passed"
+      continue ;;
     "$COMPLETED "*)
-      echo "$READY_JOB of $candidate: ${ready#"$COMPLETED "}: the pointer stays"
-      exit 0 ;;
+      echo "$candidate: $READY_JOB ${ready#"$COMPLETED "}, passed"
+      continue ;;
     *)
-      echo "$READY_JOB of $candidate has not finished: the pointer stays"
-      exit 0 ;;
+      echo "$candidate: $READY_JOB has not finished, passed"
+      continue ;;
   esac
+  echo "$candidate:"
+  echo "$changes"
   PREVIOUS_RELEASE="$previous" "$own/$RELEASE" "$candidate" "$REPOSITORY_URL" "$server_values" >"$release"
   blob=$(git hash-object -w "$release")
   tree=$(printf '100644 blob %s\t%s\n' "$blob" "$POINTER_FILE" | git mktree)
@@ -174,4 +164,4 @@ for candidate in $(git rev-list --first-parent --reverse "$deployed..$main"); do
   echo "pointer moved from $deployed to $candidate"
   exit 0
 done
-echo "nothing to deploy after $deployed"
+echo "no commit after $deployed is ready to deploy: the pointer stays"
