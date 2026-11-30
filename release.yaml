@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   url: https://github.com/obabaikin/ledger-lab
-  ref: {commit: "9a9d57ac1225fbbfba5f90e1e210d55e07cd83fe"}
+  ref: {commit: "989a1910aa660cbcf414b851b6caa6b9be67b020"}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -35,7 +35,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: platform
-    version: "v1.3.0-0-g9a9d57a"
+    version: "v1.3.0-5-g989a191"
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -66,7 +66,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: reporting
-    version: "v1.3.0-0-g9a9d57a"
+    version: "v1.3.0-5-g989a191"
     services: {reporting: {tag: "a7d7e5a77ce9"}}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -98,8 +98,9 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: ledger
-    version: "v1.3.0-0-g9a9d57a"
-    services: {ledger: {tag: "58b317cb8cb9"}}
+    version: "v1.3.0-5-g989a191"
+    services: {ledger: {tag: "fc6bd5b1e0c6"}}
+    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -130,7 +131,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: gateway
-    version: "v1.3.0-0-g9a9d57a"
+    version: "v1.3.0-5-g989a191"
     services: {gateway: {tag: "de339ce0ce03"}}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -162,7 +163,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: generator
-    version: "v1.3.0-0-g9a9d57a"
+    version: "v1.3.0-5-g989a191"
     services: {generator: {tag: "c1b9ce630865"}}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -194,5 +195,6 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: control
-    version: "v1.3.0-0-g9a9d57a"
-    services: {control: {tag: "4a044d210ddf"}}
+    version: "v1.3.0-5-g989a191"
+    services: {control: {tag: "7d4944a33832"}}
+    releaseCheck: {enabled: true}
