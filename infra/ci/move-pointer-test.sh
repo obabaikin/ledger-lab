@@ -1,14 +1,14 @@
 #!/bin/sh
 # Checks move-pointer.sh on a scratch repository and its clone, with a curl that answers as the site, a gh that answers
-# as GitHub's list of e2e runs and a run's jobs, and a date that answers for the clock: a run within :20-:55 UTC leaves
-# the pointer and asks nothing, unless ANY_MINUTE=1; the commit that runs is the pointer holding the site's version, and
+# as GitHub's list of e2e runs and a run's jobs, and a date and a sleep that answer for the clock: a run within :19-:22
+# UTC, or one that reaches them while it decides, pushes only at :23, unless ANY_MINUTE=1; the commit that runs is the pointer holding the site's version, and
 # a site that does not answer or runs a version no pointer holds leaves the pointer; the pointer goes to the newest
 # commit of main after the one that runs whose job ReadyToDeploy of its last e2e run passed and that has something to
 # deploy against it, passing newer commits whose ReadyToDeploy has not passed, has not finished or is missing, a merge
 # counting as one commit; a commit the pointer was at before is not pointed at again; a commit's pointer is written by
 # that commit's own scripts and names the server's values file after the chart's, and a commit that changes that file
 # alone gets a pointer that checks every service; and the workflow starts the script when ReadyToDeploy finished on
-# main, twice an hour before the window and by hand.
+# main, twice an hour before the window and by hand, and gives it time for the wait.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -79,7 +79,16 @@ else
   echo '{"total_count": 0, "workflow_runs": []}'
 fi
 EOF
-chmod +x "$tools/curl" "$tools/gh" "$tools/date"
+# Each sleep moves the minute in MINUTE_FILE one on.
+cat >"$tools/sleep" <<'EOF'
+#!/bin/sh
+echo "sleep $*" >>"$CALLS"
+if [ -n "${MINUTE_FILE:-}" ] && [ -f "$MINUTE_FILE" ]; then
+  minute=$(cat "$MINUTE_FILE")
+  printf '%02d\n' $(((${minute#0} + 1) % 60)) >"$MINUTE_FILE"
+fi
+EOF
+chmod +x "$tools/curl" "$tools/gh" "$tools/date" "$tools/sleep"
 
 # The site runs the version of the deploy branch's tip: its chain is through.
 chain_done() { site_version=$(git show refs/heads/deploy:release.yaml | sed -n 's/^    version: "\(.*\)"$/\1/p' | head -n 1); }
@@ -167,6 +176,13 @@ done
 base=$(commit_change reporting/build.gradle.kts ledger-service/build.gradle.kts gateway/build.gradle.kts \
   generator/build.gradle.kts control/build.gradle.kts infra/helm/ledger-lab/values.yaml "$SERVER_VALUES")
 git clone -q "$bank" "$clone"
+# The minute a push reaches the repository at, the one in MINUTE_FILE, or "-" without it.
+pushed_at="$work/pushed-at"
+cat >.git/hooks/pre-receive <<EOF
+#!/bin/sh
+if [ -n "\${MINUTE_FILE:-}" ] && [ -f "\$MINUTE_FILE" ]; then cat "\$MINUTE_FILE"; else echo -; fi >"$pushed_at"
+EOF
+chmod +x .git/hooks/pre-receive
 # After the clone: the script has to bring the tags itself, the versions are counted from them.
 git tag v1.0.0 "$base"
 docs=$(commit_change README.md)
@@ -192,29 +208,39 @@ stays "a site that does not answer leaves the pointer where it is"
 move SITE_ANSWER='{"turnstileSiteKey": null}'
 stays "a site that answers without a version leaves the pointer where it is"
 check "the site is asked for its version at /api/site" "$(grep -c "^curl .* $SITE/api/site\$" "$calls")" 1
-for minute in 20 30 55; do
-  move MINUTE="$minute"
-  stays "a run at :$minute, within :20-:55 UTC, leaves the pointer"
-done
-check "and says a chain may be running, asking neither the site nor GitHub" \
-  "$(last_line) $(grep -c '^\(curl\|gh\) ' "$calls" || true)" \
-  "within :20-:55 UTC a chain may be running: the pointer stays 0"
-rm -f "$work/minute"
-move MINUTE_FILE="$work/minute" MEANWHILE="echo 20 >'$work/minute'"
-stays "a run that reaches :20 while it decides does not push"
-check "and says a chain may be running" "$(last_line)" "within :20-:55 UTC a chain may be running: the pointer stays"
-rm -f "$work/minute"
-move MINUTE_FILE="$work/minute" MEANWHILE="echo 20 >'$work/minute'" ANY_MINUTE=1
-check "with ANY_MINUTE=1 a run that reaches :20 while it decides pushes" "$status $(pointed)" "0 $gateway"
-git update-ref refs/heads/deploy "$before"
-move MINUTE=30 ANY_MINUTE=1
-check "with ANY_MINUTE=1 the pointer moves at :30 too" "$status $(pointed)" "0 $gateway"
-git update-ref refs/heads/deploy "$before"
-for minute in 19 56 00 09; do
-  move MINUTE="$minute"
-  check "a run at :$minute, outside :20-:55 UTC, moves the pointer" "$status $(pointed)" "0 $gateway"
+# Runs the script with the clock at the minute given, the arguments after it its environment; leaves in $result its exit
+# code, the commit pointed at, the minute the push reached the repository at and the number of sleeps; puts the pointer
+# back.
+move_at() {
+  minute="$1"
+  shift
+  rm -f "$pushed_at"
+  echo "$minute" >"$work/minute"
+  move MINUTE_FILE="$work/minute" "$@"
+  result="$status $(pointed) $(cat "$pushed_at" 2>/dev/null || echo none) $(grep -c '^sleep ' "$calls" || true)"
   git update-ref refs/heads/deploy "$before"
+}
+for minute in 18 23 55 00; do
+  move_at "$minute"
+  check "a run at :$minute, outside :19-:22 UTC, writes the pointer at once" "$result" "0 $gateway $minute 0"
 done
+for minute in 19 22; do
+  move_at "$minute"
+  check "a run at :$minute, within :19-:22 UTC, waits until :23 and then writes the pointer" \
+    "$(echo "$result" | cut -d' ' -f1-3)" "0 $gateway 23"
+done
+move_at 19
+check "and says it waits for Flux's minutes to pass, asking neither the site nor GitHub before" \
+  "$(head -n 1 "$work/output"); $(head -n 1 "$calls")" \
+  "within :19-:22 UTC Flux may apply the pointer: waiting until :23; sleep 10"
+check "the wait sleeps ten seconds at a time" "$(grep '^sleep ' "$calls" | sort -u)" "sleep 10"
+move_at 18 MEANWHILE="echo 19 >'$work/minute'"
+check "a run that reaches :19 while it decides pushes what it decided at :23" "$(echo "$result" | cut -d' ' -f1-3)" \
+  "0 $gateway 23"
+move_at 20 ANY_MINUTE=1
+check "with ANY_MINUTE=1 a run at :20 writes the pointer at once" "$result" "0 $gateway 20 0"
+move_at 18 MEANWHILE="echo 19 >'$work/minute'" ANY_MINUTE=1
+check "with ANY_MINUTE=1 a run that reaches :19 while it decides pushes at once" "$result" "0 $gateway 19 0"
 move GH_FAILS=1
 check "an answer GitHub does not give fails the run and leaves the pointer" \
   "$([ "$status" -ne 0 ] && echo failed || echo ended) $(tip)" "failed $before"
@@ -337,6 +363,11 @@ move
 check "a ready commit newer than the pointer's goes, compared with what runs, not with the pointer" \
   "$status $(pointed) $(git show refs/heads/deploy:release.yaml | grep -c '^    releaseCheck: {enabled: true}$')" \
   "0 $later_docs 3"
+check "so a service whose tag the running chain gives it already is checked again, its pod staying as it is" \
+  "$(git show refs/heads/deploy:release.yaml |
+    awk '/^    services: / { tag = $0; next } /^    releaseCheck: \{enabled: true\}$/ { print tag }' |
+    grep -xF -f "$work/third.yaml" | sed 's/^    services: {\([a-z]*\): .*/\1/' | tr '\n' ' ')" \
+  "reporting gateway generator "
 failed "$later_docs"
 git update-ref refs/heads/deploy "$before"
 chain_done
@@ -434,8 +465,10 @@ check "the workflow starts a run when ReadyToDeploy finished on main, by the hou
 check "the finished run it starts on is e2e's, which ends with ReadyToDeploy, on main" \
   "$(sed -n '/^  workflow_run:$/,/^  [a-z_]*:$/p' "$WORKFLOW" | grep -E '^    ' | tr -s ' ' | tr '\n' ';')" \
   " workflows: [e2e]; types: [completed]; branches: [main];"
-check "the hourly runs are at :05 and :12, outside :20-:55, two tries before the window" \
+check "the hourly runs, for a lost event, are at :05 and :12, two tries before the window" \
   "$(sed -n '/^  schedule:$/,/^  [a-z_]*:$/s/^    - cron: //p' "$WORKFLOW")" "'5,12 * * * *'"
+check "the job has 10 minutes: a wait of up to 4 minutes for Flux's minutes to pass, and the run" \
+  "$(grep -c '^    timeout-minutes: 10$' "$WORKFLOW")" 1
 check "the job gets the site's address" "$(grep -cF "SITE_URL: \${{ vars.DEPLOY_SITE_URL }}" "$WORKFLOW")" 1
 
 if [ "$failures" -gt 0 ]; then

@@ -6,8 +6,8 @@ on:
     workflows: [e2e]
     types: [completed]
     branches: [main]
-  # For a commit whose run ended within :20-:55, when move-pointer.sh writes nothing, and for an event lost: twice an
-  # hour before the window opens at :20, as a scheduled run may start late or be dropped.
+  # Not the main path: for an event lost, twice an hour before the window opens at :20, as a scheduled run may start
+  # late or be dropped.
   schedule:
     - cron: '5,12 * * * *'
   workflow_dispatch:
@@ -25,7 +25,8 @@ jobs:
     # Without the site's address there is no deployment to move the pointer for.
     if: vars.DEPLOY_SITE_URL != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # move-pointer.sh waits up to 4 minutes while Flux may apply the pointer, :19-:22, then decides.
+    timeout-minutes: 10
     permissions:
       # The push to the branch deploy; main takes pull requests only (its ruleset).
       contents: write

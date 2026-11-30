@@ -128,12 +128,12 @@ The hour of a deploy (UTC):
 
 | Minute | What happens |
 |---|---|
-| :56-:19 | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the one that runs (the pointer holding the site's version) whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the one that runs (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed) |
+| any but :19-:22 | CI's job `deploy pointer` moves the branch `deploy` to the newest commit of `main` after the one that runs (the pointer holding the site's version) whose job `ReadyToDeploy` of its last run of `e2e.yml` passed and that has something to deploy against the one that runs (a module's image, the chart, `infra/server/values.yaml` or `infra/flux/release.sh` changed) |
 | :00-:15 | control closes the hour's period and gives its verdict |
-| :05, :12 | CI's scheduled runs of `deploy pointer`, two tries before the window |
+| :05, :12 | CI's scheduled runs of `deploy pointer`, for an event lost |
+| :19-:22 | the pointer is not written: Flux may apply it; a run waits until :23 |
 | :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`) and every HelmRelease of the bank is at rest (a failed and rolled back one counts): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :22 | the window closes; a chain that has started runs to its end |
-| :20-:55 | the pointer is not written: a chain may be running |
 | :55 | a chain still running is an alert; nothing stops it (each release has 10 minutes) |
 
 A chain replaces one service at a time and only the services whose image changed; control restarts every time, as it
@@ -225,17 +225,18 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   service is checked. `deployed-release.sh` exits 1 when no
   pointer holds the site's version.
 - **After a rollback the next merged pull request is the fix or a revert.** It is the newest commit of `main`, and CI
-  deploys it after :55 without a hand; the failed commit is not pointed at again.
+  points at it without a hand; the failed commit is not pointed at again.
 - **Forward** by hand: to the commit with the fix. The pointer's commit has to be a first-parent commit of `main`, or
   CI's job fails and waits for a hand.
 - **Back:** the pointer to the commit before. CI does not point at a commit again that the pointer was at before; it
   moves on to a newer ready commit it has not been at.
-- **Not within :20-:55**, by hand either: a chain may be running. A pointer pushed outside the window waits for
-  minute 20.
+- **Not within :19-:22**, by hand either: Flux may be applying the pointer. A pointer pushed at another minute waits
+  for minute 20.
 - **CI's job** (`.github/workflows/deploy-pointer.yml`) runs only when the repository variable `DEPLOY_SITE_URL` is
-  set. It starts when `ReadyToDeploy` finished on main, at :05 and :12 of every hour, and by hand. Within :20-:55
-  UTC, also when it reaches :20 while it decides, it writes nothing and says `within :20-:55 UTC a chain may be
-  running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
+  set. It starts when `ReadyToDeploy` finished on main, and at :05 and :12 of every hour for an event lost; no run
+  by hand is needed. Within :19-:22 UTC it says `within :19-:22 UTC Flux may apply the pointer: waiting until :23`,
+  waits, and then decides; a run that reaches :19 while it decides pushes at :23 what it decided. At any other minute
+  it writes at once, while a chain runs too. `ANY_MINUTE=1` lifts the wait for a run of `infra/ci/move-pointer.sh`. A site that does not answer, or runs a version no pointer holds, leaves the
   pointer; while no commit newer than the pointer's is ready, the pointer stays.
 - **The commit's last run of `e2e.yml` on main counts**, pushed, nightly or by hand, a rerun by the time it started: the
   pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
