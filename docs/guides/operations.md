@@ -51,21 +51,22 @@ records (SPF, DKIM, DMARC and Mailjet's ownership record). It runs through `infr
 ```bash
 SERVER=<ip> infra/server/bootstrap.sh       # over SSH: key-only login, a host firewall, security updates, k3s, a kubeconfig; safe to run again
 infra/server/tunnel-open.sh                 # the cluster's API is reached only through this tunnel; tunnel-close.sh ends it
-infra/server/deploy.sh <release tag>        # cert-manager and the chart, with that release's images
+infra/server/deploy.sh <release tag>        # a fresh install: cert-manager and the chart, with that release's images
 ```
 
 - **Images:** every push to `main` builds in CI the images whose module changed and publishes them to GHCR, each
-  tagged with a hash of what it is built from; an unchanged module keeps the image it has. Until the server is moved
-  to Flux ([below](#deploys-through-flux)), merging deploys nothing.
+  tagged with a hash of what it is built from; an unchanged module keeps the image it has. A merge reaches the server
+  through Flux ([below](#deploys-through-flux)).
 - **Releases:** only a release reaches the server. A release is a SemVer tag on `main`: a new feature raises
   MINOR (`v0.5.0`), a fix only PATCH (`v0.4.1`). After the merge and its CI run, `git tag -a vX.Y.Z <sha>` and
   `git push origin vX.Y.Z`; the tag adds its name to the images of that commit's modules, nothing is
   rebuilt, so the server runs the images CI tested. The images carry no version: `deploy.sh` passes the tag to
   the chart, and the page shows it. A commit that is not on `main` has no images and cannot be released.
-- **Deploying** is by hand, `deploy.sh <release tag>`, while the clients go on sending. It refuses a tag that is
+- **Deploying** is through Flux ([below](#deploys-through-flux)). `deploy.sh <release tag>` is for a fresh install
+  only: on a cluster under Flux it refuses before it changes anything. It refuses a tag that is
   not on GitHub, and before Helm when a tag's image is missing, which is so until the tag's CI run is green. It
-  refuses a server still on the chart of version 1 (below). A release that changes a contract between the services
-  is deployed with `deploy.sh <tag> --contract`, which refuses outside a declared maintenance window. The first deploy generates the database
+  refuses a server still on the chart of version 1 (below). With `--contract`, for a release that changes a contract
+  between the services, as the move to Flux did, it refuses outside a declared maintenance window. The first deploy generates the database
   passwords into a local file outside the repository; a role added to the chart later gets one on the
   next deploy, and a deploy that would still carry a `change-me` placeholder is refused.
 - **Load:** the server's rates are in `infra/server/values.yaml`.
@@ -122,7 +123,7 @@ original time of declaration, or its minutes count against the budget.
 
 How a commit of `main` reaches a cluster by itself, and what the operator does when it does not
 ([ADR 0024](../adr/0024-deploys-without-a-maintenance-window.md)). It runs in k3d and in the end-to-end test; the server
-is moved to it once, by hand ([below](#moving-the-server-to-flux)), and is deployed with `deploy.sh` until then.
+was moved to it once, by hand, on 2026-11-29 ([below](#moving-the-server-to-flux)).
 
 The hour of a deploy (UTC):
 
@@ -237,6 +238,9 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   UTC, also when it reaches :20 while it decides, it writes nothing and says `within :20-:55 UTC a chain may be
   running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
   pointer; while no commit newer than the pointer's is ready, the pointer stays.
+- **For now, start `deploy-pointer.yml` by hand** (outside :20-:55) when `ReadyToDeploy` ends within :20-:55: that run
+  leaves the pointer, and on 2026-11-30 GitHub ran the scheduled ones at :05 and :12 late or not at all. A fix is
+  planned.
 - **The commit's last run of `e2e.yml` on main counts**, pushed, nightly or by hand, a rerun by the time it started: the
   pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
   says for each newer commit why it passed it: no run or `ReadyToDeploy` not finished yet ("has not finished"),
@@ -318,19 +322,27 @@ Limits in MiB while the gateway is replaced, the moment with the most:
 
 So the limits exceed the node by 288 MiB for the seconds of the gateway's swap, before the OS's own processes. With
 neither a second pod nor a check 1,394 MiB are left, and 250 while the generator is replaced and checked. The window's
-jobs (64 MiB) run for seconds. Measured use is far below the limits: Flux's controllers took 63, 44, 27
-and 24 MiB after four chains, Alertmanager 13, kube-state-metrics 19. `NodeMemoryLow` and `ContainerMemoryNearLimit`
+jobs (64 MiB) run for seconds. Measured use is far below the limits: on the server, after the first deploy through
+Flux, Flux's four controllers took 25 to 36 MiB each (about 120 together), kube-state-metrics 22 and Alertmanager
+14 (working sets); on k3d, after four chains, the controllers took 63, 44, 27 and 24 MiB. `NodeMemoryLow` and `ContainerMemoryNearLimit`
 watch it; the first of them, or a kill by the kernel, means finding the memory or a larger server.
 
 ### Moving the server to Flux
 
-Once, by hand, in three steps; rehearsed on k3d from `v1.2.1` at 400 TPS, where every pod kept its uid through steps 2
-and 3 and the hour of the move ended `BALANCED`. Whether the pods are kept on the server too is to be checked there:
-its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
+Done once, by hand, in three steps, on 2026-11-29 in a declared maintenance window, to `v1.3.0`. It was rehearsed on
+k3d from `v1.2.1` at 400 TPS, where every pod kept its uid through steps 2 and 3 and the hour of the move ended
+`BALANCED`; on the server step 1 went through `deploy.sh`, the rehearsal's through `up.sh`, and the pods were kept
+too. The steps are kept here as the record of how it was done.
+
+On the server step 1 took about 2.5 minutes and removed six static members, 3 per prefix. Its worst minute, the only
+bad one of 30 days and inside the window, had 4,723 client requests with 109 errors; 785 transfers took over 3 s and
+151 over 5 s, all of them while `ledger-0` was replaced, and no `503` refused one. Step 2 moved 47 objects. In step 3
+the six releases were Ready in about 2.5 minutes without replacing a pod.
 
 1. **The last deploy as one release, with the ledger leaving Kafka's static membership.** The ledger up to `v1.2.1`
    joins its group as a static member: a pod that stops holds its partitions until its session times out. Start a pod
-   of the new ledger image beside the bank, with a memory limit, and run the tool in it with its input kept open:
+   of the new ledger image beside the bank, with a memory limit, and run the tool in it with its input kept open. The
+   tool was `StaticMemberRemoval` of `v1.3.0`; it is removed from the ledger since:
 
    ```bash
    kubectl -n ledger-lab run ledger-transition --restart=Never --image=<new ledger image> --overrides='{"spec": {
@@ -341,7 +353,7 @@ its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
      com.ledgerlab.ledger.kafka.StaticMemberRemoval kafka:9092 ledger
    ```
 
-   Its first line names the static members it sees, `static members: [...]`, six in the rehearsal. Then upgrade the
+   Its first line named the static members it saw, `static members: [...]`, six in the rehearsal. Then upgrade the
    release `ledger-lab` to the new version (`deploy.sh`) and write `ledger-1-` and `ledger-0-` to the tool's input,
    each as soon as that old pod is gone. It answers `ledger-1-: removed [...]` per line. It always exits 0: a line with
    `failed` means the members are still there, and the prefix is sent again. Delete the pod afterwards. In the
@@ -371,15 +383,22 @@ its step 1 goes through `deploy.sh`, the rehearsal's went through `up.sh`.
    `infra/server/flux-values.sh | kubectl -n ledger-lab apply -f -`, install Flux
    ([Installing Flux](#installing-flux)), and push the first pointer, at the
    commit the cluster runs, naming `infra/server/values.yaml` (the profile, from git) and without `PREVIOUS_RELEASE`. In the rehearsal the six releases were installed over the
-   running objects in about 2.5 minutes. Then set `DEPLOY_SITE_URL`, and the next merge is deployed by CI and Flux.
+   running objects in about 2.5 minutes, on the server too. Then set `DEPLOY_SITE_URL`, and the next merge is deployed
+   by CI and Flux.
    From here on `deploy.sh` refuses, before it changes anything, while a HelmRelease is in the bank's namespace (Helm
    would refuse its one release on objects that belong to the six, but only after cert-manager was upgraded), and
    when it cannot ask the cluster for them. cert-manager stays the release it installed.
 
-Still to check on the server, as k3d cannot: `NodeMemoryLow` (a k3d node reports no available memory),
-`DeployWindowJobFailed` on a real failed job, kube-state-metrics' memory with the server's resource definitions, and
-whether an ordinary rollout leaves the clients without a connection or an answer, which the release check does not
-count. `StaticMemberRemoval` is deleted from the ledger after the move.
+The first deploy through Flux, of `989a191` on 2026-11-30 at 03:20 UTC, ran without a maintenance window: Flux
+replaced the ledger one pod at a time and control after it. The clients saw no error, no transfer took over 3 s, and
+p50 stayed at or under 139 ms. Kafka rebalanced six times, each through an explicit LeaveGroup and JoinGroup, in
+0.28 to 1.0 s, about 4 s in all.
+
+Checked on the server since, as k3d cannot: `NodeMemoryLow` is loaded and inactive, with its series present (a k3d
+node reports no available memory), and kube-state-metrics' memory is measured ([Memory](#memory)).
+`DeployWindowJobFailed` is checked only as loaded and inactive, not on a real failed job. Still to check: whether a
+rollout of the gateway, which the first deploy did not replace, leaves the clients without a connection or an answer,
+which the release check does not count.
 
 ### In k3d
 
