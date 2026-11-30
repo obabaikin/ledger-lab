@@ -238,9 +238,6 @@ Then commit the file as `release.yaml` on top of `deploy` and push, without forc
   UTC, also when it reaches :20 while it decides, it writes nothing and says `within :20-:55 UTC a chain may be
   running: the pointer stays`; `ANY_MINUTE=1` lifts that for a run of `infra/ci/move-pointer.sh` by hand. A site that does not answer, or runs a version no pointer holds, leaves the
   pointer; while no commit newer than the pointer's is ready, the pointer stays.
-- **For now, start `deploy-pointer.yml` by hand** (outside :20-:55) when `ReadyToDeploy` ends within :20-:55: that run
-  leaves the pointer, and on 2026-11-30 GitHub ran the scheduled ones at :05 and :12 late or not at all. A fix is
-  planned.
 - **The commit's last run of `e2e.yml` on main counts**, pushed, nightly or by hand, a rerun by the time it started: the
   pointer reads its last job, `ReadyToDeploy`, which passes only when every job before it did. The run of the pointer
   says for each newer commit why it passed it: no run or `ReadyToDeploy` not finished yet ("has not finished"),
