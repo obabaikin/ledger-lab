@@ -108,7 +108,7 @@ if [ -n "$(helm list --namespace "$NAMESPACE" --pending --short)" ]; then
 fi
 
 manifest=$(helm template ledger-lab "$CHART" -f "$HERE/values.yaml" -f "$PASSWORDS" -f "$KEYS" --set ingress.host="$DOMAIN" "$@")
-if echo "$manifest" | grep -q "$PLACEHOLDER_PASSWORD"; then
+if printf '%s\n' "$manifest" | grep -q "$PLACEHOLDER_PASSWORD"; then
   echo "a placeholder password would reach the server: every role in $CHART/values.yaml needs one in $PASSWORDS" >&2
   exit 1
 fi

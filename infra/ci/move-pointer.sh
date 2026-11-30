@@ -95,7 +95,7 @@ ready_to_deploy() {
   runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$E2E_WORKFLOW/runs" \
     -f head_sha="$1" -f branch="$MAIN_BRANCH" -F per_page="$E2E_RUNS_READ") || return 1
   # A rerun keeps the run's created_at and gets a new run_started_at.
-  run=$(echo "$runs" |
+  run=$(printf '%s\n' "$runs" |
     jq -r '.workflow_runs | sort_by(.run_started_at) | last | if . then "\(.id) \(.status)" else "" end')
   if [ -z "$run" ]; then
     echo "$NO_RUN"
@@ -104,7 +104,7 @@ ready_to_deploy() {
   # The jobs listed are those of the run's latest attempt.
   jobs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/${run%% *}/jobs" -F per_page="$E2E_JOBS_READ") ||
     return 1
-  echo "$jobs" | jq -r --arg name "$READY_JOB" --arg run_status "${run#* }" --arg completed "$COMPLETED" \
+  printf '%s\n' "$jobs" | jq -r --arg name "$READY_JOB" --arg run_status "${run#* }" --arg completed "$COMPLETED" \
     --arg no_job "$NO_JOB" '[.jobs[] | select(.name == $name)] | last
       | if . then "\(.status) \(.conclusion)" elif $run_status == $completed then $no_job else $run_status end'
 }

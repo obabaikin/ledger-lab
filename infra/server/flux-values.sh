@@ -62,7 +62,7 @@ helm template merge "$WORK/merge" --show-only templates/values.yaml -f "$WORK/pa
 sed '/^---$/d; /^# Source: /d' "$WORK/merged.yaml" >"$WORK/values.yaml"
 
 manifest=$(helm template ledger-lab "$CHART" -f "$HERE/values.yaml" -f "$WORK/values.yaml")
-if echo "$manifest" | grep -q "$PLACEHOLDER_PASSWORD"; then
+if printf '%s\n' "$manifest" | grep -q "$PLACEHOLDER_PASSWORD"; then
   echo "a placeholder password would reach the server: $DB_PASSWORDS in $NAMESPACE holds one" >&2
   exit 1
 fi

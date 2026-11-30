@@ -221,6 +221,17 @@ check "an answer GitHub does not give fails the run and leaves the pointer" \
 move
 check "once the site runs the pointer's version, the pointer moves" "$status $(pointed)" "0 $gateway"
 git update-ref refs/heads/deploy "$before"
+# A merge commit's message, as GitHub returns it: its line breaks are \n inside the JSON strings.
+message='"Merge pull request #1 from owner/branch\n\nFirst line\\\\n of the body\\c"'
+printf '%s\n' "{\"total_count\": 1, \"workflow_runs\": [{\"id\": 900, \"status\": \"completed\",
+  \"conclusion\": \"success\", \"run_started_at\": \"2026-11-26T10:00:00Z\",
+  \"head_commit\": {\"message\": $message}}]}" >"$runs/$gateway"
+printf '%s\n' "{\"total_count\": 1, \"jobs\": [{\"name\": \"ReadyToDeploy\", \"status\": \"completed\",
+  \"conclusion\": \"success\", \"steps\": [{\"name\": $message}]}]}" >"$runs/jobs-900"
+move
+check "runs and jobs whose strings hold an escaped line break, as a merge commit's message has, move the pointer" \
+  "$status $(pointed)" "0 $gateway"
+git update-ref refs/heads/deploy "$before"
 
 failed "$gateway"
 failed "$both"
