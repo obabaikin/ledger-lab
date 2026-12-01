@@ -29,6 +29,17 @@ describe('live counts', () => {
     expect(bankCounters(bank()).sent).toBe(917_000)
     expect(bankCounters(bank({ clients: { ...bank().clients!, total: null } })).sent).toBeNull()
   })
+
+  it('show sent at least as accepted, the two read from different services at different moments', () => {
+    const clients = bank().clients!
+    expect(bankCounters(bank({ clients: { ...clients, total: { ...clients.total!, sent: 900 } } })).sent).toBe(1000)
+    expect(bankCounters(bank({ clients: { ...clients, total: { ...clients.total!, sent: 1500 } } })).sent).toBe(1500)
+  })
+
+  it("take the transfers refused as busy from the clients' totals since the bank started, unknown while they cannot be read", () => {
+    expect(bankCounters(bank({ clients: { ...bank().clients!, refused: 42 } })).refused).toBe(42)
+    expect(bankCounters(bank({ clients: { ...bank().clients!, refused: null } })).refused).toBeNull()
+  })
 })
 
 describe('numbers on screen', () => {
