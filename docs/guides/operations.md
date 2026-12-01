@@ -93,7 +93,7 @@ infra/server/deploy.sh <release tag>        # a fresh install: cert-manager and 
 - **Right after a deploy** the gateway warms up while it already takes transfers.
 - **Maintenance windows:** `infra/server/maintenance.sh add 2026-11-12T02:00Z 2026-11-12T03:00Z` declares one
   (UTC, whole minutes), `list` shows them and `cancel <id>` withdraws one before it starts. The page shows a window to
-  every visitor; its bad minutes stay out of the error budget only if it was declared at least 3 hours before its
+  every visitor; its failed requests stay out of the error budget only if it was declared at least 3 hours before its
   start ([SLO](slo.md)).
 - **Operator access** is SSH with a key only: `kubectl` and `psql` (via `kubectl exec`) through the
   tunnel. Nothing but the page is published.

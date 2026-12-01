@@ -79,7 +79,7 @@ load:
   tpsStep: 100
   defaultPulseTps: 1000
 maintenance:
-  # A window declared this long before its start keeps its bad minutes out of the error budget.
+  # A window declared this long before its start keeps its failed requests out of the error budget.
   noticeHours: 3
 slo:
   # Of the transfers judged over 30 days, target should take at most threshold from acceptance to result: the gateway's

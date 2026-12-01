@@ -1,6 +1,7 @@
 #!/bin/sh
-# Declares or cancels a maintenance window. Bad minutes within a window do not use up the error budget, if it was declared
-# early enough before its start (maintenance.noticeHours of the chart); the page shows the window to every visitor.
+# Declares or cancels a maintenance window. Failed requests within a window do not use up the error budget, if it was
+# declared early enough before its start (maintenance.noticeHours of the chart); the page shows the window to every
+# visitor.
 # Usage: infra/server/maintenance.sh add <from> <to>     times as 2026-11-12T02:00Z
 #        infra/server/maintenance.sh cancel <id>         only before the window starts
 #        infra/server/maintenance.sh list
@@ -34,8 +35,8 @@ INSERT INTO control.maintenance_windows (starts_at, ends_at)
 VALUES (CAST(:'from' AS timestamptz), CAST(:'to' AS timestamptz))
 RETURNING 'window', id, to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI"Z"'), to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI"Z"'),
           CASE WHEN declared_at <= starts_at - make_interval(hours => :notice)
-               THEN 'declared in time: its bad minutes do not use the budget'
-               ELSE 'declared late: its bad minutes use the budget' END;
+               THEN 'declared in time: its failed requests do not use the budget'
+               ELSE 'declared late: its failed requests use the budget' END;
 SQL
     ;;
   cancel)

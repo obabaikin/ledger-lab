@@ -43,7 +43,7 @@ is in the [Roadmap](#roadmap).
 - **Visitors with an invite** raise the load for up to 30 s, to 900–2000 transfers per second, and press a **chaos
   button** that crashes every ledger instance, as `kill -9` would. The next period must still balance.
 - **Service levels**: two SLIs — availability and time to posting — with SLOs and error budgets over 30 days, and
-  correctness: every period `BALANCED`. Availability 99.9 % of minutes; time to posting 95 % of transfers within 3 s
+  correctness: every period `BALANCED`. Availability 99.9 % of requests; time to posting 95 % of transfers within 3 s
   and 99 % within 5 s.
 
 ## How it fits together
@@ -92,13 +92,13 @@ from its own events ([ADR 0015](docs/adr/0015-live-numbers-from-the-banks-events
 
 | Objective | SLI | SLO over 30 days |
 |---|---|---|
-| Availability | a minute is good if at least 99 % of the clients' requests got an answer | 99.9 % of minutes |
+| Availability | the share of the clients' requests that got an answer; `503 busy` is a failure | 99.9 % of requests |
 | Time to posting | the share of transfers from acceptance to result within 3 s and within 5 s | 95 % within 3 s, 99 % within 5 s |
 | Correctness | share of periods that reconcile `BALANCED` | 100 %, no budget |
 
 Crashes from the page, loads above 1300 per second and maintenance windows declared 3 hours ahead stay out of the
-budget, unless a service restarts beyond what the event explains: availability leaves out their bad minutes, the time
-to posting every transfer of their minutes. How each is measured: [SLIs and SLOs](docs/guides/slo.md).
+budget, unless a service restarts beyond what the event explains: availability leaves out every request of their minutes,
+the time to posting every transfer of them. How each is measured: [SLIs and SLOs](docs/guides/slo.md).
 The second objective came from a measurement: every scheduled task of a service shared one thread, so the outbox
 publisher waited while a cleanup deleted expired idempotency keys, and nothing reached Kafka meanwhile. With the
 publishers on threads of their own the share of time with p99 above 1 s fell from 18 % to none

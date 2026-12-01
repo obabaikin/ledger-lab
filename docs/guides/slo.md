@@ -8,23 +8,35 @@ the verdict of every period.
 
 | Objective | SLI (what is measured) | SLO (over a rolling 30 days) |
 |---|---|---|
-| Availability | share of minutes that are good: at least 99 % of the clients' requests got an answer | 99.9 % |
+| Availability | share of the clients' requests that got an answer | 99.9 % |
 | Posted within 3 s | share of transfers from acceptance to result within 3 s | 95 % |
 | Posted within 5 s | share of transfers from acceptance to result within 5 s | 99 % |
 | Correctness | share of periods that reconcile `BALANCED` | 100 % |
 
-The availability budget of 99.9 % over 30 days is `floor(43 200 × 0.001)` = 43 bad minutes. The budget of a time to
-posting SLO is the transfers it allows over the threshold: 5 % of the judged transfers for 3 s, 1 % for 5 s. The
-window starts on the hour 30 days back.
+Each budget grows with the load. The availability budget is the failed requests it allows: 0.1 % of the judged
+requests, rounded down. The budget of a time to posting SLO is the transfers it allows over the threshold: 5 % of the
+judged transfers for 3 s, 1 % for 5 s. The window starts on the hour 30 days back, and that hour is in it.
 
 ## Availability
 
-SLI: share of measured minutes that are good. SLO: 99.9 %.
+SLI: share of the judged requests that got an answer. SLO: 99.9 %.
 
-- The generator plays the bank's clients and counts their requests and answers by minute; control keeps the minutes.
-- An answer is `2xx`, `4xx`, or `503 busy`, which tells the client to retry later. A server error, a `503` from an
-  instance shutting down, a timeout and a failed connection are not.
-- A minute without requests is not measured: it says nothing about the bank.
+- The generator plays the bank's clients and counts their requests and answers by minute; control keeps the minutes
+  and judges them. The unit is a request, an attempt: a retry is a request of its own minute.
+- An answer is `2xx` or `4xx`. A failure is a `503 busy`, a `503` from an instance shutting down, another server error,
+  a timeout and a failed connection. A `503 busy` tells the client to retry later, but the client did not get what it
+  asked for: it is a failure, and the same answer fails a deploy's check
+  ([ADR 0024](../adr/0024-deploys-without-a-maintenance-window.md)).
+- Over the judged requests of 30 days the share is `(judged − failed) / judged`. Exactly 99.90 % meets the SLO.
+  Without a judged request in the window the page says "not measured", not 100 %.
+- The page also shows the share of requests refused as busy.
+- The counts start with the version that counts requests: an hour summed up before it has no request counts and is
+  not counted. Until 30 days have passed, the page says since when they are counted.
+- Why shares of requests, not minutes: the first rule counted a minute bad when fewer than 99 % of its requests got an
+  answer. A pause of 2 s made a minute bad, and the same pause across :59 and :00 made two; a budget of 43 bad minutes
+  said nothing about how many clients were refused. A threshold in time also hides a partial failure: 0.5 % of
+  requests failing for a whole day leaves every minute good. A share of requests weighs every request once, as the
+  time to posting weighs every transfer ([ADR 0025](../adr/0025-availability-as-a-share-of-requests.md)).
 
 ## Time to posting
 
@@ -58,11 +70,9 @@ during crashes and loads above the limits too. It has no budget: one period that
 
 ## What does not use the budget
 
-Both objectives leave out the same minutes, by the rules below, but take out different things:
-
-- **Availability**: only the bad minutes are taken out. A good minute during an event stays good and counted.
-- **Time to posting**: every transfer of such a minute is taken out, the fast ones too. The page shows how many
-  transfers were left out, planned and outside the bounds.
+Both objectives leave out the same minutes, by the rules below, and take out everything of such a minute: every
+request for availability, the answered ones too, and every transfer for the time to posting, the fast ones too. The
+page shows how many requests and transfers were left out, planned and outside the bounds.
 
 The minutes left out:
 
@@ -94,7 +104,7 @@ The minutes left out:
 ## Known limits
 
 - A process that dies before Prometheus first scrapes it leaves no start time and is not counted. The pod is then down
-  again, so its next start, or the bad minutes after the event, are still judged.
+  again, so its next start, or the failed requests after the event, are still judged.
 - A crash from the page during a load above the limit makes the load judged: its pods' starts are explained for the
   crash's window, not for the load's. Such minutes are judged: the error is on the strict side.
 - During a deploy that adds a bucket, an old gateway replica publishes the histogram without it. Control counts a
@@ -108,6 +118,11 @@ The minutes left out:
 - One node. In production a crashed pod would sit inside the objectives, with replicas across zones absorbing it. Here
   a crash stops the whole ledger for a while, so the crash button is left out of the budgets, and correctness under it
   is an objective of its own.
+- A retry after a failure is a request of its own: one refused transfer retried twice weighs three failures, if all
+  three fail. The clients retry with a backoff, after a `503 busy` no sooner than its `Retry-After`, so a retry is
+  what a client would meet, and a bank that refuses for longer fails more requests.
+- A maintenance window declared in time takes its requests out of the budget. Google's SRE practice counts planned
+  downtime against the budget too; here a window is rare and announced to every visitor on the page.
 
 ## Where it is in the code
 
@@ -115,7 +130,9 @@ The minutes left out:
 - Reading the minutes and the pods' starts from Prometheus:
   `control/src/main/java/com/ledgerlab/control/availability/PostingCollector.java`; the queries, the transfers counted
   only on replicas with both buckets: `control/src/main/java/com/ledgerlab/control/metrics/BankMetrics.java`.
-- Judging the minutes and their transfers, both objectives in one query:
+- Counting the clients' requests by minute:
+  `generator/src/main/java/com/ledgerlab/generator/load/ResponseMinutes.java`.
+- Judging the minutes, their requests and their transfers, both objectives in one query:
   `control/src/main/java/com/ledgerlab/control/availability/AvailabilityRepository.java`.
 - The shares and the budgets used: `control/src/main/java/com/ledgerlab/control/availability/Availability.java`.
 - The check of a deploy: `infra/helm/ledger-lab/files/release_check.py`; what tells it of a load above the promised
