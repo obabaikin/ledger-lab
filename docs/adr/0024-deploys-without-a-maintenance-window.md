@@ -58,8 +58,8 @@ branch `deploy`; `main` takes pull requests only.
   once at any minute but :19-:22 (:19 too, as Flux reads the branch every minute). A run within those minutes waits
   until :23 and then decides; a run that reaches them while it decides waits until :23 and pushes what it decided.
   A pointer written while a chain runs is applied at the next window, and is decided against the version the site
-  still reports: a service the running chain has already updated gets its release check again, over a pod that stays
-  as it is. `ANY_MINUTE=1` lifts the wait.
+  still reports, so a service the running chain has already updated gets a release check again (Consequences).
+  `ANY_MINUTE=1` lifts the wait.
 - **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is); runs at
   :05 and :12 of every hour only for a lost event. No run by hand is part of a deploy.
 
@@ -80,9 +80,10 @@ chain that has started is not held by it and runs to its end, which is to come b
 each release has 10 minutes to become ready, so six give at most 60; a chain with every service checked took 13 to
 19 minutes on k3d, and one still running at :55 is an alert. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
 `flux resume` waits for the reconciliation and its retry once opened a window that had closed meanwhile; closing is
-`flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
-60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes, so a late job never acts after the job of
-the other kind. Their
+`flux suspend`, at :22 and again at :24, so a first closing that failed or was skipped does not leave the window open
+for a pointer written from :23. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
+60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes and the 2 minutes between the closing
+runs, so a late job never acts after the job of the other kind. Their
 account may get and patch that one Kustomization, list the Kustomizations of Flux's namespace, and get and list the
 HelmReleases of the bank's namespace. This gives the hour
 a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
@@ -152,7 +153,10 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
   rest), and the alert at :55 has told the operator.
 - **A pointer waits for the next :20**, up to an hour, and a run that starts within :19-:22 waits up to 4 minutes.
 - **A pointer written while a chain runs checks more than it changes**: the services that chain updated are checked
-  again in the next one, each check about 2 minutes longer for the chain.
+  again in the next one, each check about 2 minutes longer for the chain. The check judges the whole bank's guarantee
+  over its window, so a chance spike in it (a transfer over 3 s, a `503`, a pool timeout) rolls back a service that did
+  not change, stops the chain, mails `ROLLED BACK`, and that commit is not pointed at again. Rare: about 9 transfers
+  over 3 s in 30 days outside the move. Comparing with the last pointer instead of the site's version is planned.
 - **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
 
 ## Considered

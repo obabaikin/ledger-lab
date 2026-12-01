@@ -12,8 +12,8 @@
 # Prints the manifest of the two CronJobs that open and close the window and of their rights; install.sh applies it.
 # NAMESPACE is the bank's; CHART_VALUES names the chart's values file, whose services.control.port is control's port.
 # WINDOW_OPENS and WINDOW_CLOSES take the place of the two schedules (cron, UTC); moved schedules need
-# WINDOW_START_DEADLINE_SECONDS and WINDOW_ACTIVE_DEADLINE_SECONDS that together stay below the window's length and
-# below the time it stays closed.
+# WINDOW_START_DEADLINE_SECONDS and WINDOW_ACTIVE_DEADLINE_SECONDS that together stay below the window's length, below
+# the time it stays closed and below the time between the two closing runs.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -27,14 +27,16 @@ FLUX_CLI_IMAGE=ghcr.io/fluxcd/flux-cli:v2.10.0@sha256:1a5178b1770052d6e88ab1c7c8
 MEMORY=64Mi
 ACCOUNT=deploy-window
 OPENS="${WINDOW_OPENS:-20 * * * *}"
-CLOSES="${WINDOW_CLOSES:-22 * * * *}"
+# The second run closes a window whose first closing failed or was skipped before a pointer written from :23 is applied
+# mid-chain; it starts after the first has ended.
+CLOSES="${WINDOW_CLOSES:-22,24 * * * *}"
 # A run missed for longer, as after the node was down, is skipped. Shorter than the window and than the time it stays
-# closed, so of the two missed runs at most one starts and the Kustomization is left as the later schedule says.
+# closed, so of the missed runs at most the latest starts and the Kustomization is left as the later schedule says.
 START_DEADLINE_SECONDS="${WINDOW_START_DEADLINE_SECONDS:-30}"
 # A job, its retries included, ends this long after it was created, also when its pod never started, as while the
-# image is pulled. With the start deadline it stays below the window and the time it stays closed, so a late job
-# never acts after the job of the other kind; the spare 30 s of the window's 120 hold the 30 s a stopped pod is given
-# to end.
+# image is pulled. With the start deadline it stays below the window, the time it stays closed and the 120 s between
+# the two closing runs, so a late job never acts after the job of the other kind and the second closing run is not
+# skipped as overlapping the first; the spare 30 s of the 120 hold the 30 s a stopped pod is given to end.
 ACTIVE_DEADLINE_SECONDS="${WINDOW_ACTIVE_DEADLINE_SECONDS:-60}"
 SUSPENDED=true
 RESUMED=false

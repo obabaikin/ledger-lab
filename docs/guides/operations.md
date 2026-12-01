@@ -134,6 +134,7 @@ The hour of a deploy (UTC):
 | :19-:22 | the pointer is not written: Flux may apply it; a run waits until :23 |
 | :20 | the window opens, if the closing of the last period that is over has ended (`RECONCILED` or `FAILED`) and every HelmRelease of the bank is at rest (a failed and rolled back one counts): Flux applies the pointer, and the chain of releases starts: `platform`, `reporting`, `ledger`, `gateway`, `generator`, `control` |
 | :22 | the window closes; a chain that has started runs to its end |
+| :24 | the closing job runs again, in case the one at :22 failed or was skipped |
 | :55 | a chain still running is an alert; nothing stops it (each release has 10 minutes) |
 
 A chain replaces one service at a time and only the services whose image changed; control restarts every time, as it
