@@ -57,11 +57,13 @@ infra/server/deploy.sh <release tag>        # a fresh install: cert-manager and 
 - **Images:** every push to `main` builds in CI the images whose module changed and publishes them to GHCR, each
   tagged with a hash of what it is built from; an unchanged module keeps the image it has. A merge reaches the server
   through Flux ([below](#deploys-through-flux)).
-- **Releases:** only a release reaches the server. A release is a SemVer tag on `main`: a new feature raises
+- **Releases:** under Flux any commit of `main` that is ready to deploy reaches the server; a release tag is needed
+  only for a fresh install with `deploy.sh`. A release is a SemVer tag on `main`: a new feature raises
   MINOR (`v0.5.0`), a fix only PATCH (`v0.4.1`). After the merge and its CI run, `git tag -a vX.Y.Z <sha>` and
   `git push origin vX.Y.Z`; the tag adds its name to the images of that commit's modules, nothing is
-  rebuilt, so the server runs the images CI tested. The images carry no version: `deploy.sh` passes the tag to
-  the chart, and the page shows it. A commit that is not on `main` has no images and cannot be released.
+  rebuilt, so the server runs the images CI tested. The images carry no version: the pointer writes the site's
+  version from `git describe --tags --long` (`v1.3.0-0-g9a9d57a`), and the page shows it; `deploy.sh` passes the tag.
+  A commit that is not on `main` has no images and cannot be released.
 - **Deploying** is through Flux ([below](#deploys-through-flux)). `deploy.sh <release tag>` is for a fresh install
   only: on a cluster under Flux it refuses before it changes anything. It refuses a tag that is
   not on GitHub, and before Helm when a tag's image is missing, which is so until the tag's CI run is green. It
@@ -319,9 +321,9 @@ Limits in MiB while the gateway is replaced, the moment with the most:
 
 So the limits exceed the node by 288 MiB for the seconds of the gateway's swap, before the OS's own processes. With
 neither a second pod nor a check 1,394 MiB are left, and 250 while the generator is replaced and checked. The window's
-jobs (64 MiB) run for seconds. Measured use is far below the limits: on the server, after the first deploy through
-Flux, Flux's four controllers took 25 to 36 MiB each (about 120 together), kube-state-metrics 22 and Alertmanager
-14 (working sets); on k3d, after four chains, the controllers took 63, 44, 27 and 24 MiB. `NodeMemoryLow` and `ContainerMemoryNearLimit`
+jobs (64 MiB) run for seconds. Measured use is far below the limits: on the server on 2026-12-01, Flux's four controllers took 26 to 41 MiB each
+(about 127 together), and at most in two days 26 to 68 (about 197: kustomize-controller 68, source-controller 58,
+helm-controller 45, notification-controller 26); kube-state-metrics took 23 MiB and Alertmanager 15 (working sets). `NodeMemoryLow` and `ContainerMemoryNearLimit`
 watch it; the first of them, or a kill by the kernel, means finding the memory or a larger server.
 
 ### Moving the server to Flux
@@ -331,9 +333,12 @@ k3d from `v1.2.1` at 400 TPS, where every pod kept its uid through steps 2 and 3
 `BALANCED`; on the server step 1 went through `deploy.sh`, the rehearsal's through `up.sh`, and the pods were kept
 too. The steps are kept here as the record of how it was done.
 
-On the server step 1 took about 2.5 minutes and removed six static members, 3 per prefix. Its worst minute, the only
-bad one of 30 days and inside the window, had 4,723 client requests with 109 errors; 785 transfers took over 3 s and
-151 over 5 s, all of them while `ledger-0` was replaced, and no `503` refused one. Step 2 moved 47 objects. In step 3
+On the server step 1 took about 2.5 minutes and removed six static members, 3 per prefix. By control's count of
+availability its worst minute, 21:36, the only bad one of 30 days and inside the window, had 4,723 client requests
+with 109 errors; 785 transfers took over 3 s and 151 over 5 s, and no `503` refused one. By the gateway's metrics in
+Prometheus, 799 transfers took over 3 s, all in 21:36:30 to 21:37:00, while `ledger-0` was replaced. The generator
+counted 772 requests without an answer and 21 without a connection. Prometheus itself restarted in step 1, which
+left a gap of about 30 s in its data. Step 2 moved 47 objects. In step 3
 the six releases were Ready in about 2.5 minutes without replacing a pod.
 
 1. **The last deploy as one release, with the ledger leaving Kafka's static membership.** The ledger up to `v1.2.1`
@@ -386,7 +391,8 @@ the six releases were Ready in about 2.5 minutes without replacing a pod.
    would refuse its one release on objects that belong to the six, but only after cert-manager was upgraded), and
    when it cannot ask the cluster for them. cert-manager stays the release it installed.
 
-The first deploy through Flux, of `989a191` on 2026-11-30 at 03:20 UTC, ran without a maintenance window: Flux
+The first deploy through Flux, of `989a191` on 2026-11-30 at 03:20 UTC, ran without a maintenance window. Its
+pointer was moved by hand, as the hourly run missed its minutes; the fix is under way. Flux
 replaced the ledger one pod at a time and control after it. The clients saw no error, no transfer took over 3 s, and
 p50 stayed at or under 139 ms. Kafka rebalanced six times, each through an explicit LeaveGroup and JoinGroup, in
 0.28 to 1.0 s, about 4 s in all.
