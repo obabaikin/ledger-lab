@@ -234,11 +234,17 @@ cat >"$tools/flux" <<'EOF'
 #!/bin/sh
 echo "$@" >>"$CALLS"
 EOF
+# The releases are RELEASES at the first read of a run and RELEASES_LATER, when given, at the reads after it; the
+# reads after the first end with RELEASES_LATER_EXIT, when given, else as the first with RELEASES_EXIT.
 cat >"$tools/kubectl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
 case " $* " in
-  *" get helmreleases "*) printf '%b' "$RELEASES"; exit "${RELEASES_EXIT:-0}" ;;
+  *" get helmreleases "*)
+    if [ -e "$READS" ] && [ -n "${RELEASES_LATER+given}" ]; then printf '%b' "$RELEASES_LATER"; else printf '%b' "$RELEASES"; fi
+    if [ -e "$READS" ]; then later_exit="${RELEASES_LATER_EXIT:-${RELEASES_EXIT:-0}}"; else later_exit="${RELEASES_EXIT:-0}"; fi
+    : >"$READS"
+    exit "$later_exit" ;;
   *" get "*) ;;
   *) exit 0 ;;
 esac
@@ -252,7 +258,13 @@ echo "wget $*" >>"$CALLS"
 [ "${WGET_EXIT:-0}" -eq 0 ] || exit "$WGET_EXIT"
 printf '%s' "$PERIODS"
 EOF
-chmod +x "$tools/flux" "$tools/kubectl" "$tools/wget"
+# Writes down the pause and returns at once.
+cat >"$tools/sleep" <<'EOF'
+#!/bin/sh
+echo "sleep $*" >>"$CALLS"
+EOF
+chmod +x "$tools/flux" "$tools/kubectl" "$tools/wget" "$tools/sleep"
+export READS="$work/reads"
 # The bank's releases as the opening job reads them: name;generation;observedGeneration;Ready;reason;Reconciling.
 at_rest() { for name in platform reporting ledger gateway generator control; do printf '%s;2;2;True;UpgradeSucceeded;\\n' "$name"; done; }
 AT_REST=$(at_rest)
@@ -262,6 +274,7 @@ script_of() {
   object_of "$window" "$1" | awk '/^ +- \|$/ { on = 1; next } /^ +securityContext:$/ { on = 0 } on' | sed 's/^ *//'
 }
 job_ends() {
+  rm -f "$READS"
   if CALLS="$work/calls" SUSPEND_STATE="$2" KUBECTL_EXIT="${3:-0}" PERIODS="${PERIODS-$RECONCILED}" PATH="$tools:$PATH" \
       sh -euc "$(script_of "$1")" >/dev/null 2>&1; then
     echo ended
@@ -290,6 +303,7 @@ opening() {
   : >"$work/calls"
   result=$(job_ends deploy-window-open false)
   if grep -q ' patch ' "$work/calls"; then patched=opened; else patched=closed; fi
+  rm -f "$READS"
   output=$(CALLS=/dev/null SUSPEND_STATE=false KUBECTL_EXIT=0 PERIODS="${PERIODS-$RECONCILED}" PATH="$tools:$PATH" \
     sh -euc "$(script_of deploy-window-open)" 2>&1 | grep -v '^--' | tail -n 1 || true)
   echo "$result $patched $output"
@@ -315,9 +329,42 @@ opened='ended opened the last period that is over has finished closing and the r
 check "with every release of the bank at rest, the window opens" "$(RELEASES="$AT_REST" opening)" "$opened"
 check "the opening job reads the HelmReleases in the bank's namespace" \
   "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls")" 1
-check "while a release is being upgraded, the window stays closed this hour and the job names it" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')" opening)" \
+UPGRADING_LEDGER=$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')
+check "while a release is being upgraded through the whole pause, the window stays closed this hour and the job names it" \
+  "$(RELEASES="$UPGRADING_LEDGER" opening)" \
   "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
+check "a release busy at the first read is read again after a pause of its own" \
+  "$(RELEASES="$UPGRADING_LEDGER" opening >/dev/null
+    grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls"), $(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
+  "2, 1"
+# The hourly reconciliation helm-controller makes of a release with nothing new, as of control at 17:20:04 on
+# 2026-12-01: Reconciling True well under a second, the generations equal.
+CONTROL_IN_SYNC_CHECK=$(echo "$AT_REST" | sed 's/^control;.*/control;2;2;True;UpgradeSucceeded;True\\n/')
+check "a release in its hourly reconciliation with nothing new, at rest at the next read, does not close the window" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$AT_REST" opening)" "$opened"
+check "another release only at work at the next read, not busy at the first, does not close the window either" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;2;2;True;UpgradeSucceeded;True\\n/')" \
+    opening)" "$opened"
+check "another release with a spec not yet taken at the next read, not busy at the first, keeps the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "another release waiting for one before it at the next read, not busy at the first, keeps the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" \
+    RELEASES_LATER="$(echo "$AT_REST" | sed 's/^generator;.*/generator;3;2;False;DependencyNotReady;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, generator: the window stays closed this hour"
+check "a release busy at the first read and at the next one keeps the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$CONTROL_IN_SYNC_CHECK" opening)" \
+  "ended closed skipped: a release is still being installed, control: the window stays closed this hour"
+check "a check that cannot read the releases again fails the job after its pause and leaves the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER_EXIT=1 opening | cut -d' ' -f1,2), \
+$(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
+  "failed closed, 1"
+pause=$(script_of deploy-window-open | sed -n 's/^sleep \([0-9]*\)$/\1/p')
+read_limit=$(script_of deploy-window-open | sed -n 's/.*wget -q -T \([0-9]*\) .*/\1/p')
+latest=$((${read_limit:-0} + ${pause:-$HOUR_SECONDS}))
+if [ "$latest" -lt "$(life_of deploy-window-open)" ]; then within=shorter; else within="$latest"; fi
+check "the opening job's read of the periods and its pause before the second read of the releases end within its life" \
+  "$within" shorter
 check "while a release's new spec is not yet taken by the controller, the window stays closed" \
   "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"

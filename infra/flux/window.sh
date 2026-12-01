@@ -64,9 +64,24 @@ RELEASE_FIELDS='{range .items[*]}{.metadata.name};{.metadata.generation};{.statu
 WAITING="\$5 == \"DependencyNotReady\""
 FAILED_AT_REST="\$2 == \$3 && \$4 == \"False\" && !($WAITING) && \$6 != \"True\""
 # Busy: a release waiting for one before it while none has failed, as in the seconds between two releases of a chain;
-# or one not waiting with a spec the controller has not taken yet or at work. A waiting release's generations differ,
-# so they are not read for it.
-BUSY="\$1 != \"\" && ($WAITING ? failed == \"\" : (\$2 != \$3 || \$6 == \"True\"))"
+# or one not waiting with a spec the controller has not taken yet; or one at work. A waiting release's generations
+# differ, so they are not read for it.
+UNSETTLED="\$1 != \"\" && ($WAITING ? failed == \"\" : \$2 != \$3)"
+AT_WORK="\$1 != \"\" && !($WAITING) && \$6 == \"True\""
+BUSY="($UNSETTLED) || ($AT_WORK)"
+# helm-controller's hourly reconciliation of a release with nothing new keeps Reconciling True, the generations equal,
+# well under a second: a release busy at the first read is read again after this pause, which with the read of the
+# periods stays within the job's life. At work then counts only if it was busy at the first read too; unsettled always.
+RELEASES_REREAD_SECONDS=15
+READ_BUSY="read_busy() {
+                    releases=\$(kubectl --namespace $NAMESPACE get helmreleases -o jsonpath='$RELEASE_FIELDS') || {
+                      echo 'cannot read the releases of the bank: the window stays closed' >&2
+                      exit 1
+                    }
+                    failed=\$(echo \"\$releases\" | awk -F';' '$FAILED_AT_REST { print \$1 }')
+                    busy=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$BUSY { print \$1 }')
+                    unsettled=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$UNSETTLED { print \$1; exit }')
+                  }"
 OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL') || {
                     echo 'cannot read the periods from control: the window stays closed' >&2
                     exit 1
@@ -75,12 +90,16 @@ OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL')
                     echo 'skipped: the last period that is over is still closing: the window stays closed this hour'
                     exit 0
                   fi
-                  releases=\$(kubectl --namespace $NAMESPACE get helmreleases -o jsonpath='$RELEASE_FIELDS') || {
-                    echo 'cannot read the releases of the bank: the window stays closed' >&2
-                    exit 1
-                  }
-                  failed=\$(echo \"\$releases\" | awk -F';' '$FAILED_AT_REST { print \$1 }')
-                  busy=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$BUSY { print \$1 }' | head -n 1)
+                  $READ_BUSY
+                  read_busy
+                  if [ -n \"\$busy\" ]; then
+                    first=\$busy
+                    sleep $RELEASES_REREAD_SECONDS
+                    read_busy
+                    busy=\$(printf '%s\\n--\\n%s\\n' \"\$first\" \"\$busy\" |
+                      awk '\$0 == \"--\" { later = 1; next } !later { was[\$0] = 1; next } was[\$0] { print; exit }')
+                    busy=\${unsettled:-\$busy}
+                  fi
                   if [ -n \"\$busy\" ]; then
                     echo \"skipped: a release is still being installed, \$busy: the window stays closed this hour\"
                     exit 0
