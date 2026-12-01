@@ -79,7 +79,8 @@ public class BankService {
                 ? null
                 : new BankView.Clients(
                     clients.startedAt(), clients.baseTps(), clients.targetTps(), clients.pulse(), clients.requested(), clients.acknowledged(),
-                    clients.failed() + clients.unknown(), clients.refused(), clients.retries(), clients.inFlight(), clients.total(), clients.restarted()),
+                    clients.failed() + clients.unknown(), clients.total() == null ? null : clients.total().refused(),
+                    clients.retries(), clients.inFlight(), clients.total(), clients.restarted()),
             snapshot.pods(),
             snapshot.clientsAnswered() && clients != null ? new BankView.BaseLoad(clients.baseTps(), clients.nextChangeAt()) : null,
             objectives.slo(),

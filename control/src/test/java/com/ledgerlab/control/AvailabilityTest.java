@@ -139,53 +139,71 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a minute with 2 % of the requests unanswered is bad, a minute with 2 % refused as busy is good")
-    void a_minute_with_2_percent_of_the_requests_unanswered_is_bad_a_minute_with_2_percent_refused_as_busy_is_good() {
-        minute(minuteAgo(3), REQUESTS, REQUESTS * 2 / 100, 0);
-        minute(minuteAgo(2), REQUESTS, 0, REQUESTS * 2 / 100);
+    @DisplayName("availability is the share of judged requests answered; an error and a refusal as busy both fail a request")
+    void availability_is_the_share_of_judged_requests_answered_an_error_and_a_refusal_as_busy_both_fail_a_request() {
+        minute(minuteAgo(3), 1000, 3, 2);
+        minute(minuteAgo(2), 1000, 0, 0);
 
         var slo = slo();
 
-        assertThat(slo.measuredMinutes()).isEqualTo(2);
-        assertThat(slo.badMinutes()).isEqualTo(1);
-        assertThat(slo.availability()).isEqualTo(0.5);
-        assertThat(slo.busyShare()).isEqualTo(0.01);
+        assertThat(slo.judged()).isEqualTo(2000);
+        assertThat(slo.failed()).isEqualTo(5);
+        assertThat(slo.share()).isEqualTo(0.9975);
+        assertThat(slo.busyShare()).isEqualTo(0.001);
     }
 
     @Test
-    @DisplayName("a minute is good with exactly 1 % unanswered and bad with one request more")
-    void a_minute_is_good_with_exactly_1_percent_unanswered_and_bad_with_one_request_more() {
-        minute(minuteAgo(3), REQUESTS, REQUESTS / 100, 0);
-        assertThat(slo().badMinutes()).isZero();
+    @DisplayName("a minute of 1000 requests with 10 refused as busy and no errors has 10 failed requests")
+    void a_minute_of_1000_requests_with_10_refused_as_busy_and_no_errors_has_10_failed_requests() {
+        minute(minuteAgo(2), 1000, 0, 10);
 
-        minute(minuteAgo(2), REQUESTS, REQUESTS / 100 + 1, 0);
-        assertThat(slo().badMinutes()).isEqualTo(1);
+        var slo = slo();
+
+        assertThat(slo.failed()).isEqualTo(10);
+        assertThat(slo.share()).isEqualTo(0.99);
     }
 
     @Test
-    @DisplayName("a minute without requests is not measured: it is neither good nor bad")
-    void a_minute_without_requests_is_not_measured_it_is_neither_good_nor_bad() throws Exception {
+    @DisplayName("a minute without a request is not kept")
+    void a_minute_without_a_request_is_not_kept() throws Exception {
         generatorHandsOver(List.of(handedOver(minuteAgo(3), REQUESTS, 0, 0), handedOver(minuteAgo(2), 0, 0, 0)));
 
         availability.collect();
 
-        var slo = slo();
-        assertThat(slo.measuredMinutes()).isEqualTo(1);
-        assertThat(slo.badMinutes()).isZero();
-        assertThat(slo.availability()).isEqualTo(1.0);
+        assertThat(jdbc.sql("SELECT count(*) FROM availability_minutes").query(Long.class).single()).isEqualTo(1);
+        assertThat(slo().judged()).isEqualTo(REQUESTS);
     }
 
     @Test
-    @DisplayName("before the first measured minute there is no availability and no busy share, and the budget is whole")
-    void before_the_first_measured_minute_there_is_no_availability_and_no_busy_share_and_the_budget_is_whole() {
+    @DisplayName("before the first judged request there is no share, no budget used and no busy share, not 100 %, and nothing says since when")
+    void before_the_first_judged_request_there_is_no_share_no_budget_used_and_no_busy_share_not_100_percent_and_nothing_says_since_when() {
         var slo = slo();
 
-        assertThat(slo.availability()).isNull();
+        assertThat(slo.share()).isNull();
+        assertThat(slo.budgetUsed()).isNull();
         assertThat(slo.busyShare()).isNull();
-        assertThat(slo.badMinutes()).isZero();
-        assertThat(slo.budgetMinutes()).isEqualTo(43);
+        assertThat(slo.judged()).isZero();
+        assertThat(slo.budget()).isZero();
+        assertThat(slo.since()).isNull();
         assertThat(slo.windowDays()).isEqualTo(30);
         assertThat(slo.target()).isEqualByComparingTo("0.999");
+    }
+
+    @Test
+    @DisplayName("exactly 99.90 % of the requests answered meets the target: the budget is 0.1 % of the judged requests, used exactly whole")
+    void exactly_99_90_percent_of_the_requests_answered_meets_the_target_the_budget_is_0_1_percent_of_the_judged_requests_used_exactly_whole() {
+        minute(minuteAgo(3), 500_000, 300, 200);
+        minute(minuteAgo(2), 500_000, 500, 0);
+
+        var slo = slo();
+
+        assertThat(slo.judged()).isEqualTo(1_000_000);
+        assertThat(slo.budget()).isEqualTo(1000);
+        assertThat(slo.share()).isEqualTo(0.999);
+        assertThat(slo.budgetUsed()).isEqualTo(1.0);
+
+        minute(minuteAgo(1), 1, 1, 0);
+        assertThat(slo().budgetUsed()).isGreaterThan(1.0);
     }
 
     @Test
@@ -222,7 +240,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(typical(posting).budgetUsed()).isEqualTo(0.8);
         assertThat(tail(posting).share()).isEqualTo(0.995);
         assertThat(tail(posting).budgetUsed()).isEqualTo(0.5);
-        assertThat(slo().badMinutes()).isZero();
+        assertThat(slo().failed()).isZero();
     }
 
     @Test
@@ -253,6 +271,37 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
+    @DisplayName("a minute in a window declared in time takes all its 1000 requests out of availability, the 990 answered ones too")
+    void a_minute_in_a_window_declared_in_time_takes_all_its_1000_requests_out_of_availability_the_990_answered_ones_too() {
+        var inWindow = minuteAgo(20);
+        minute(inWindow, 1000, 4, 6);
+        window(inWindow, inWindow.plusSeconds(60), inWindow.minus(NOTICE));
+        minute(minuteAgo(5), 2000, 0, 0);
+
+        var slo = slo();
+
+        assertThat(slo.planned()).isEqualTo(1000);
+        assertThat(slo.judged()).isEqualTo(2000);
+        assertThat(slo.failed()).isZero();
+        assertThat(slo.share()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("a minute during a crash takes all its 1000 requests out of availability as outside, the 990 answered ones too")
+    void a_minute_during_a_crash_takes_all_its_1000_requests_out_of_availability_as_outside_the_990_answered_ones_too() {
+        var crashed = minuteAgo(20);
+        chaos(crashed.plusSeconds(10));
+        minute(crashed, 1000, 10, 0);
+        minute(minuteAgo(5), 2000, 0, 0);
+
+        var slo = slo();
+
+        assertThat(slo.outside()).isEqualTo(1000);
+        assertThat(slo.judged()).isEqualTo(2000);
+        assertThat(slo.failed()).isZero();
+    }
+
+    @Test
     @DisplayName("a bad minute in a window declared in time is planned for both objectives")
     void a_bad_minute_in_a_window_declared_in_time_is_planned_for_both_objectives() {
         var inWindow = minuteAgo(20);
@@ -261,8 +310,8 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().plannedMinutes()).isEqualTo(1);
-        assertThat(objectives.slo().badMinutes()).isZero();
+        assertThat(objectives.slo().planned()).isEqualTo(REQUESTS);
+        assertThat(objectives.slo().judged()).isZero();
         assertThat(objectives.posting().planned()).isEqualTo(TRANSFERS);
         assertThat(objectives.posting().judged()).isZero();
     }
@@ -278,11 +327,12 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().outsideMinutes()).isEqualTo(2);
-        assertThat(objectives.slo().badMinutes()).isEqualTo(1);
+        assertThat(objectives.slo().outside()).isEqualTo(2 * REQUESTS);
+        assertThat(objectives.slo().judged()).isEqualTo(REQUESTS);
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS / 2);
         assertThat(objectives.posting().outside()).isEqualTo(2 * TRANSFERS);
         assertThat(objectives.posting().judged()).isEqualTo(TRANSFERS);
-        assertThat(objectives.slo().availability()).isEqualTo(0.0);
+        assertThat(objectives.slo().share()).isEqualTo(0.5);
     }
 
     @Test
@@ -296,8 +346,8 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().outsideMinutes()).isEqualTo(2);
-        assertThat(objectives.slo().badMinutes()).isEqualTo(1);
+        assertThat(objectives.slo().outside()).isEqualTo(2 * REQUESTS);
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS / 2);
         assertThat(objectives.posting().outside()).isEqualTo(2 * TRANSFERS);
         assertThat(objectives.posting().judged()).isEqualTo(TRANSFERS);
     }
@@ -311,15 +361,15 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().badMinutes()).isEqualTo(1);
-        assertThat(objectives.slo().outsideMinutes()).isZero();
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS / 2);
+        assertThat(objectives.slo().outside()).isZero();
         assertThat(objectives.posting().judged()).isEqualTo(TRANSFERS);
         assertThat(objectives.posting().outside()).isZero();
     }
 
     @Test
-    @DisplayName("a crashed pod starting again once leaves the crash outside; starting twice makes every bad minute of the crash judged")
-    void a_crashed_pod_starting_again_once_leaves_the_crash_outside_starting_twice_makes_every_bad_minute_of_the_crash_judged() {
+    @DisplayName("a crashed pod starting again once leaves the crash outside; starting twice makes every request of the crash judged")
+    void a_crashed_pod_starting_again_once_leaves_the_crash_outside_starting_twice_makes_every_request_of_the_crash_judged() {
         running(LEDGER);
         var once = minuteAgo(30);
         chaos(once.plusSeconds(10));
@@ -335,8 +385,9 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().outsideMinutes()).isEqualTo(2);
-        assertThat(objectives.slo().badMinutes()).isEqualTo(2);
+        assertThat(objectives.slo().outside()).isEqualTo(2 * REQUESTS);
+        assertThat(objectives.slo().judged()).isEqualTo(2 * REQUESTS);
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS);
         assertThat(objectives.posting().outside()).isEqualTo(2 * TRANSFERS);
         assertThat(objectives.posting().judged()).isEqualTo(2 * TRANSFERS);
     }
@@ -358,8 +409,8 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().badMinutes()).isEqualTo(2);
-        assertThat(objectives.slo().outsideMinutes()).isZero();
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS);
+        assertThat(objectives.slo().outside()).isZero();
         assertThat(objectives.posting().judged()).isEqualTo(2 * TRANSFERS);
         assertThat(objectives.posting().outside()).isZero();
     }
@@ -372,7 +423,7 @@ class AvailabilityTest extends IntegrationTest {
         started(GATEWAY, pulsed.plusSeconds(20));
         badForBoth(pulsed);
 
-        assertThat(objectives().slo().outsideMinutes()).isEqualTo(1);
+        assertThat(objectives().slo().outside()).isEqualTo(REQUESTS);
     }
 
     @Test
@@ -390,8 +441,8 @@ class AvailabilityTest extends IntegrationTest {
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().badMinutes()).isEqualTo(1);
-        assertThat(objectives.slo().outsideMinutes()).isEqualTo(1);
+        assertThat(objectives.slo().failed()).isEqualTo(REQUESTS / 2);
+        assertThat(objectives.slo().outside()).isEqualTo(REQUESTS);
     }
 
     @Test
@@ -412,23 +463,8 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a good minute during a crash stays good and measured")
-    void a_good_minute_during_a_crash_stays_good_and_measured() {
-        var crashed = minuteAgo(20);
-        chaos(crashed.plusSeconds(10));
-        goodMinute(crashed);
-        badMinute(minuteAgo(5));
-
-        var slo = slo();
-
-        assertThat(slo.measuredMinutes()).isEqualTo(2);
-        assertThat(slo.badMinutes()).isEqualTo(1);
-        assertThat(slo.availability()).isEqualTo(0.5);
-    }
-
-    @Test
-    @DisplayName("a bad minute in a window declared three hours ahead does not use the budget; in one declared later it does")
-    void a_bad_minute_in_a_window_declared_three_hours_ahead_does_not_use_the_budget_in_one_declared_later_it_does() {
+    @DisplayName("a minute in a window declared three hours ahead does not use the budget; one in a window declared later does")
+    void a_minute_in_a_window_declared_three_hours_ahead_does_not_use_the_budget_one_in_a_window_declared_later_does() {
         var inTime = minuteAgo(20);
         var late = minuteAgo(10);
         badMinute(inTime);
@@ -438,15 +474,15 @@ class AvailabilityTest extends IntegrationTest {
 
         var slo = slo();
 
-        assertThat(slo.badMinutes()).isEqualTo(1);
-        assertThat(slo.plannedMinutes()).isEqualTo(1);
-        assertThat(slo.measuredMinutes()).isEqualTo(2);
-        assertThat(slo.availability()).isEqualTo(0.0);
+        assertThat(slo.failed()).isEqualTo(REQUESTS / 2);
+        assertThat(slo.judged()).isEqualTo(REQUESTS);
+        assertThat(slo.planned()).isEqualTo(REQUESTS);
+        assertThat(slo.share()).isEqualTo(0.5);
     }
 
     @Test
-    @DisplayName("a bad minute beside a window, or in a cancelled one, uses the budget")
-    void a_bad_minute_beside_a_window_or_in_a_cancelled_one_uses_the_budget() {
+    @DisplayName("a minute beside a window, or in a cancelled one, uses the budget")
+    void a_minute_beside_a_window_or_in_a_cancelled_one_uses_the_budget() {
         var after = minuteAgo(20);
         var cancelled = minuteAgo(10);
         badMinute(after);
@@ -459,26 +495,25 @@ class AvailabilityTest extends IntegrationTest {
 
         var slo = slo();
 
-        assertThat(slo.badMinutes()).isEqualTo(2);
-        assertThat(slo.plannedMinutes()).isZero();
+        assertThat(slo.failed()).isEqualTo(REQUESTS);
+        assertThat(slo.planned()).isZero();
     }
 
     @Test
-    @DisplayName("13 bad minutes in 30 days use 13 of the 43 minutes of the budget, older ones do not count")
-    void thirteen_bad_minutes_in_30_days_use_13_of_the_43_minutes_of_the_budget_older_ones_do_not_count() {
+    @DisplayName("the failed requests of 30 days use the budget, older ones do not count")
+    void the_failed_requests_of_30_days_use_the_budget_older_ones_do_not_count() {
         var now = clock.now();
-        hour(now.minus(Duration.ofDays(31)), 60, 30);
-        hour(now.minus(Duration.ofDays(20)), 60, 7);
-        hour(now.minus(Duration.ofDays(3)), 58, 4);
-        badMinute(minuteAgo(3));
-        badMinute(minuteAgo(2));
+        hour(now.minus(Duration.ofDays(31)), 1_000_000, 300);
+        hour(now.minus(Duration.ofDays(20)), 1_000_000, 70);
+        hour(now.minus(Duration.ofDays(3)), 1_000_000, 40);
+        minute(minuteAgo(3), 500_000, 5, 5);
         goodMinute(minuteAgo(1));
 
         var slo = slo();
 
-        assertThat(slo.badMinutes()).isEqualTo(13);
-        assertThat(slo.budgetMinutes()).isEqualTo(43);
-        assertThat(slo.measuredMinutes()).isEqualTo(60 + 58 + 3);
+        assertThat(slo.failed()).isEqualTo(70 + 40 + 10);
+        assertThat(slo.judged()).isEqualTo(2_000_000 + 500_000 + REQUESTS);
+        assertThat(slo.budget()).isEqualTo(2_524);
     }
 
     @Test
@@ -486,13 +521,69 @@ class AvailabilityTest extends IntegrationTest {
     void the_30_days_start_on_the_hour_the_hour_they_begin_in_counts_whole_the_hour_before_it_does_not() {
         var now = clock.now();
         var windowStart = now.minus(Duration.ofDays(30));
-        hour(windowStart, 60, 5);
-        hour(windowStart.minus(Duration.ofHours(1)), 60, 20);
+        hour(windowStart, 1000, 5);
+        hour(windowStart.minus(Duration.ofHours(1)), 1000, 20);
 
         var slo = availability.slo(now);
 
-        assertThat(slo.badMinutes()).isEqualTo(5);
-        assertThat(slo.measuredMinutes()).isEqualTo(60);
+        assertThat(slo.failed()).isEqualTo(5);
+        assertThat(slo.judged()).isEqualTo(1000);
+        assertThat(slo.since()).isNull();
+    }
+
+    @Test
+    @DisplayName("the minutes not added up yet count from the hour the 30 days begin in, not the minute before it")
+    void the_minutes_not_added_up_yet_count_from_the_hour_the_30_days_begin_in_not_the_minute_before_it() {
+        var now = clock.now();
+        var windowStart = now.minus(Duration.ofDays(30)).truncatedTo(ChronoUnit.HOURS);
+        minute(windowStart, 1000, 5, 0);
+        minute(windowStart.minusSeconds(60), 1000, 20, 0);
+
+        var slo = availability.slo(now);
+
+        assertThat(slo.failed()).isEqualTo(5);
+        assertThat(slo.judged()).isEqualTo(1000);
+    }
+
+    @Test
+    @DisplayName("an hour added up before requests were counted is left out, its busy share too; since tells the first hour counted")
+    void an_hour_added_up_before_requests_were_counted_is_left_out_its_busy_share_too_since_tells_the_first_hour_counted() {
+        var now = clock.now();
+        var firstHour = now.minus(Duration.ofDays(3)).truncatedTo(ChronoUnit.HOURS);
+        hourBeforeRequestsCounted(now.minus(Duration.ofDays(10)), 1_000_000, 500_000);
+        hour(firstHour, 100_000, 10);
+
+        var slo = availability.slo(now);
+
+        assertThat(slo.judged()).isEqualTo(100_000);
+        assertThat(slo.failed()).isEqualTo(10);
+        assertThat(slo.busyShare()).isZero();
+        assertThat(slo.since()).isEqualTo(firstHour);
+        assertThat(slo.days()).containsExactly(new DayCount(dayOf(firstHour), 10));
+    }
+
+    @Test
+    @DisplayName("after this version a control of the version before still stores a minute and adds up an hour, and the minute is judged")
+    void after_this_version_a_control_of_the_version_before_still_stores_a_minute_and_adds_up_an_hour_and_the_minute_is_judged() {
+        var minute = minuteAgo(2);
+        jdbc.sql("INSERT INTO availability_minutes (minute, total, errors, busy, base_tps) VALUES (:minute, :total, :errors, :busy, :baseTps)")
+            .param("minute", Timestamp.from(minute))
+            .param("total", 1000)
+            .param("errors", 3)
+            .param("busy", 0)
+            .param("baseTps", 400)
+            .update();
+        jdbc.sql(
+            """
+            INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, outside_minutes, total, errors, busy,
+                                            posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
+            VALUES (date_trunc('hour', now() - interval '3 hours', 'UTC'), 60, 1, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0)
+            """).update();
+
+        var slo = slo();
+
+        assertThat(slo.judged()).isEqualTo(1000);
+        assertThat(slo.failed()).isEqualTo(3);
     }
 
     @Test
@@ -516,7 +607,7 @@ class AvailabilityTest extends IntegrationTest {
     void posted_transfers_counted_for_a_few_days_only_tell_since_which_hour() {
         var now = clock.now();
         var firstHour = now.minus(Duration.ofDays(3)).truncatedTo(ChronoUnit.HOURS);
-        hour(now.minus(Duration.ofDays(10)), 60, 0);
+        hour(now.minus(Duration.ofDays(10)), 1000, 0);
         postedHour(firstHour, 1000, 1000);
 
         assertThat(availability.objectives(now).posting().since()).isEqualTo(firstHour);
@@ -525,9 +616,9 @@ class AvailabilityTest extends IntegrationTest {
     private void postedHour(Instant within, long judged, long withinTypical) {
         jdbc.sql(
             """
-            INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, total, errors, busy,
+            INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
                                             posted_judged, posted_within_typical, posted_within_tail)
-            VALUES (date_trunc('hour', CAST(:within AS timestamptz), 'UTC'), 60, 0, 0, :total, 0, 0, :judged, :withinTypical, :judged)
+            VALUES (date_trunc('hour', CAST(:within AS timestamptz), 'UTC'), 60, :total, 0, 0, :judged, :withinTypical, :judged)
             """)
             .param("within", Timestamp.from(within))
             .param("total", 60 * REQUESTS)
@@ -536,16 +627,30 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    private void hour(Instant within, int measured, int bad) {
+    /** An hour whose requests were all judged. */
+    private void hour(Instant within, long judged, long failed) {
+        jdbc.sql(
+            """
+            INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
+                                            requests_judged, requests_failed, requests_planned, requests_outside)
+            VALUES (date_trunc('hour', CAST(:within AS timestamptz), 'UTC'), 60, :judged, :failed, 0, :judged, :failed, 0, 0)
+            """)
+            .param("within", Timestamp.from(within))
+            .param("judged", judged)
+            .param("failed", failed)
+            .update();
+    }
+
+    /** As the version before added it up: minutes, not requests. */
+    private void hourBeforeRequestsCounted(Instant within, long total, long busy) {
         jdbc.sql(
             """
             INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, total, errors, busy)
-            VALUES (date_trunc('hour', CAST(:within AS timestamptz), 'UTC'), :measured, :bad, 0, :total, 0, 0)
+            VALUES (date_trunc('hour', CAST(:within AS timestamptz), 'UTC'), 60, 60, 0, :total, 0, :busy)
             """)
             .param("within", Timestamp.from(within))
-            .param("measured", measured)
-            .param("bad", bad)
-            .param("total", measured * REQUESTS)
+            .param("total", total)
+            .param("busy", busy)
             .update();
     }
 
@@ -565,34 +670,44 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(jdbc.sql("SELECT minute, errors FROM availability_minutes ORDER BY minute").query().listOfRows())
             .extracting(it -> it.get("errors"))
             .containsExactly(0L, REQUESTS);
-        assertThat(slo().badMinutes()).isEqualTo(1);
+        assertThat(slo().failed()).isEqualTo(REQUESTS);
     }
 
     @Test
-    @DisplayName("an hour that is over is added up, and the numbers stay the same once its minutes are deleted")
-    void an_hour_that_is_over_is_added_up_and_the_numbers_stay_the_same_once_its_minutes_are_deleted() throws Exception {
+    @DisplayName("an hour that is over is added up with its judged, failed, planned and outside requests, the same once its minutes are deleted")
+    void an_hour_that_is_over_is_added_up_with_its_judged_failed_planned_and_outside_requests_the_same_once_its_minutes_are_deleted()
+        throws Exception {
         var lastHour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
         goodMinute(lastHour.plusSeconds(60));
-        badMinute(lastHour.plusSeconds(120));
-        minute(lastHour.plusSeconds(180), REQUESTS, 0, REQUESTS / 4);
+        minute(lastHour.plusSeconds(120), REQUESTS, 30, 20);
         badMinute(lastHour.plusSeconds(600));
         window(lastHour.plusSeconds(600), lastHour.plusSeconds(900), lastHour.minus(Duration.ofDays(1)));
+        badMinute(lastHour.plusSeconds(1200));
+        chaos(lastHour.plusSeconds(1200));
         goodMinute(clock.now().truncatedTo(ChronoUnit.HOURS));
         generatorHandsOver(List.of());
+        prometheus.status = 503;
         var before = slo();
 
         availability.collect();
 
-        assertThat(jdbc.sql("SELECT measured_minutes, bad_minutes, planned_minutes FROM availability_hours").query().listOfRows())
-            .containsExactly(Map.of("measured_minutes", 4, "bad_minutes", 1, "planned_minutes", 1));
+        assertThat(jdbc.sql(
+            """
+            SELECT total, errors, busy, requests_judged, requests_failed, requests_planned, requests_outside FROM availability_hours
+            """).query().listOfRows())
+            .containsExactly(mapOf(
+                "total", 4 * REQUESTS, "errors", 30 + REQUESTS, "busy", 20L, "requests_judged", 2 * REQUESTS, "requests_failed", 50L,
+                "requests_planned", REQUESTS, "requests_outside", REQUESTS));
         assertThat(slo()).isEqualTo(before);
         jdbc.sql("DELETE FROM availability_minutes WHERE minute < :hourEnd").param("hourEnd", Timestamp.from(lastHour.plus(Duration.ofHours(1)))).update();
         assertThat(slo()).isEqualTo(before);
+        assertThat(before.judged()).isEqualTo(3 * REQUESTS);
+        assertThat(before.since()).isEqualTo(lastHour);
     }
 
     @Test
-    @DisplayName("an hour that is over keeps its planned, outside and bad minutes and its posted transfers once its minutes are deleted")
-    void an_hour_that_is_over_keeps_its_planned_outside_and_bad_minutes_and_its_posted_transfers_once_its_minutes_are_deleted() throws Exception {
+    @DisplayName("an hour that is over keeps its planned and outside requests and its posted transfers once its minutes are deleted")
+    void an_hour_that_is_over_keeps_its_planned_and_outside_requests_and_its_posted_transfers_once_its_minutes_are_deleted() throws Exception {
         var lastHour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
         badForBoth(lastHour.plusSeconds(60));
         postedMinute(lastHour.plusSeconds(120), 0, TRANSFERS, TRANSFERS / 2, TRANSFERS);
@@ -609,13 +724,14 @@ class AvailabilityTest extends IntegrationTest {
 
         assertThat(jdbc.sql(
             """
-            SELECT measured_minutes, bad_minutes, planned_minutes, outside_minutes,
+            SELECT measured_minutes, requests_judged, requests_failed, requests_planned, requests_outside,
                    posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside
             FROM availability_hours
             """)
             .query().listOfRows())
             .containsExactly(mapOf(
-                "measured_minutes", 5, "bad_minutes", 1, "planned_minutes", 1, "outside_minutes", 1,
+                "measured_minutes", 5, "requests_judged", 3 * REQUESTS, "requests_failed", REQUESTS / 2,
+                "requests_planned", REQUESTS, "requests_outside", REQUESTS,
                 "posted_judged", 2 * TRANSFERS, "posted_within_typical", TRANSFERS, "posted_within_tail", TRANSFERS * 3 / 4 + TRANSFERS,
                 "posted_planned", TRANSFERS, "posted_outside", TRANSFERS));
         assertThat(objectives()).isEqualTo(before);
@@ -623,7 +739,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(objectives()).isEqualTo(before);
         assertThat(before.posting().judged()).isEqualTo(2 * TRANSFERS);
         assertThat(before.posting().since()).isEqualTo(lastHour);
-        assertThat(before.slo().outsideMinutes()).isEqualTo(1);
+        assertThat(before.slo().outside()).isEqualTo(REQUESTS);
     }
 
     @Test
@@ -651,16 +767,16 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("the days are UTC days: a bad minute at 23:59 and one at 00:00 fall on two days")
-    void the_days_are_utc_days_a_bad_minute_at_23_59_and_one_at_00_00_fall_on_two_days() {
+    @DisplayName("the days are UTC days: failed requests at 23:59 and at 00:00 fall on two days")
+    void the_days_are_utc_days_failed_requests_at_23_59_and_at_00_00_fall_on_two_days() {
         var midnight = clock.now().truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(1));
         postedMinute(midnight.minusSeconds(60), REQUESTS / 2, 100L, 90L, 99L);
-        postedMinute(midnight, REQUESTS / 2, 100L, 80L, 98L);
+        postedMinute(midnight, REQUESTS / 4, 100L, 80L, 98L);
 
         var objectives = objectives();
 
         assertThat(objectives.slo().days()).containsExactly(
-            new DayCount(dayOf(midnight.minusSeconds(60)), 1), new DayCount(dayOf(midnight), 1));
+            new DayCount(dayOf(midnight.minusSeconds(60)), REQUESTS / 2), new DayCount(dayOf(midnight), REQUESTS / 4));
         assertThat(typical(objectives.posting()).days()).containsExactly(
             new DayCount(dayOf(midnight.minusSeconds(60)), 10), new DayCount(dayOf(midnight), 20));
         assertThat(tail(objectives.posting()).days()).containsExactly(
@@ -668,18 +784,18 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a day counts only what was judged: a bad minute in a window declared in time and the transfers of a pulse of 1400 are not in it")
-    void a_day_counts_only_what_was_judged_a_planned_bad_minute_and_the_transfers_of_a_pulse_of_1400_are_not_in_it() {
+    @DisplayName("a day counts only what was judged: a bad minute in a window declared in time and a pulse of 1400 are not in it")
+    void a_day_counts_only_what_was_judged_a_planned_bad_minute_and_a_pulse_of_1400_are_not_in_it() {
         var day = clock.now().truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(2)).plus(Duration.ofHours(10));
         badForBoth(day);
         window(day, day.plusSeconds(60), day.minus(NOTICE));
         pulse(day.plusSeconds(600), 1400, 30);
-        postedMinute(day.plusSeconds(600), 0, 1000L, 500L, 600L);
+        badForBoth(day.plusSeconds(600));
         badForBoth(day.plusSeconds(1200));
 
         var objectives = objectives();
 
-        assertThat(objectives.slo().days()).containsExactly(new DayCount(dayOf(day), 1));
+        assertThat(objectives.slo().days()).containsExactly(new DayCount(dayOf(day), REQUESTS / 2));
         assertThat(typical(objectives.posting()).days()).containsExactly(new DayCount(dayOf(day), TRANSFERS / 2));
         assertThat(tail(objectives.posting()).days()).containsExactly(new DayCount(dayOf(day), TRANSFERS / 4));
     }
@@ -689,10 +805,11 @@ class AvailabilityTest extends IntegrationTest {
     void at_most_30_days_are_shown_today_the_last_the_time_to_posting_shows_none_before_it_was_first_counted() {
         var now = clock.now();
         var today = now.truncatedTo(ChronoUnit.DAYS);
-        hour(today.minus(Duration.ofDays(30)).plus(Duration.ofHours(12)), 60, 3);
-        hour(today.minus(Duration.ofDays(29)).plus(Duration.ofHours(12)), 60, 2);
-        hour(today.minus(Duration.ofDays(20)), 60, 1);
-        postedHour(today.minus(Duration.ofDays(10)), 1000, 990);
+        hour(today.minus(Duration.ofDays(30)).plus(Duration.ofHours(12)), 1000, 3);
+        hour(today.minus(Duration.ofDays(29)).plus(Duration.ofHours(12)), 1000, 2);
+        hour(today.minus(Duration.ofDays(20)), 1000, 1);
+        hour(today.minus(Duration.ofDays(10)), 1000, 0);
+        postedHour(today.minus(Duration.ofDays(10)).plus(Duration.ofHours(1)), 1000, 990);
 
         var objectives = availability.objectives(now);
 
@@ -703,16 +820,16 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a bad minute of an hour not added up yet already shows in its day, beside the hours added up before it")
-    void a_bad_minute_of_an_hour_not_added_up_yet_already_shows_in_its_day_beside_the_hours_added_up_before_it() {
+    @DisplayName("failed requests of an hour not added up yet already show in their day, beside the hours added up before it")
+    void failed_requests_of_an_hour_not_added_up_yet_already_show_in_their_day_beside_the_hours_added_up_before_it() {
         var hour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(3));
-        hour(hour.minus(Duration.ofHours(1)), 60, 2);
+        hour(hour.minus(Duration.ofHours(1)), 1000, 2);
         badMinute(hour.plusSeconds(300));
 
         var days = availability.objectives(hour.plusSeconds(600)).slo().days();
 
         var counted = days.stream().mapToLong(DayCount::count).sum();
-        assertThat(counted).isEqualTo(3);
+        assertThat(counted).isEqualTo(2 + REQUESTS / 2);
         assertThat(days.getLast().day()).isEqualTo(dayOf(hour));
     }
 

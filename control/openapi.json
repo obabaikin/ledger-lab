@@ -282,6 +282,11 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "refused" : {
+            "description" : "Transfers the gateway refused as busy (503) at least once, retried or not; null from a generator older than this count.",
+            "format" : "int64",
+            "type" : [ "integer", "null" ]
+          },
           "sent" : {
             "description" : "Transfers the clients sent.",
             "format" : "int64",
@@ -293,7 +298,7 @@
             "type" : "integer"
           }
         },
-        "required" : [ "acknowledged", "gaveUp", "sent", "unanswered" ],
+        "required" : [ "acknowledged", "gaveUp", "refused", "sent", "unanswered" ],
         "type" : "object"
       },
       "Clients" : {
@@ -325,9 +330,9 @@
             } ]
           },
           "refused" : {
-            "description" : "Transfers the gateway refused as busy (503) at least once, retried or not.",
+            "description" : "Since the bank started: transfers the gateway refused as busy (503) at least once, retried or not. Null while the generator cannot read its journal, or from a generator older than this count.",
             "format" : "int64",
-            "type" : "integer"
+            "type" : [ "integer", "null" ]
           },
           "requested" : {
             "format" : "int64",
@@ -396,7 +401,7 @@
         "description" : "What used the budget in one UTC day.",
         "properties" : {
           "count" : {
-            "description" : "Bad minutes, or transfers over the threshold, that were judged; the planned and outside left out.",
+            "description" : "Failed requests, or transfers over the threshold, that were judged; the planned and outside left out.",
             "format" : "int64",
             "type" : "integer"
           },
@@ -1102,52 +1107,62 @@
         "type" : "object"
       },
       "Slo" : {
-        "description" : "The bank's availability to its clients over the last days, by minute: a minute is good if nearly every request got an answer; busy (503) is an answer.",
+        "description" : "The bank's availability to its clients over the last days: the share of their requests that got an answer (2xx or 4xx); busy (503) is a failure.",
         "properties" : {
-          "availability" : {
-            "description" : "Share of good minutes among the measured ones, the planned and outside left out; null before the first measured minute.",
+          "budget" : {
+            "description" : "Failed requests the target allows among the judged ones, rounded down.",
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "budgetUsed" : {
+            "description" : "Failed requests as a share of those the target allows; above 1 the target is missed. Null before the first judged request.",
             "format" : "double",
             "type" : [ "number", "null" ]
           },
-          "badMinutes" : {
-            "description" : "Bad minutes that use up the budget.",
-            "format" : "int64",
-            "type" : "integer"
-          },
-          "budgetMinutes" : {
-            "description" : "Bad minutes the target allows in a full window.",
-            "format" : "int64",
-            "type" : "integer"
-          },
           "busyShare" : {
-            "description" : "Share of requests refused as busy; null before the first request.",
+            "description" : "Share of the requests counted that were refused as busy; null before the first request.",
             "format" : "double",
             "type" : [ "number", "null" ]
           },
           "days" : {
-            "description" : "Judged bad minutes by UTC day, the last 30 days at most, oldest first; a day without a measured minute is left out.",
+            "description" : "Judged failed requests by UTC day, the last 30 days at most, oldest first; a day without a counted request is left out.",
             "items" : {
               "$ref" : "#/components/schemas/DayCount"
             },
             "type" : "array"
           },
-          "measuredMinutes" : {
-            "description" : "Minutes with requests in the window; a minute without any is not measured.",
+          "failed" : {
+            "description" : "Judged requests without an answer: busy (503), another 5xx, no connection, or no answer in time.",
             "format" : "int64",
             "type" : "integer"
           },
-          "outsideMinutes" : {
-            "description" : "Bad minutes during a crash or a load above the promised one, with their aftermath; they do not use up the budget.",
+          "judged" : {
+            "description" : "Requests judged: all the clients sent, but those of minutes left out; retries included.",
             "format" : "int64",
             "type" : "integer"
           },
-          "plannedMinutes" : {
-            "description" : "Bad minutes within a maintenance window declared in time; they do not use up the budget.",
+          "outside" : {
+            "description" : "Requests left out: their minute met a crash or a load above the promised one, with its aftermath.",
             "format" : "int64",
             "type" : "integer"
+          },
+          "planned" : {
+            "description" : "Requests left out: their minute lay in a maintenance window declared in time.",
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "share" : {
+            "description" : "(judged - failed) / judged; null before the first judged request.",
+            "format" : "double",
+            "type" : [ "number", "null" ]
+          },
+          "since" : {
+            "description" : "The first hour counted, when later than the window's start; null when the counts cover the whole window or none are in yet.",
+            "format" : "date-time",
+            "type" : [ "string", "null" ]
           },
           "target" : {
-            "description" : "Share of good minutes the bank aims for.",
+            "description" : "Share of the judged requests that should get an answer.",
             "type" : "number"
           },
           "windowDays" : {
@@ -1155,7 +1170,7 @@
             "type" : "integer"
           }
         },
-        "required" : [ "availability", "badMinutes", "budgetMinutes", "busyShare", "days", "measuredMinutes", "outsideMinutes", "plannedMinutes", "target", "windowDays" ],
+        "required" : [ "budget", "budgetUsed", "busyShare", "days", "failed", "judged", "outside", "planned", "share", "since", "target", "windowDays" ],
         "type" : "object"
       },
       "StatementTotals" : {

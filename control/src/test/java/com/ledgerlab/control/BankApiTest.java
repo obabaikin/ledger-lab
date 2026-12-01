@@ -27,6 +27,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -145,13 +146,40 @@ class BankApiTest extends BankIntegrationTest {
         var bank = bank();
         assertThat(bank.get("clients")).isEqualTo(mapOf(
             "since", "2026-11-10T08:00:00Z", "baseTps", 400, "targetTps", 400, "pulse", null, "requested", 5000, "acknowledged", 4980,
-            "gaveUp", 7, "refused", 6, "retries", 9, "inFlight", 13, "total", Fixtures.TOTAL, "restarted", true));
+            "gaveUp", 7, "refused", 650, "retries", 9, "inFlight", 13, "total", Fixtures.TOTAL, "restarted", true));
         var books = (Map<?, ?>) bank.get("books");
         assertThat(Arrays.asList(books.get("accounts"), books.get("balanced"))).isEqualTo(Arrays.asList((int) Fixtures.ACCOUNTS, true));
         assertThat(bank.get("pods")).isEqualTo(List.of(
             mapOf("job", "gateway", "instance", "gateway-0:8081", "up", false, "partitions", null),
             mapOf("job", "ledger", "instance", "ledger-0:8080", "up", true, "partitions", 6)));
         assertThat(bank.get("readAt")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("the transfers refused as busy count since the bank started, from the clients' journal; without the journal there is no count")
+    void the_transfers_refused_as_busy_count_since_the_bank_started_from_the_clients_journal_without_the_journal_there_is_no_count() {
+        generator.answer("GET", GeneratorApi.LOAD_PATH, 200, load());
+        conductor.tick();
+        assertThat(((Map<?, ?>) bank().get("clients")).get("refused")).isEqualTo(Fixtures.TOTAL.get("refused"));
+
+        var withoutJournal = new HashMap<>(load());
+        withoutJournal.put("total", null);
+        generator.answer("GET", GeneratorApi.LOAD_PATH, 200, withoutJournal);
+        conductor.tick();
+
+        var clients = (Map<?, ?>) bank().get("clients");
+        assertThat(clients.containsKey("refused")).isTrue();
+        assertThat(clients.get("refused")).isNull();
+
+        var olderTotal = new HashMap<>(Fixtures.TOTAL);
+        olderTotal.remove("refused");
+        var fromOlderGenerator = new HashMap<>(load());
+        fromOlderGenerator.put("total", olderTotal);
+        generator.answer("GET", GeneratorApi.LOAD_PATH, 200, fromOlderGenerator);
+        conductor.tick();
+
+        assertThat(((Map<?, ?>) bank().get("clients")).get("refused")).isNull();
+        assertThat(((Map<?, ?>) bank().get("clients")).get("total")).isNotNull();
     }
 
     @Test
@@ -258,22 +286,26 @@ class BankApiTest extends BankIntegrationTest {
     }
 
     @Test
-    @DisplayName("the bank shows the budget of bad minutes and how much of it is used, and the share of transfers within 3 s and 5 s")
-    void the_bank_shows_the_budget_of_bad_minutes_and_how_much_of_it_is_used_and_the_share_of_transfers_within_3_s_and_5_s() {
+    @DisplayName("the bank shows the budget of failed requests and how much of it is used, and the share of transfers within 3 s and 5 s")
+    void the_bank_shows_the_budget_of_failed_requests_and_how_much_of_it_is_used_and_the_share_of_transfers_within_3_s_and_5_s() {
         jdbc.sql(
             """
-            INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, outside_minutes, total, errors, busy,
+            INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
+                                            requests_judged, requests_failed, requests_planned, requests_outside,
                                             posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
-            VALUES (date_trunc('hour', now() - interval '2 days', 'UTC'), 60, 13, 5, 3, 1000000, 0, 20000, 1000, 960, 995, 200, 300)
+            VALUES (date_trunc('hour', now() - interval '2 days', 'UTC'), 60, 1000000, 400, 20000,
+                    800000, 600, 150000, 50000, 1000, 960, 995, 200, 300)
             """).update();
 
         var bank = bank();
 
         var day = jdbc.sql("SELECT to_char(date_trunc('day', now() - interval '2 days', 'UTC') AT TIME ZONE 'UTC', 'YYYY-MM-DD')")
             .query(String.class).single();
-        assertThat(bank.get("slo")).isEqualTo(mapOf(
-            "target", 0.999, "windowDays", 30, "measuredMinutes", 60, "badMinutes", 13, "budgetMinutes", 43, "plannedMinutes", 5,
-            "outsideMinutes", 3, "availability", 39.0 / 52, "busyShare", 0.02, "days", List.of(mapOf("day", day, "count", 13))));
+        var slo = new HashMap<>((Map<?, ?>) bank.get("slo"));
+        assertThat(slo.remove("since")).isNotNull();
+        assertThat(slo).isEqualTo(mapOf(
+            "target", 0.999, "windowDays", 30, "judged", 800_000, "failed", 600, "budget", 800, "share", 0.99925, "budgetUsed", 0.75,
+            "planned", 150_000, "outside", 50_000, "busyShare", 0.02, "days", List.of(mapOf("day", day, "count", 600))));
         var posting = (Map<?, ?>) bank.get("posting");
         assertThat(posting.get("since")).isNotNull();
         assertThat(Arrays.asList(posting.get("windowDays"), posting.get("judged"), posting.get("planned"), posting.get("outside")))

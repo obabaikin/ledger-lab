@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -47,7 +48,7 @@ public class Availability {
         this.postingProps = props.posting();
         var outside = props.outside();
         this.rules = new AvailabilityRepository.Rules(
-            this.props.goodMinuteAnsweredPercent(), props.maintenance().notice(), outside.guaranteedTps(),
+            props.maintenance().notice(), outside.guaranteedTps(),
             outside.chaosAftermath(), outside.loadAftermath(), outside.restartMargin());
     }
 
@@ -67,14 +68,14 @@ public class Availability {
     }
 
     public Slo slo(Instant now) {
-        return slo(counts(now), days(now));
+        return slo(counts(now), days(now), now);
     }
 
     /** Both objectives from the same reads of the minutes, so that they cover the same ones. */
     public Objectives objectives(Instant now) {
         var counts = counts(now);
         var days = days(now);
-        return new Objectives(slo(counts, days), posting(counts, days, now));
+        return new Objectives(slo(counts, days, now), posting(counts, days, now));
     }
 
     public record Objectives(Slo slo, Posting posting) {
@@ -94,28 +95,35 @@ public class Availability {
         return minutes.byDaySince(firstDay, rules);
     }
 
-    private Slo slo(AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days) {
-        var judged = counts.measuredMinutes() - counts.plannedMinutes() - counts.outsideMinutes();
+    private Slo slo(AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
+        var judged = counts.requestsJudged();
+        var failed = counts.requestsFailed();
+        var allowed = BigDecimal.valueOf(judged).multiply(BigDecimal.ONE.subtract(props.sloTarget()));
         return new Slo(
             props.sloTarget(),
             (int) props.sloWindow().toDays(),
-            counts.measuredMinutes(),
-            counts.badMinutes(),
-            budget(props.sloTarget()),
-            counts.plannedMinutes(),
-            counts.outsideMinutes(),
-            judged == 0 ? null : (double) (judged - counts.badMinutes()) / judged,
+            laterThanWindowStart(counts.requestsSince(), now),
+            judged,
+            failed,
+            allowed.setScale(0, RoundingMode.DOWN).longValueExact(),
+            judged == 0 ? null : BigDecimal.valueOf(judged - failed).divide(BigDecimal.valueOf(judged), MathContext.DECIMAL64).doubleValue(),
+            judged == 0 ? null : BigDecimal.valueOf(failed).divide(allowed, MathContext.DECIMAL64).doubleValue(),
+            counts.requestsPlanned(),
+            counts.requestsOutside(),
             counts.total() == 0 ? null : (double) counts.busy() / counts.total(),
-            days.stream().map(day -> new DayCount(day.day(), day.badMinutes())).toList());
+            days.stream().filter(day -> day.requestsCounted() > 0).map(day -> new DayCount(day.day(), day.requestsFailed())).toList());
+    }
+
+    private @Nullable Instant laterThanWindowStart(@Nullable Instant since, Instant now) {
+        return since != null && since.isAfter(windowStart(now)) ? since : null;
     }
 
     private Posting posting(AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
         var counted = days.stream().filter(day -> day.postedJudged() + day.postedLeftOut() > 0).toList();
-        var since = counts.postingSince();
         var judged = counts.postedJudged();
         return new Posting(
             (int) props.sloWindow().toDays(),
-            since != null && since.isAfter(windowStart(now)) ? since : null,
+            laterThanWindowStart(counts.postingSince(), now),
             judged,
             counts.postedPlanned(),
             counts.postedOutside(),
@@ -138,11 +146,6 @@ public class Availability {
             BigDecimal.valueOf(within).divide(BigDecimal.valueOf(judged), MathContext.DECIMAL64).doubleValue(),
             BigDecimal.valueOf(judged - within).divide(allowed, MathContext.DECIMAL64).doubleValue(),
             days);
-    }
-
-    private long budget(BigDecimal target) {
-        return BigDecimal.valueOf(props.sloWindow().toMinutes()).multiply(BigDecimal.ONE.subtract(target))
-            .setScale(0, RoundingMode.DOWN).longValueExact();
     }
 
     public int deleteOldMinutes(Instant now) {

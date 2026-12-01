@@ -62,8 +62,8 @@ public record BankView(
         long acknowledged,
         @Schema(description = "Transfers whose client stopped trying: refused for good, or without an answer it could use.")
         long gaveUp,
-        @Schema(description = "Transfers the gateway refused as busy (503) at least once, retried or not.")
-        long refused,
+        @Schema(description = "Since the bank started: transfers the gateway refused as busy (503) at least once, retried or not. Null while the generator cannot read its journal, or from a generator older than this count.", nullable = true)
+        @Nullable Long refused,
         long retries,
         long inFlight,
         @Schema(description = "Since the bank started; null while the generator cannot read its journal.", nullable = true)
