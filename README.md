@@ -43,7 +43,7 @@ is in the [Roadmap](#roadmap).
 - **Visitors with an invite** raise the load for up to 30 s, to 900–2000 transfers per second, and press a **chaos
   button** that crashes every ledger instance, as `kill -9` would. The next period must still balance.
 - **Service levels**: two SLIs — availability and time to posting — with SLOs and error budgets over 30 days, and
-  correctness: every period `BALANCED`. Availability 99.9 % of minutes; time to posting 95 % of transfers within 3 s
+  correctness: every period `BALANCED`. Availability 99.9 % of requests; time to posting 95 % of transfers within 3 s
   and 99 % within 5 s.
 
 ## How it fits together
@@ -92,13 +92,13 @@ from its own events ([ADR 0015](docs/adr/0015-live-numbers-from-the-banks-events
 
 | Objective | SLI | SLO over 30 days |
 |---|---|---|
-| Availability | a minute is good if at least 99 % of the clients' requests got an answer | 99.9 % of minutes |
+| Availability | the share of the clients' requests that got an answer; `503 busy` is a failure | 99.9 % of requests |
 | Time to posting | the share of transfers from acceptance to result within 3 s and within 5 s | 95 % within 3 s, 99 % within 5 s |
 | Correctness | share of periods that reconcile `BALANCED` | 100 %, no budget |
 
 Crashes from the page, loads above 1300 per second and maintenance windows declared 3 hours ahead stay out of the
-budget, unless a service restarts beyond what the event explains: availability leaves out their bad minutes, the time
-to posting every transfer of their minutes. How each is measured: [SLIs and SLOs](docs/guides/slo.md).
+budget, unless a service restarts beyond what the event explains: availability leaves out every request of their minutes,
+the time to posting every transfer of them. How each is measured: [SLIs and SLOs](docs/guides/slo.md).
 The second objective came from a measurement: every scheduled task of a service shared one thread, so the outbox
 publisher waited while a cleanup deleted expired idempotency keys, and nothing reached Kafka meanwhile. With the
 publishers on threads of their own the share of time with p99 above 1 s fell from 18 % to none
@@ -207,7 +207,7 @@ Local Kubernetes, the server, invites and work on the page: [docs/guides/operati
   chain and mails the operator. Verified in k3d and by the end-to-end test, and on the server since 2026-11-30: its
   first deploy through Flux replaced the ledger and control with no client error and no transfer over 3 s. Its
   pointer was moved by hand: the run after the end-to-end test fell in minutes it then left alone, and GitHub skipped
-  the scheduled runs; the fix is under way.
+  the scheduled runs; since fixed: the pointer writes at any minute but Flux's window.
 - **Monitoring:** Prometheus scrapes the services every second, and the node, Postgres (with the statements that take
   the most time) and every container's memory every 5 s. Alertmanager mails how a deploy ended and the alerts: a
   deploy that runs late or is stalled, memory near a limit, a certificate about to expire.
@@ -272,7 +272,7 @@ Each goal names how it is checked; a goal is done when the check holds.
 | Writes in batches, overload shed at the edge | 1000–1600 TPS on the server in steps of 30 s without a refusal in two staircases of three, every run `BALANCED` ([optimizations](docs/results/2026-11-06-optimizations.md)); load above the limit refused at once with `503 busy`, no restart | done |
 | The bottleneck, found and explained | measured, with the fix or the reason not to: commits per transfer, then lock waits, then the gateway's memory ([optimizations](docs/results/2026-11-06-optimizations.md)), then a key cleanup that held up the outbox publisher on a shared scheduler thread ([p99 analysis](docs/results/2026-11-14-p99-analysis.md)) | done |
 | Gateway deploys without downtime | replaced during a 400 TPS run: no transfer lost or duplicated, the run `BALANCED` | done |
-| Deploys without a maintenance window | a real merge reaches the server by itself: the end-to-end run, the pointer, Flux's chain one service at a time with no transfer over 3 s, no `503` and no pool timeout, the mail `OK`; on the server since 2026-11-30 through CI and Flux; done once a merge reaches the mail with no hand, as the pointer's run is still started by hand while its fix is under way ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md), [operations](docs/guides/operations.md#deploys-through-flux)) | next |
+| Deploys without a maintenance window | a real merge reaches the server by itself: the end-to-end run, the pointer, Flux's chain one service at a time with no transfer over 3 s, no `503` and no pool timeout, the mail `OK`; on the server since 2026-11-30 through CI and Flux; done once a merge reaches the mail with no hand, as the first deploy's pointer was moved by hand; since fixed: the pointer writes at any minute but Flux's window ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md), [operations](docs/guides/operations.md#deploys-through-flux)) | next |
 | No refusals right after a deploy | the top offered rate right after a deploy: 0 refused | planned |
 | Money is never created or lost, in any order of events | property-based tests in CI: random sequences of transfers, duplicates, redeliveries and failures, every invariant checked after each step | planned |
 | Nothing received goes unaccounted | every message a service took is booked or reported | planned |

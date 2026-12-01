@@ -273,7 +273,7 @@ class ServiceContractsTest {
         if (type == Integer.class) {
             return 0;
         }
-        if (type == long.class) {
+        if (type == long.class || type == Long.class) {
             return 0L;
         }
         if (type == int.class) {

@@ -93,7 +93,7 @@ infra/server/deploy.sh <release tag>        # a fresh install: cert-manager and 
 - **Right after a deploy** the gateway warms up while it already takes transfers.
 - **Maintenance windows:** `infra/server/maintenance.sh add 2026-11-12T02:00Z 2026-11-12T03:00Z` declares one
   (UTC, whole minutes), `list` shows them and `cancel <id>` withdraws one before it starts. The page shows a window to
-  every visitor; its bad minutes stay out of the error budget only if it was declared at least 3 hours before its
+  every visitor; its failed requests stay out of the error budget only if it was declared at least 3 hours before its
   start ([SLO](slo.md)).
 - **Operator access** is SSH with a key only: `kubectl` and `psql` (via `kubectl exec`) through the
   tunnel. Nothing but the page is published.
@@ -394,7 +394,8 @@ the six releases were Ready in about 2.5 minutes without replacing a pod.
    when it cannot ask the cluster for them. cert-manager stays the release it installed.
 
 The first deploy through Flux, of `989a191` on 2026-11-30 at 03:20 UTC, ran without a maintenance window. Its
-pointer was moved by hand, as the hourly run missed its minutes; the fix is under way. Flux
+pointer was moved by hand: the pointer then wrote nothing within :20-:55 UTC, and GitHub skipped its scheduled runs;
+since fixed: the pointer writes at any minute but Flux's window (:19-:22). Flux
 replaced the ledger one pod at a time and control after it. The clients saw no error, no transfer took over 3 s, and
 p50 stayed at or under 139 ms. Kafka rebalanced six times, each through an explicit LeaveGroup and JoinGroup, in
 0.28 to 1.0 s, about 4 s in all.

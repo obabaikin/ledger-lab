@@ -127,8 +127,8 @@ describe('the open page', () => {
     renderAt('/')
 
     expect(await screen.findByTestId('slo-availability-value')).toHaveTextContent('99.83 %')
-    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofMinutes('99.9 %', en.availability.windowDays(30)))
-    expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedMinutes(17, 43))
+    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowDays(30)))
+    expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedRequests('1,700', '1,000'))
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.postingTitle(3))
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.97 %')
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowDays(30)))

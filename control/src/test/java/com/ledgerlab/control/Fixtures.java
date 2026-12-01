@@ -116,7 +116,7 @@ final class Fixtures {
     }
 
     /** Since the bank started: more than this generator has sent since its own start. */
-    static final Map<String, Object> TOTAL = mapOf("sent", 917_000, "acknowledged", 916_000, "gaveUp", 600, "unanswered", 400);
+    static final Map<String, Object> TOTAL = mapOf("sent", 917_000, "acknowledged", 916_000, "gaveUp", 600, "unanswered", 400, "refused", 650);
 
     static Map<String, Object> load() {
         return mapOf(

@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** A client journal in memory, for tests of the load alone. */
 final class RecordingJournal implements ClientJournal {
@@ -19,6 +20,7 @@ final class RecordingJournal implements ClientJournal {
 
     final ConcurrentHashMap<UUID, PlannedTransfer> intents = new ConcurrentHashMap<>();
     final ConcurrentHashMap<UUID, Outcome> outcomes = new ConcurrentHashMap<>();
+    final AtomicLong refused = new AtomicLong();
     volatile boolean unavailable = false;
 
     @Override
@@ -33,6 +35,11 @@ final class RecordingJournal implements ClientJournal {
     public void outcome(
         Instant sentAt, PlannedTransfer transfer, JournalOutcome outcome, TransferStatus bankStatus, RejectReason rejectReason, Instant acceptedAt) {
         outcomes.put(transfer.transferId(), new Outcome(outcome, bankStatus, rejectReason, acceptedAt));
+    }
+
+    @Override
+    public void refusedAsBusy() {
+        refused.incrementAndGet();
     }
 
     long count(JournalOutcome outcome) {

@@ -10,6 +10,11 @@ export function shownAccepted(t: BankCounts): number {
   return Math.max(t.accepted, t.posted + t.rejected)
 }
 
+/** The clients' count and the bank's come from different services read at different moments; a transfer is sent before it is accepted. */
+function shownSent(sent: number | null, accepted: number): number | null {
+  return sent === null ? null : Math.max(sent, accepted)
+}
+
 export function inFlight(t: BankCounts): number {
   return Math.max(0, t.accepted - t.posted - t.rejected)
 }
@@ -18,12 +23,13 @@ export type BankCounters = { accepted: number; posted: number; rejected: number;
 
 export function bankCounters(bank: BankView): BankCounters {
   const t = bank.totals
+  const accepted = shownAccepted(t)
   return {
-    accepted: shownAccepted(t),
+    accepted,
     posted: t.posted,
     rejected: t.rejected,
     movedCents: t.postedAmountCents,
-    sent: bank.clients?.total?.sent ?? null,
+    sent: shownSent(bank.clients?.total?.sent ?? null, accepted),
     refused: bank.clients?.refused ?? null,
   }
 }

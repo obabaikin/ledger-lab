@@ -48,7 +48,7 @@ describe('the summary bar', () => {
 
   it('shows a grey dot and a dash, not 0, for a speed or level not known yet', async () => {
     const view = bank({ clients: null })
-    page({ ...view, slo: { ...view.slo, availability: null } })
+    page({ ...view, slo: { ...view.slo, judged: 0, failed: 0, share: null, budgetUsed: null } })
     await bar()
 
     expect(screen.getByTestId('sum-now')).toHaveAccessibleName(`${en.summary.now} ${NO_DATA}`)

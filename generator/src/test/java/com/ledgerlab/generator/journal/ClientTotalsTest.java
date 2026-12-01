@@ -66,7 +66,29 @@ class ClientTotalsTest extends IntegrationTest {
         flushed();
 
         // three intents (the flush included), one taken, one given up, one without an outcome
-        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 1, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 1, 1, 0));
+    }
+
+    @Test
+    void a_transfer_refused_as_busy_adds_to_the_refused_total_which_a_restarted_generator_reads_from_the_database() throws Exception {
+        writer.refusedAsBusy();
+        writer.refusedAsBusy();
+        flushed();
+        store.rollUp();
+        writer.refusedAsBusy();
+        flushed();
+
+        var restarted = new ClientTotalsStore(jdbcClient, Clock.systemUTC(), props);
+
+        assertThat(restarted.read().refused()).isEqualTo(3);
+    }
+
+    @Test
+    void a_generator_of_the_previous_version_still_adds_its_increments_without_refused() {
+        jdbcTemplate.update("INSERT INTO client_totals_delta (sent, acknowledged, failed, unknown_accepted, unknown_not_accepted) VALUES (2, 1, 0, 0, 0)");
+        store.rollUp();
+
+        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1, 0));
     }
 
     @Test
@@ -83,7 +105,26 @@ class ClientTotalsTest extends IntegrationTest {
         }
 
         assertThat(intentRows(transfer.transferId())).isZero();
-        assertThat(store.read()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("the refusals of a batch that could not be written reach the totals once the database takes writes again")
+    void the_refusals_of_a_batch_that_could_not_be_written_reach_the_totals_once_the_database_takes_writes_again() throws Exception {
+        jdbcTemplate.execute("CREATE FUNCTION refuse_delta() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+        jdbcTemplate.execute("CREATE TRIGGER refuse_delta BEFORE INSERT ON client_totals_delta FOR EACH ROW EXECUTE FUNCTION refuse_delta()");
+        try {
+            writer.refusedAsBusy();
+            writer.refusedAsBusy();
+            assertThatThrownBy(() -> writer.intent(now(), TestData.transfer())).isInstanceOf(JournalUnavailableException.class);
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER refuse_delta ON client_totals_delta");
+            jdbcTemplate.execute("DROP FUNCTION refuse_delta()");
+        }
+
+        flushed();
+
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1, 2));
     }
 
     @Test
@@ -99,7 +140,7 @@ class ClientTotalsTest extends IntegrationTest {
         writer.writeNow(List.of(new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null)));
         flushed();
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 0, 2));
+        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 0, 2, 0));
     }
 
     @Test
@@ -107,11 +148,11 @@ class ClientTotalsTest extends IntegrationTest {
         var transfer = TestData.transfer();
         var sentAt = now();
         writer.intent(sentAt, transfer);
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1, 0));
 
         writer.writeNow(List.of(new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null)));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0, 0));
     }
 
     @Test
@@ -177,7 +218,7 @@ class ClientTotalsTest extends IntegrationTest {
             new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null),
             new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_NOT_ACCEPTED, null, null, null)));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0, 0));
     }
 
     @Test
@@ -192,7 +233,7 @@ class ClientTotalsTest extends IntegrationTest {
         jdbcTemplate.update("DELETE FROM client_totals");
         jdbcTemplate.update(migration.substring(migration.indexOf("INSERT INTO client_totals")));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1, 0));
         assertThat(jdbcTemplate.queryForObject("SELECT started_at FROM client_totals", Timestamp.class).toInstant()).isEqualTo(sentAt);
     }
 
@@ -204,7 +245,7 @@ class ClientTotalsTest extends IntegrationTest {
 
         fresh.refresh();
         clock.now = clock.now.plus(props.totals().readInterval().multipliedBy(ClientTotalsStore.STALE_AFTER_READS));
-        assertThat(fresh.current()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(fresh.current()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
 
         clock.now = clock.now.plusMillis(1);
         assertThat(fresh.current()).isNull();
@@ -231,7 +272,7 @@ class ClientTotalsTest extends IntegrationTest {
 
         clock.now = clock.now.plus(props.totals().readInterval());
         store.refresh();
-        assertThat(store.current()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(store.current()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
 
         clock.now = clock.now.plus(props.totals().readInterval().multipliedBy(ClientTotalsStore.STALE_AFTER_READS));
         store.refresh();

@@ -52,7 +52,6 @@ control:
     recent-chaos: 2h
   availability:
     poll-interval: 15s
-    good-minute-answered-percent: 99
     minutes-retention: 48h
     slo-target: 0.999
     slo-window: 30d

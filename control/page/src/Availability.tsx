@@ -20,7 +20,8 @@ const SLO: Section = 'slo'
 const SLO_URL = `${REPOSITORY_URL}/blob/main/docs/guides/slo.md`
 
 export type Health = keyof typeof t.availability.health
-type Day = BankView['slo']['days'][number]
+type Slo = BankView['slo']
+type Day = Slo['days'][number]
 type Posting = BankView['posting']
 type Target = Posting['targets'][number]
 
@@ -35,11 +36,13 @@ const level = (share: number | null, used: number | null, missed: boolean): Leve
   state: used === null ? null : health(used, missed),
 })
 
-export const availabilityLevel = (slo: BankView['slo']): Level =>
-  level(slo.availability, slo.availability === null ? null : slo.badMinutes / slo.budgetMinutes, slo.availability !== null && slo.availability < slo.target)
+export const meetsTarget = (share: number, target: number) => share >= target
 
-export const postingLevel = (target: Target): Level =>
-  level(target.share, target.budgetUsed, target.share !== null && target.share < target.target)
+const missed = (share: number | null, target: number) => share !== null && !meetsTarget(share, target)
+
+export const availabilityLevel = (slo: Slo): Level => level(slo.share, slo.budgetUsed, missed(slo.share, slo.target))
+
+export const postingLevel = (target: Target): Level => level(target.share, target.budgetUsed, missed(target.share, target.target))
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
@@ -118,8 +121,8 @@ function Card(p: CardProps) {
   )
 }
 
-const postingWindow = (posting: Posting) =>
-  posting.since === null ? t.availability.windowDays(posting.windowDays) : t.availability.windowSince(dayAndMonth(posting.since))
+const sloWindow = (level: { since: string | null; windowDays: number }) =>
+  level.since === null ? t.availability.windowDays(level.windowDays) : t.availability.windowSince(dayAndMonth(level.since))
 
 function postingCards(posting: Posting) {
   return posting.targets.map((target, index) => {
@@ -130,7 +133,7 @@ function postingCards(posting: Posting) {
         testId={`slo-posting-${index}`}
         title={t.availability.postingTitle(target.thresholdMs / MS_PER_SECOND)}
         level={postingLevel(target)}
-        sub={t.availability.ofTransfers(goal, postingWindow(posting))}
+        sub={t.availability.ofTransfers(goal, sloWindow(posting))}
         usedText={target.budgetUsed === null ? '' : percent(target.budgetUsed, BUDGET_DIGITS)}
         days={target.days}
         windowDays={posting.windowDays}
@@ -152,17 +155,18 @@ export function Availability({ bank }: { bank: BankView }) {
           testId="slo-availability"
           title={t.availability.availabilityTitle}
           level={availabilityLevel(slo)}
-          sub={t.availability.ofMinutes(percent(slo.target, AVAILABILITY_TARGET_DIGITS), t.availability.windowDays(slo.windowDays))}
-          usedText={t.availability.usedMinutes(slo.badMinutes, slo.budgetMinutes)}
+          sub={t.availability.ofRequests(percent(slo.target, AVAILABILITY_TARGET_DIGITS), sloWindow(slo))}
+          usedText={t.availability.usedRequests(count(slo.failed), count(slo.budget))}
           days={slo.days}
           windowDays={slo.windowDays}
-          budget={slo.budgetMinutes}
-          dayLabel={t.availability.badMinutesOn}
+          budget={slo.budget}
+          dayLabel={t.availability.failedRequestsOn}
         />
         {postingCards(posting)}
       </div>
       <p className="hint sloFoot">
-        {slo.busyShare !== null && <span>{t.availability.busy(percent(slo.busyShare, BUSY_DIGITS))}</span>}
+        <span data-testid="availability-split">{t.availability.availabilitySplit(count(slo.planned), count(slo.outside))}</span>
+        {slo.busyShare !== null && <span data-testid="busy">{t.availability.busy(percent(slo.busyShare, BUSY_DIGITS))}</span>}
         <span data-testid="posting-split">{t.availability.postingSplit(count(posting.planned), count(posting.outside))}</span>
         <span data-testid="maintenance">
           {maintenance === null

@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { Availability, health } from './Availability'
+import { Availability, availabilityLevel, health, meetsTarget } from './Availability'
 import { dayAndMonth, utcDayAndMonth } from './format'
 import { bank } from './test/fakeControl'
 import { en } from './texts/en'
@@ -23,7 +23,7 @@ describe('service levels', () => {
       <Availability
         bank={{
           ...view,
-          slo: { ...view.slo, availability: 0.9995, badMinutes: 25 },
+          slo: { ...view.slo, share: 0.9995, failed: 500, budgetUsed: 0.5 },
           posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: 0.94, budgetUsed: 0.1 }, view.posting.targets[1]!] },
         }}
       />,
@@ -38,12 +38,12 @@ describe('service levels', () => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW)
     const days = Array.from({ length: 30 }, (_, i) => ({ day: day(29 - i), count: i === 29 ? 3 : 1 }))
     const view = bank()
-    render(<Availability bank={{ ...view, slo: { ...view.slo, days } }} />)
+    render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 43, days } }} />)
 
     const card = within(screen.getByTestId('slo-availability'))
     const bars = card.getAllByTestId('day-bar')
     expect(bars).toHaveLength(30)
-    expect(bars.at(-1)).toHaveAccessibleName(en.availability.badMinutesOn(utcDayAndMonth(day(0)), '3'))
+    expect(bars.at(-1)).toHaveAccessibleName(en.availability.failedRequestsOn(utcDayAndMonth(day(0)), '3'))
     expect(bars.at(-1)!.getAttribute('height')).toBe('40')
     expect(card.getByTestId('even-pace').getAttribute('y1')).toBe(String(40 - (43 / 30 / 3) * 40))
     expect(card.getByText(en.availability.daysAgo(30))).toBeInTheDocument()
@@ -74,7 +74,7 @@ describe('service levels', () => {
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent(en.availability.notMeasured)
     expect(screen.queryByTestId('slo-posting-0-used')).toBeNull()
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowSince(dayAndMonth('2026-11-17T03:00:00Z'))))
-    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofMinutes('99.9 %', en.availability.windowDays(30)))
+    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowDays(30)))
     expect(screen.queryByText(/Transfers counted since/)).toBeNull()
   })
 
@@ -85,7 +85,7 @@ describe('service levels', () => {
       const view = bank()
       render(<Availability bank={{ ...view, slo: { ...view.slo, days: [{ day: '2026-11-30', count: 2 }] } }} />)
 
-      expect(within(screen.getByTestId('slo-availability')).getByTestId('day-bar')).toHaveAccessibleName(en.availability.badMinutesOn('30 Nov', '2'))
+      expect(within(screen.getByTestId('slo-availability')).getByTestId('day-bar')).toHaveAccessibleName(en.availability.failedRequestsOn('30 Nov', '2'))
     } finally {
       vi.unstubAllEnvs()
     }
@@ -97,5 +97,43 @@ describe('service levels', () => {
 
     expect(screen.getByTestId('slo-posting-0-used')).toHaveTextContent('120 %')
     expect(within(screen.getByTestId('slo-posting-0')).getByRole('meter')).toHaveAttribute('aria-valuenow', '1')
+  })
+
+  it('meet the availability SLO with exactly 99.90 % of requests answered, miss it below', () => {
+    const target = 0.999
+    const atTarget = (1_000_000 - 1_000) / 1_000_000
+    expect(meetsTarget(atTarget, target)).toBe(true)
+    expect(meetsTarget((1_000_000 - 1_001) / 1_000_000, target)).toBe(false)
+    const slo = bank().slo
+    expect(availabilityLevel({ ...slo, share: atTarget, budgetUsed: 0.4 }).state).toBe('ok')
+    expect(availabilityLevel({ ...slo, share: 0.9989, budgetUsed: 0.4 }).state).toBe('bad')
+  })
+
+  it('show availability as the share of requests answered, failed of allowed requests, failed requests by day, the requests left out and refused as busy', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    const slo = { ...view.slo, since: '2026-11-29T15:00:00Z', judged: 2_500_000, failed: 1_200, budget: 2_500, share: 0.99952, budgetUsed: 0.48, planned: 40_000, outside: 7_500, busyShare: 0.0002, days: [{ day: day(1), count: 1_150 }, { day: day(0), count: 50 }] }
+    render(<Availability bank={{ ...view, slo }} />)
+
+    const card = within(screen.getByTestId('slo-availability'))
+    expect(screen.getByTestId('slo-availability-value')).toHaveTextContent('99.95 %')
+    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowSince(dayAndMonth('2026-11-29T15:00:00Z'))))
+    expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedRequests('1,200', '2,500'))
+    expect(card.getByRole('meter')).toHaveAttribute('aria-valuenow', '0.48')
+    expect(card.getAllByTestId('day-bar').map((b) => b.getAttribute('aria-label'))).toEqual([
+      en.availability.failedRequestsOn(utcDayAndMonth(day(1)), '1,150'),
+      en.availability.failedRequestsOn(utcDayAndMonth(day(0)), '50'),
+    ])
+    expect(screen.getByTestId('availability-split')).toHaveTextContent(en.availability.availabilitySplit('40,000', '7,500'))
+    expect(screen.getByTestId('busy')).toHaveTextContent(en.availability.busy('0.02 %'))
+  })
+
+  it('say availability is not measured before the first judged request, without a budget or a busy share', () => {
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, judged: 0, failed: 0, budget: 0, share: null, budgetUsed: null, busyShare: null } }} />)
+
+    expect(screen.getByTestId('slo-availability-value')).toHaveTextContent(en.availability.notMeasured)
+    expect(screen.queryByTestId('slo-availability-used')).toBeNull()
+    expect(screen.queryByTestId('busy')).toBeNull()
   })
 })

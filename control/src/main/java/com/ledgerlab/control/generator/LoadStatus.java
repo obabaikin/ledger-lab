@@ -15,7 +15,6 @@ public record LoadStatus(
     long failed,
     long unknown,
     long retries,
-    long refused,
     long inFlight,
     @Nullable ClientTotals total,
     boolean restarted

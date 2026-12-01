@@ -17,14 +17,14 @@ import org.springframework.stereotype.Repository;
 public class AvailabilityRepository {
 
     /**
-     * A minute is bad if fewer than :goodPercent of 100 requests got an answer, and planned if it lies in a window that
-     * was not cancelled and was declared at least :noticeSeconds before its start. Its transfers count for the time to
-     * posting once monitoring told them; a planned or outside minute takes all of them out, the fast ones too. It is
-     * outside if it meets a crash or a pulse above :guaranteedTps, each with its aftermath, during which no service
-     * restarted in place beyond what the event explains: a crash explains one start of each pod it crashed, a pulse none. A start counts up to :restartMarginSeconds after the event's end, and only where the pod
-     * started before: a pod's first start is a new pod, not a restart. A minute meets an event if it starts before the
-     * event's end and ends after its start. The events' windows are joined to the minutes once: a subquery per minute,
-     * repeated in every count that reads it, cost the roll-up half a second of JIT compilation.
+     * A minute is planned if it lies in a window that was not cancelled and was declared at least :noticeSeconds before its
+     * start. It is outside if it meets a crash or a pulse above :guaranteedTps, each with its aftermath, during which no
+     * service restarted in place beyond what the event explains: a crash explains one start of each pod it crashed, a
+     * pulse none. A start counts up to :restartMarginSeconds after the event's end, and only where the pod started before:
+     * a pod's first start is a new pod, not a restart. A minute meets an event if it starts before the event's end and ends
+     * after its start. A planned or outside minute takes all its requests and transfers out, the answered and fast ones
+     * too. The events' windows are joined to the minutes once: a subquery per minute, repeated in every count that reads
+     * it, cost the roll-up half a second of JIT compilation.
      */
     private static final String CLASSIFIED_MINUTES = """
         WITH event_windows AS (
@@ -47,8 +47,7 @@ public class AvailabilityRepository {
             SELECT DISTINCT o.minute FROM clean_windows w
             JOIN availability_minutes o ON o.minute > w.starts - interval '1 minute' AND o.minute < w.ends
         )
-        SELECT m.minute, m.total, m.errors, m.busy,
-               (m.total - m.errors) * 100 < m.total * :goodPercent AS bad,
+        SELECT m.minute, m.total, m.errors, m.busy, m.errors + m.busy AS failed,
                m.transfers, m.within_typical, m.within_tail,
                EXISTS (
                    SELECT 1 FROM maintenance_windows w
@@ -56,6 +55,13 @@ public class AvailabilityRepository {
                      AND w.declared_at <= w.starts_at - CAST(:noticeSeconds AS bigint) * interval '1 second') AS planned,
                o.minute IS NOT NULL AS outside
         FROM availability_minutes m LEFT JOIN outside_minutes o ON o.minute = m.minute""";
+
+    /** A minute's requests by how they count: judged, and of them failed; planned; outside. */
+    private static final String REQUEST_SUMS = """
+        coalesce(sum(c.total) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS requests_judged,
+        coalesce(sum(c.failed) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS requests_failed,
+        coalesce(sum(c.total) FILTER (WHERE c.planned), 0) AS requests_planned,
+        coalesce(sum(c.total) FILTER (WHERE NOT c.planned AND c.outside), 0) AS requests_outside""";
 
     /** A minute's posted transfers by how they count: judged, and of them within each threshold; planned; outside. */
     private static final String POSTED_SUMS = """
@@ -66,7 +72,6 @@ public class AvailabilityRepository {
         coalesce(sum(c.transfers) FILTER (WHERE NOT c.planned AND c.outside), 0) AS posted_outside""";
 
     public record Rules(
-        int goodPercent,
         Duration notice,
         int guaranteedTps,
         Duration chaosAftermath,
@@ -76,18 +81,21 @@ public class AvailabilityRepository {
     }
 
     /**
-     * Bad minutes split three ways: {@code bad} use up the budget, {@code planned} lie in a maintenance window and
-     * {@code outside} outside the bounds; a planned minute that is also outside counts as planned. Posted transfers split
-     * the same way by their minute, the judged ones further by how many were within each threshold.
-     * {@code postingSince} is the first hour with posted transfers counted, null before it.
+     * Requests split three ways: {@code requestsJudged} count for availability, of them {@code requestsFailed} use up the
+     * budget; {@code requestsPlanned} lie in a maintenance window and {@code requestsOutside} outside the bounds; a planned
+     * minute that is also outside counts as planned. {@code total} and {@code busy} are all requests and those refused as
+     * busy, over the same hours. Posted transfers split the same way by their minute, the judged ones further by how many
+     * were within each threshold. {@code requestsSince} and {@code postingSince} are the first hours counted for each, null
+     * before them.
      */
     public record Counts(
-        long measuredMinutes,
-        long badMinutes,
-        long plannedMinutes,
-        long outsideMinutes,
         long total,
         long busy,
+        long requestsJudged,
+        long requestsFailed,
+        long requestsPlanned,
+        long requestsOutside,
+        @Nullable Instant requestsSince,
         long postedJudged,
         long postedWithinTypical,
         long postedWithinTail,
@@ -97,11 +105,11 @@ public class AvailabilityRepository {
     ) {
     }
 
-    /** One UTC day: its measured and judged-bad minutes, and its posted transfers as {@link Counts} splits them. */
+    /** One UTC day: its requests counted (judged, planned or outside) and judged failed, and its posted transfers as {@link Counts} splits them. */
     public record DayCounts(
         LocalDate day,
-        long measuredMinutes,
-        long badMinutes,
+        long requestsCounted,
+        long requestsFailed,
         long postedJudged,
         long postedWithinTypical,
         long postedWithinTail,
@@ -154,66 +162,75 @@ public class AvailabilityRepository {
     public int rollUpHours(Instant now, Duration minutesRetention, Rules rules) {
         return withRules(jdbc.sql(
             """
-            INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, outside_minutes, total, errors, busy,
+            INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
+                                            requests_judged, requests_failed, requests_planned, requests_outside,
                                             posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
             SELECT date_trunc('hour', c.minute, 'UTC'), count(*),
-                   count(*) FILTER (WHERE c.bad AND NOT c.planned AND NOT c.outside),
-                   count(*) FILTER (WHERE c.bad AND c.planned),
-                   count(*) FILTER (WHERE c.bad AND NOT c.planned AND c.outside),
                    sum(c.total), sum(c.errors), sum(c.busy),
+                   %s,
                    %s
             FROM (%s) c
             WHERE c.minute >= date_trunc('hour', CAST(:keptFrom AS timestamptz), 'UTC') + interval '1 hour'
               AND c.minute < date_trunc('hour', CAST(:now AS timestamptz), 'UTC')
             GROUP BY 1
-            ON CONFLICT (hour) DO UPDATE SET measured_minutes = EXCLUDED.measured_minutes, bad_minutes = EXCLUDED.bad_minutes,
-                planned_minutes = EXCLUDED.planned_minutes, outside_minutes = EXCLUDED.outside_minutes, total = EXCLUDED.total,
-                errors = EXCLUDED.errors, busy = EXCLUDED.busy, posted_judged = EXCLUDED.posted_judged,
+            ON CONFLICT (hour) DO UPDATE SET measured_minutes = EXCLUDED.measured_minutes, total = EXCLUDED.total,
+                errors = EXCLUDED.errors, busy = EXCLUDED.busy, requests_judged = EXCLUDED.requests_judged,
+                requests_failed = EXCLUDED.requests_failed, requests_planned = EXCLUDED.requests_planned,
+                requests_outside = EXCLUDED.requests_outside, posted_judged = EXCLUDED.posted_judged,
                 posted_within_typical = EXCLUDED.posted_within_typical, posted_within_tail = EXCLUDED.posted_within_tail,
                 posted_planned = EXCLUDED.posted_planned, posted_outside = EXCLUDED.posted_outside
-            """.formatted(POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
+            """.formatted(REQUEST_SUMS, POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
             .param("keptFrom", Timestamp.from(now.minus(minutesRetention)))
             .param("now", Timestamp.from(now))
             .update();
     }
 
-    /** The hours added up so far, and the minutes after the last of them; the window starts on the hour. */
+    /**
+     * The hours added up so far, and the minutes after the last of them; the window starts on the hour. An hour added up
+     * before requests were counted is left out of the requests, of the busy share too.
+     */
     public Counts countsSince(Instant from, Rules rules) {
         return withRules(jdbc.sql(
             """
             WITH recent AS (
-                SELECT count(*) AS measured,
-                       count(*) FILTER (WHERE c.bad AND NOT c.planned AND NOT c.outside) AS bad,
-                       count(*) FILTER (WHERE c.bad AND c.planned) AS planned,
-                       count(*) FILTER (WHERE c.bad AND NOT c.planned AND c.outside) AS outside,
-                       coalesce(sum(c.total), 0) AS total, coalesce(sum(c.busy), 0) AS busy,
+                SELECT coalesce(sum(c.total), 0) AS total, coalesce(sum(c.busy), 0) AS busy,
+                       %s,
+                       date_trunc('hour', min(c.minute), 'UTC') AS requests_since,
                        %s,
                        date_trunc('hour', min(c.minute) FILTER (WHERE c.transfers > 0), 'UTC') AS posting_since
                 FROM (%s) c
                 WHERE c.minute >= (SELECT coalesce(max(hour) + interval '1 hour', CAST('-infinity' AS timestamptz)) FROM availability_hours)
                   AND c.minute >= date_trunc('hour', CAST(:from AS timestamptz), 'UTC')
             ), older AS (
-                SELECT coalesce(sum(measured_minutes), 0) AS measured, coalesce(sum(bad_minutes), 0) AS bad,
-                       coalesce(sum(planned_minutes), 0) AS planned, coalesce(sum(outside_minutes), 0) AS outside,
-                       coalesce(sum(total), 0) AS total, coalesce(sum(busy), 0) AS busy,
+                SELECT coalesce(sum(total) FILTER (WHERE requests_judged IS NOT NULL), 0) AS total,
+                       coalesce(sum(busy) FILTER (WHERE requests_judged IS NOT NULL), 0) AS busy,
+                       coalesce(sum(requests_judged), 0) AS requests_judged, coalesce(sum(requests_failed), 0) AS requests_failed,
+                       coalesce(sum(requests_planned), 0) AS requests_planned, coalesce(sum(requests_outside), 0) AS requests_outside,
+                       min(hour) FILTER (WHERE requests_judged IS NOT NULL) AS requests_since,
                        coalesce(sum(posted_judged), 0) AS posted_judged, coalesce(sum(posted_within_typical), 0) AS posted_within_typical,
                        coalesce(sum(posted_within_tail), 0) AS posted_within_tail, coalesce(sum(posted_planned), 0) AS posted_planned,
                        coalesce(sum(posted_outside), 0) AS posted_outside,
                        min(hour) FILTER (WHERE posted_judged + posted_planned + posted_outside > 0) AS posting_since
                 FROM availability_hours WHERE hour >= date_trunc('hour', CAST(:from AS timestamptz), 'UTC')
             )
-            SELECT recent.measured + older.measured AS measured, recent.bad + older.bad AS bad, recent.planned + older.planned AS planned,
-                   recent.outside + older.outside AS outside, recent.total + older.total AS total, recent.busy + older.busy AS busy,
+            SELECT recent.total + older.total AS total, recent.busy + older.busy AS busy,
+                   recent.requests_judged + older.requests_judged AS requests_judged,
+                   recent.requests_failed + older.requests_failed AS requests_failed,
+                   recent.requests_planned + older.requests_planned AS requests_planned,
+                   recent.requests_outside + older.requests_outside AS requests_outside,
+                   least(older.requests_since, recent.requests_since) AS requests_since,
                    recent.posted_judged + older.posted_judged AS posted_judged,
                    recent.posted_within_typical + older.posted_within_typical AS posted_within_typical,
                    recent.posted_within_tail + older.posted_within_tail AS posted_within_tail,
                    recent.posted_planned + older.posted_planned AS posted_planned, recent.posted_outside + older.posted_outside AS posted_outside,
                    least(older.posting_since, recent.posting_since) AS posting_since
             FROM recent, older
-            """.formatted(POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
+            """.formatted(REQUEST_SUMS, POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
             .param("from", Timestamp.from(from))
             .query((rs, rowNum) -> new Counts(
-                rs.getLong("measured"), rs.getLong("bad"), rs.getLong("planned"), rs.getLong("outside"), rs.getLong("total"), rs.getLong("busy"),
+                rs.getLong("total"), rs.getLong("busy"), rs.getLong("requests_judged"), rs.getLong("requests_failed"),
+                rs.getLong("requests_planned"), rs.getLong("requests_outside"),
+                instantOrNull(rs.getTimestamp("requests_since")),
                 rs.getLong("posted_judged"), rs.getLong("posted_within_typical"), rs.getLong("posted_within_tail"),
                 rs.getLong("posted_planned"), rs.getLong("posted_outside"), instantOrNull(rs.getTimestamp("posting_since"))))
             .single();
@@ -221,47 +238,52 @@ public class AvailabilityRepository {
 
     /**
      * As {@link #countsSince}, by UTC day: the hours added up so far and the minutes after the last of them. Days without
-     * a measured minute are left out.
+     * a counted request or posted transfer are left out.
      */
     public List<DayCounts> byDaySince(Instant from, Rules rules) {
         return withRules(jdbc.sql(
             """
             WITH recent AS (
-                SELECT date_trunc('day', c.minute, 'UTC') AS day, count(*) AS measured,
-                       count(*) FILTER (WHERE c.bad AND NOT c.planned AND NOT c.outside) AS bad,
+                SELECT date_trunc('day', c.minute, 'UTC') AS day,
+                       %s,
                        %s
                 FROM (%s) c
                 WHERE c.minute >= (SELECT coalesce(max(hour) + interval '1 hour', CAST('-infinity' AS timestamptz)) FROM availability_hours)
                   AND c.minute >= CAST(:from AS timestamptz)
                 GROUP BY 1
             ), older AS (
-                SELECT date_trunc('day', hour, 'UTC') AS day, sum(measured_minutes) AS measured, sum(bad_minutes) AS bad,
+                SELECT date_trunc('day', hour, 'UTC') AS day,
+                       coalesce(sum(requests_judged), 0) AS requests_judged, coalesce(sum(requests_failed), 0) AS requests_failed,
+                       coalesce(sum(requests_planned), 0) AS requests_planned, coalesce(sum(requests_outside), 0) AS requests_outside,
                        sum(posted_judged) AS posted_judged, sum(posted_within_typical) AS posted_within_typical,
                        sum(posted_within_tail) AS posted_within_tail, sum(posted_planned) AS posted_planned,
                        sum(posted_outside) AS posted_outside
                 FROM availability_hours WHERE hour >= CAST(:from AS timestamptz)
                 GROUP BY 1
             ), days AS (
-                SELECT day, measured, bad, posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside FROM recent
+                SELECT day, requests_judged + requests_planned + requests_outside AS requests_counted, requests_failed,
+                       posted_judged, posted_within_typical, posted_within_tail, posted_planned + posted_outside AS posted_left_out
+                FROM recent
                 UNION ALL
-                SELECT day, measured, bad, posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside FROM older
+                SELECT day, requests_judged + requests_planned + requests_outside, requests_failed,
+                       posted_judged, posted_within_typical, posted_within_tail, posted_planned + posted_outside
+                FROM older
             )
-            SELECT day, sum(measured) AS measured, sum(bad) AS bad, sum(posted_judged) AS posted_judged,
-                   sum(posted_within_typical) AS posted_within_typical, sum(posted_within_tail) AS posted_within_tail,
-                   sum(posted_planned) + sum(posted_outside) AS posted_left_out
-            FROM days GROUP BY day HAVING sum(measured) > 0 ORDER BY day
-            """.formatted(POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
+            SELECT day, sum(requests_counted) AS requests_counted, sum(requests_failed) AS requests_failed,
+                   sum(posted_judged) AS posted_judged, sum(posted_within_typical) AS posted_within_typical,
+                   sum(posted_within_tail) AS posted_within_tail, sum(posted_left_out) AS posted_left_out
+            FROM days GROUP BY day HAVING sum(requests_counted) + sum(posted_judged) + sum(posted_left_out) > 0 ORDER BY day
+            """.formatted(REQUEST_SUMS, POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
             .param("from", Timestamp.from(from))
             .query((rs, rowNum) -> new DayCounts(
-                rs.getTimestamp("day").toInstant().atOffset(ZoneOffset.UTC).toLocalDate(), rs.getLong("measured"), rs.getLong("bad"),
-                rs.getLong("posted_judged"), rs.getLong("posted_within_typical"), rs.getLong("posted_within_tail"),
-                rs.getLong("posted_left_out")))
+                rs.getTimestamp("day").toInstant().atOffset(ZoneOffset.UTC).toLocalDate(), rs.getLong("requests_counted"),
+                rs.getLong("requests_failed"), rs.getLong("posted_judged"), rs.getLong("posted_within_typical"),
+                rs.getLong("posted_within_tail"), rs.getLong("posted_left_out")))
             .list();
     }
 
     private static JdbcClient.StatementSpec withRules(JdbcClient.StatementSpec statement, Rules rules) {
         return statement
-            .param("goodPercent", rules.goodPercent())
             .param("noticeSeconds", rules.notice().toSeconds())
             .param("guaranteedTps", rules.guaranteedTps())
             .param("chaosAftermathSeconds", rules.chaosAftermath().toSeconds())

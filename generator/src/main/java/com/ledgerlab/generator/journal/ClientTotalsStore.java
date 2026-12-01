@@ -25,10 +25,12 @@ public class ClientTotalsStore {
                t.acknowledged + d.acknowledged AS acknowledged,
                t.failed + d.failed AS failed,
                t.unknown_accepted + d.unknown_accepted AS unknown_accepted,
-               t.unknown_not_accepted + d.unknown_not_accepted AS unknown_not_accepted
+               t.unknown_not_accepted + d.unknown_not_accepted AS unknown_not_accepted,
+               t.refused + d.refused AS refused
         FROM client_totals t,
              (SELECT coalesce(sum(sent), 0) AS sent, coalesce(sum(acknowledged), 0) AS acknowledged, coalesce(sum(failed), 0) AS failed,
-                     coalesce(sum(unknown_accepted), 0) AS unknown_accepted, coalesce(sum(unknown_not_accepted), 0) AS unknown_not_accepted
+                     coalesce(sum(unknown_accepted), 0) AS unknown_accepted, coalesce(sum(unknown_not_accepted), 0) AS unknown_not_accepted,
+                     coalesce(sum(refused), 0) AS refused
               FROM client_totals_delta) d
         """;
     /** DELETE … RETURNING hands each increment to one fold only, however many generators fold at once. */
@@ -40,9 +42,11 @@ public class ClientTotalsStore {
             acknowledged = t.acknowledged + s.acknowledged,
             failed = t.failed + s.failed,
             unknown_accepted = t.unknown_accepted + s.unknown_accepted,
-            unknown_not_accepted = t.unknown_not_accepted + s.unknown_not_accepted
+            unknown_not_accepted = t.unknown_not_accepted + s.unknown_not_accepted,
+            refused = t.refused + s.refused
         FROM (SELECT coalesce(sum(sent), 0) AS sent, coalesce(sum(acknowledged), 0) AS acknowledged, coalesce(sum(failed), 0) AS failed,
-                     coalesce(sum(unknown_accepted), 0) AS unknown_accepted, coalesce(sum(unknown_not_accepted), 0) AS unknown_not_accepted
+                     coalesce(sum(unknown_accepted), 0) AS unknown_accepted, coalesce(sum(unknown_not_accepted), 0) AS unknown_not_accepted,
+                     coalesce(sum(refused), 0) AS refused
               FROM d) s
         """;
 
@@ -107,7 +111,7 @@ public class ClientTotalsStore {
             var sent = rs.getLong("sent");
             var acknowledged = rs.getLong("acknowledged");
             var gaveUp = rs.getLong("failed") + rs.getLong("unknown_accepted") + rs.getLong("unknown_not_accepted");
-            return new ClientTotals(sent, acknowledged, gaveUp, sent - acknowledged - gaveUp);
+            return new ClientTotals(sent, acknowledged, gaveUp, sent - acknowledged - gaveUp, rs.getLong("refused"));
         }).single();
     }
 
