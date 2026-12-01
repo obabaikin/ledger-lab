@@ -94,7 +94,7 @@ final class Fixtures {
         var noSides = mapOf("count", 0, "examples", List.of());
         return mapOf(
             "periodStart", periodStart, "balanced", balanced, "statementFinal", true, "acceptedByJournal", ACCEPTED,
-            "statement", mapOf("rows", ACCEPTED, "amountCents", POSTED_AMOUNT_CENTS, "byStatus", Map.of("POSTED", POSTED, "REJECTED", REJECTED), "unknownToClient", 0),
+            "statement", mapOf("rows", ACCEPTED, "amountCents", POSTED_AMOUNT_CENTS, "byStatus", Map.of("POSTED", POSTED, "REJECTED", REJECTED), "unknownToClient", 0, "learnedByAsking", 2),
             "breaks", mapOf(
                 "acknowledgedNotInStatement", mapOf("count", acknowledgedNotInStatement.size(), "transferIds", acknowledgedNotInStatement),
                 "failedButInStatement", none, "notInJournal", none, "payloadMismatch", noSides, "statusMismatch", noSides),

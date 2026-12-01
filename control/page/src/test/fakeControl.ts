@@ -132,7 +132,7 @@ export const report = (changes: Partial<PeriodReport> = {}): PeriodReport => ({
     balanced: true,
     statementFinal: true,
     acceptedByJournal: 995,
-    statement: { rows: 995, amountCents: 99_000, byStatus: { POSTED: 980, REJECTED: 15 }, unknownToClient: 0 },
+    statement: { rows: 995, amountCents: 99_000, byStatus: { POSTED: 980, REJECTED: 15 }, unknownToClient: 0, learnedByAsking: 0 },
     breaks: { notInJournal: noIds, acknowledgedNotInStatement: noIds, failedButInStatement: noIds, payloadMismatch: noSides, statusMismatch: noSides },
     unknownResolved: { accepted: 2, notAccepted: 1 },
   },

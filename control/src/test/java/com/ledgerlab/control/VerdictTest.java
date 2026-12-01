@@ -57,7 +57,7 @@ class VerdictTest {
 
     private static ClientReconciliationReport client(boolean balanced, boolean statementFinal, TransferIds acknowledgedNotInStatement) {
         return new ClientReconciliationReport(
-            PERIOD, balanced, statementFinal, 1000, new StatementTotals(1000, 5000, Map.of("POSTED", 900L, "REJECTED", 100L), 0),
+            PERIOD, balanced, statementFinal, 1000, new StatementTotals(1000, 5000, Map.of("POSTED", 900L, "REJECTED", 100L), 0, 0),
             new ReconciliationBreaks(acknowledgedNotInStatement, NO_IDS, NO_IDS, NO_SIDES, NO_SIDES), new UnknownResolved(0, 0));
     }
 

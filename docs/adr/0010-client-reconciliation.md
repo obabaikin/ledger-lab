@@ -46,6 +46,9 @@ does not clear it.
 **Unknown transfers are settled, not counted as breaks.** A transfer with no answer, including one
 still being sent when a stop ended the run, is listed under `unknownResolved.accepted` if the
 statement has it and `unknownResolved.notAccepted` if not. That is the statement doing its job.
+In a statement's totals, `acceptedByJournal` includes the lines the client learned by asking the bank
+(`statement.learnedByAsking`), and `statement.unknownToClient` counts only lines still without an
+outcome, so each line is counted once: with no breaks, `rows = acceptedByJournal + unknownToClient`.
 
 **Each category lists at most 1000 ids; its count is exact.** A run where the gateway was down
 could otherwise return tens of thousands of ids in one answer.
