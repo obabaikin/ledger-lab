@@ -67,8 +67,8 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    /** Bad for availability, half the requests unanswered; and half the transfers over 3 s, a quarter over 5 s. */
-    private void badForBoth(Instant minute) {
+    /** Half the requests failed; and half the transfers over 3 s, a quarter over 5 s. */
+    private void halfFailedForBoth(Instant minute) {
         postedMinute(minute, REQUESTS / 2, TRANSFERS, TRANSFERS / 2, TRANSFERS * 3 / 4);
     }
 
@@ -114,7 +114,7 @@ class AvailabilityTest extends IntegrationTest {
         minute(minute, REQUESTS, 0, 0);
     }
 
-    private void badMinute(Instant minute) {
+    private void halfFailedMinute(Instant minute) {
         minute(minute, REQUESTS, REQUESTS / 2, 0);
     }
 
@@ -302,10 +302,10 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a bad minute in a window declared in time is planned for both objectives")
-    void a_bad_minute_in_a_window_declared_in_time_is_planned_for_both_objectives() {
+    @DisplayName("a minute with half its requests failed in a window declared in time is planned for both objectives")
+    void a_minute_with_half_its_requests_failed_in_a_window_declared_in_time_is_planned_for_both_objectives() {
         var inWindow = minuteAgo(20);
-        badForBoth(inWindow);
+        halfFailedForBoth(inWindow);
         window(inWindow, inWindow.plusSeconds(60), inWindow.minus(NOTICE));
 
         var objectives = objectives();
@@ -317,13 +317,13 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("bad minutes during a crash and the 60 s after it are outside for both objectives; the minute after them is judged")
-    void bad_minutes_during_a_crash_and_the_60_s_after_it_are_outside_for_both_objectives_the_minute_after_them_is_judged() {
+    @DisplayName("minutes with half their requests failed during a crash and the 60 s after it are outside for both objectives; the minute after them is judged")
+    void minutes_with_half_their_requests_failed_during_a_crash_and_the_60_s_after_it_are_outside_for_both_objectives_the_minute_after_them_is_judged() {
         var crashed = minuteAgo(20);
         chaos(crashed.plusSeconds(10));
-        badForBoth(crashed);
-        badForBoth(crashed.plusSeconds(60));
-        badForBoth(crashed.plusSeconds(120));
+        halfFailedForBoth(crashed);
+        halfFailedForBoth(crashed.plusSeconds(60));
+        halfFailedForBoth(crashed.plusSeconds(120));
 
         var objectives = objectives();
 
@@ -336,13 +336,13 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("bad minutes during a pulse above the promised speed and the 30 s after it are outside; the minute after them is judged")
-    void bad_minutes_during_a_pulse_above_the_promised_speed_and_the_30_s_after_it_are_outside_the_minute_after_them_is_judged() {
+    @DisplayName("minutes with half their requests failed during a pulse above the promised speed and the 30 s after it are outside; the minute after them is judged")
+    void minutes_with_half_their_requests_failed_during_a_pulse_above_the_promised_speed_and_the_30_s_after_it_are_outside_the_minute_after_them_is_judged() {
         var pulsed = minuteAgo(20);
         pulse(pulsed.plusSeconds(10), 2000, 30);
-        badForBoth(pulsed);
-        badForBoth(pulsed.plusSeconds(60));
-        badForBoth(pulsed.plusSeconds(120));
+        halfFailedForBoth(pulsed);
+        halfFailedForBoth(pulsed.plusSeconds(60));
+        halfFailedForBoth(pulsed.plusSeconds(120));
 
         var objectives = objectives();
 
@@ -353,11 +353,11 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a bad minute during a pulse at the promised speed is judged")
-    void a_bad_minute_during_a_pulse_at_the_promised_speed_is_judged() {
+    @DisplayName("a minute with half its requests failed during a pulse at the promised speed is judged")
+    void a_minute_with_half_its_requests_failed_during_a_pulse_at_the_promised_speed_is_judged() {
         var pulsed = minuteAgo(20);
         pulse(pulsed.plusSeconds(10), GUARANTEED_TPS, 30);
-        badForBoth(pulsed);
+        halfFailedForBoth(pulsed);
 
         var objectives = objectives();
 
@@ -374,14 +374,14 @@ class AvailabilityTest extends IntegrationTest {
         var once = minuteAgo(30);
         chaos(once.plusSeconds(10));
         started(LEDGER, once.plusSeconds(40));
-        badForBoth(once);
-        badForBoth(once.plusSeconds(60));
+        halfFailedForBoth(once);
+        halfFailedForBoth(once.plusSeconds(60));
         var twice = minuteAgo(15);
         chaos(twice.plusSeconds(10));
         started(LEDGER, twice.plusSeconds(40));
         started(LEDGER, twice.plusSeconds(100));
-        badForBoth(twice);
-        badForBoth(twice.plusSeconds(60));
+        halfFailedForBoth(twice);
+        halfFailedForBoth(twice.plusSeconds(60));
 
         var objectives = objectives();
 
@@ -401,11 +401,11 @@ class AvailabilityTest extends IntegrationTest {
         chaos(crashed.plusSeconds(10));
         started(LEDGER, crashed.plusSeconds(40));
         started(GATEWAY, crashed.plusSeconds(50));
-        badForBoth(crashed);
+        halfFailedForBoth(crashed);
         var pulsed = minuteAgo(15);
         pulse(pulsed.plusSeconds(10), 2000, 30);
         started(LEDGER, pulsed.plusSeconds(20));
-        badForBoth(pulsed);
+        halfFailedForBoth(pulsed);
 
         var objectives = objectives();
 
@@ -421,7 +421,7 @@ class AvailabilityTest extends IntegrationTest {
         var pulsed = minuteAgo(15);
         pulse(pulsed.plusSeconds(10), 2000, 30);
         started(GATEWAY, pulsed.plusSeconds(20));
-        badForBoth(pulsed);
+        halfFailedForBoth(pulsed);
 
         assertThat(objectives().slo().outside()).isEqualTo(REQUESTS);
     }
@@ -433,11 +433,11 @@ class AvailabilityTest extends IntegrationTest {
         var within = minuteAgo(30);
         chaos(within.plusSeconds(10));
         started(GATEWAY, within.plusSeconds(10 + 60 + 50));
-        badForBoth(within);
+        halfFailedForBoth(within);
         var past = minuteAgo(15);
         chaos(past.plusSeconds(10));
         started(GATEWAY, past.plusSeconds(10 + 60 + 70));
-        badForBoth(past);
+        halfFailedForBoth(past);
 
         var objectives = objectives();
 
@@ -467,8 +467,8 @@ class AvailabilityTest extends IntegrationTest {
     void a_minute_in_a_window_declared_three_hours_ahead_does_not_use_the_budget_one_in_a_window_declared_later_does() {
         var inTime = minuteAgo(20);
         var late = minuteAgo(10);
-        badMinute(inTime);
-        badMinute(late);
+        halfFailedMinute(inTime);
+        halfFailedMinute(late);
         window(inTime.minusSeconds(60), inTime.plusSeconds(120), inTime.minusSeconds(60).minus(NOTICE));
         window(late.minusSeconds(60), late.plusSeconds(120), late.minusSeconds(60).minus(NOTICE).plusSeconds(1));
 
@@ -485,8 +485,8 @@ class AvailabilityTest extends IntegrationTest {
     void a_minute_beside_a_window_or_in_a_cancelled_one_uses_the_budget() {
         var after = minuteAgo(20);
         var cancelled = minuteAgo(10);
-        badMinute(after);
-        badMinute(cancelled);
+        halfFailedMinute(after);
+        halfFailedMinute(cancelled);
         window(after.minusSeconds(600), after, after.minus(Duration.ofDays(1)));
         window(cancelled, cancelled.plusSeconds(60), cancelled.minus(Duration.ofDays(1)));
         jdbc.sql("UPDATE maintenance_windows SET cancelled_at = declared_at + interval '1 hour' WHERE starts_at = :from")
@@ -680,9 +680,9 @@ class AvailabilityTest extends IntegrationTest {
         var lastHour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
         goodMinute(lastHour.plusSeconds(60));
         minute(lastHour.plusSeconds(120), REQUESTS, 30, 20);
-        badMinute(lastHour.plusSeconds(600));
+        halfFailedMinute(lastHour.plusSeconds(600));
         window(lastHour.plusSeconds(600), lastHour.plusSeconds(900), lastHour.minus(Duration.ofDays(1)));
-        badMinute(lastHour.plusSeconds(1200));
+        halfFailedMinute(lastHour.plusSeconds(1200));
         chaos(lastHour.plusSeconds(1200));
         goodMinute(clock.now().truncatedTo(ChronoUnit.HOURS));
         generatorHandsOver(List.of());
@@ -709,11 +709,11 @@ class AvailabilityTest extends IntegrationTest {
     @DisplayName("an hour that is over keeps its planned and outside requests and its posted transfers once its minutes are deleted")
     void an_hour_that_is_over_keeps_its_planned_and_outside_requests_and_its_posted_transfers_once_its_minutes_are_deleted() throws Exception {
         var lastHour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
-        badForBoth(lastHour.plusSeconds(60));
+        halfFailedForBoth(lastHour.plusSeconds(60));
         postedMinute(lastHour.plusSeconds(120), 0, TRANSFERS, TRANSFERS / 2, TRANSFERS);
-        badForBoth(lastHour.plusSeconds(600));
+        halfFailedForBoth(lastHour.plusSeconds(600));
         window(lastHour.plusSeconds(600), lastHour.plusSeconds(660), lastHour.minus(Duration.ofDays(1)));
-        badForBoth(lastHour.plusSeconds(1200));
+        halfFailedForBoth(lastHour.plusSeconds(1200));
         chaos(lastHour.plusSeconds(1200));
         postedMinute(lastHour.plusSeconds(1800), 0, null, null, null);
         generatorHandsOver(List.of());
@@ -784,14 +784,14 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("a day counts only what was judged: a bad minute in a window declared in time and a pulse of 1400 are not in it")
-    void a_day_counts_only_what_was_judged_a_planned_bad_minute_and_a_pulse_of_1400_are_not_in_it() {
+    @DisplayName("a day counts only what was judged: a minute with half its requests failed in a window declared in time and a pulse of 1400 are not in it")
+    void a_day_counts_only_what_was_judged_a_planned_minute_with_half_its_requests_failed_and_a_pulse_of_1400_are_not_in_it() {
         var day = clock.now().truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(2)).plus(Duration.ofHours(10));
-        badForBoth(day);
+        halfFailedForBoth(day);
         window(day, day.plusSeconds(60), day.minus(NOTICE));
         pulse(day.plusSeconds(600), 1400, 30);
-        badForBoth(day.plusSeconds(600));
-        badForBoth(day.plusSeconds(1200));
+        halfFailedForBoth(day.plusSeconds(600));
+        halfFailedForBoth(day.plusSeconds(1200));
 
         var objectives = objectives();
 
@@ -824,7 +824,7 @@ class AvailabilityTest extends IntegrationTest {
     void failed_requests_of_an_hour_not_added_up_yet_already_show_in_their_day_beside_the_hours_added_up_before_it() {
         var hour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(3));
         hour(hour.minus(Duration.ofHours(1)), 1000, 2);
-        badMinute(hour.plusSeconds(300));
+        halfFailedMinute(hour.plusSeconds(300));
 
         var days = availability.objectives(hour.plusSeconds(600)).slo().days();
 

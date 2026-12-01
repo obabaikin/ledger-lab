@@ -109,6 +109,25 @@ class ClientTotalsTest extends IntegrationTest {
     }
 
     @Test
+    @DisplayName("the refusals of a batch that could not be written reach the totals once the database takes writes again")
+    void the_refusals_of_a_batch_that_could_not_be_written_reach_the_totals_once_the_database_takes_writes_again() throws Exception {
+        jdbcTemplate.execute("CREATE FUNCTION refuse_delta() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
+        jdbcTemplate.execute("CREATE TRIGGER refuse_delta BEFORE INSERT ON client_totals_delta FOR EACH ROW EXECUTE FUNCTION refuse_delta()");
+        try {
+            writer.refusedAsBusy();
+            writer.refusedAsBusy();
+            assertThatThrownBy(() -> writer.intent(now(), TestData.transfer())).isInstanceOf(JournalUnavailableException.class);
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER refuse_delta ON client_totals_delta");
+            jdbcTemplate.execute("DROP FUNCTION refuse_delta()");
+        }
+
+        flushed();
+
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1, 2));
+    }
+
+    @Test
     @DisplayName("an outcome written twice adds to the totals once")
     void an_outcome_written_twice_adds_to_the_totals_once() throws Exception {
         var transfer = TestData.transfer();

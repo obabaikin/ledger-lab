@@ -59,6 +59,8 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
     private volatile boolean accepting = false;
     /** Read and written by the writer's thread only. */
     private long failedInARow = 0L;
+    /** Refusals of the batches that could not be written, carried into the next batch; the writer's thread only. */
+    private long refusalsCarried = 0L;
 
     sealed interface Row {
     }
@@ -150,7 +152,7 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
     private void flush(List<Row> batch) {
         var intents = batch.stream().filter(Intent.class::isInstance).map(Intent.class::cast).toList();
         var outcomes = batch.stream().filter(Outcome.class::isInstance).map(Outcome.class::cast).toList();
-        var refusals = batch.stream().filter(Refusal.class::isInstance).count();
+        var refusals = refusalsCarried + batch.stream().filter(Refusal.class::isInstance).count();
         if (intents.isEmpty() && outcomes.isEmpty() && refusals == 0) {
             return;
         }
@@ -159,17 +161,19 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
                 insertIntents(intents);
                 TotalsDelta.of(intents.size(), insertOutcomes(outcomes), refusals).insert(jdbc);
             });
+            refusalsCarried = 0;
             intents.forEach(intent -> intent.written().complete(null));
             if (failedInARow > 0) {
                 log.info("The journal writes again after {} batches it could not write", failedInARow);
                 failedInARow = 0;
             }
         } catch (RuntimeException e) {
+            refusalsCarried = refusals;
             failures.increment();
             // While the database is away every batch fails the same way: the first is logged, the rest are counted.
             if (failedInARow++ == 0) {
                 log.warn(
-                    "The journal could not write {} intents, {} outcomes and {} refusals; their transfers are not sent",
+                    "The journal could not write {} intents and {} outcomes, their transfers are not sent; {} refusals wait for the next batch",
                     intents.size(), outcomes.size(), refusals, e);
             }
             intents.forEach(intent -> intent.written().completeExceptionally(e));
