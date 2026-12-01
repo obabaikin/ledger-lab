@@ -394,7 +394,8 @@ the six releases were Ready in about 2.5 minutes without replacing a pod.
    when it cannot ask the cluster for them. cert-manager stays the release it installed.
 
 The first deploy through Flux, of `989a191` on 2026-11-30 at 03:20 UTC, ran without a maintenance window. Its
-pointer was moved by hand, as the hourly run missed its minutes; the fix is under way. Flux
+pointer was moved by hand: the pointer then wrote nothing within :20-:55 UTC, and GitHub skipped its scheduled runs;
+since fixed: the pointer writes at any minute but Flux's window (:19-:22). Flux
 replaced the ledger one pod at a time and control after it. The clients saw no error, no transfer took over 3 s, and
 p50 stayed at or under 139 ms. Kafka rebalanced six times, each through an explicit LeaveGroup and JoinGroup, in
 0.28 to 1.0 s, about 4 s in all.
