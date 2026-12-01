@@ -198,13 +198,16 @@ Local Kubernetes, the server, invites and work on the page: [docs/guides/operati
 - **Delivery:** every push to `main` builds the images whose module changed and publishes them to GHCR, each tagged
   with a hash of what it is built from, so an unchanged service keeps its image and its pods.
 - **Deploys without a maintenance window** ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md)): Flux in
-  the cluster follows a branch that names the commit to run; nothing outside holds a key to the cluster. Once an hour CI
-  moves that pointer to the next commit of `main`, if the last deploy is through and the commit's end-to-end run is
-  green: every commit is deployed, in order, over the one before it. Flux replaces one service at a time, platform,
+  the cluster follows a branch that names the commit to run; nothing outside holds a key to the cluster. When the
+  end-to-end run of `main` ends, CI moves that pointer to the newest commit whose `ReadyToDeploy` check passed and that
+  has something to deploy; the commits between are passed over. Flux applies it within :20-:22 of the hour and
+  replaces one service at a time, platform,
   reporting, ledger, gateway, generator, control, and only those that changed. Two minutes after a service's new pods
   are ready a check asks Prometheus: a transfer over 3 s, a `503` or a pool timeout rolls that service back, stops the
-  chain and mails the operator. Verified in k3d and by the end-to-end test; the server moves to it in the next step and
-  is deployed by hand from a release tag until then (`deploy.sh v1.0.0`).
+  chain and mails the operator. Verified in k3d and by the end-to-end test, and on the server since 2026-11-30: its
+  first deploy through Flux replaced the ledger and control with no client error and no transfer over 3 s. Its
+  pointer was moved by hand: the run after the end-to-end test fell in minutes it then left alone, and GitHub skipped
+  the scheduled runs; the fix is under way.
 - **Monitoring:** Prometheus scrapes the services every second, and the node, Postgres (with the statements that take
   the most time) and every container's memory every 5 s. Alertmanager mails how a deploy ended and the alerts: a
   deploy that runs late or is stalled, memory near a limit, a certificate about to expire.
@@ -269,7 +272,7 @@ Each goal names how it is checked; a goal is done when the check holds.
 | Writes in batches, overload shed at the edge | 1000–1600 TPS on the server in steps of 30 s without a refusal in two staircases of three, every run `BALANCED` ([optimizations](docs/results/2026-11-06-optimizations.md)); load above the limit refused at once with `503 busy`, no restart | done |
 | The bottleneck, found and explained | measured, with the fix or the reason not to: commits per transfer, then lock waits, then the gateway's memory ([optimizations](docs/results/2026-11-06-optimizations.md)), then a key cleanup that held up the outbox publisher on a shared scheduler thread ([p99 analysis](docs/results/2026-11-14-p99-analysis.md)) | done |
 | Gateway deploys without downtime | replaced during a 400 TPS run: no transfer lost or duplicated, the run `BALANCED` | done |
-| Deploys without a maintenance window | a real merge reaches the server by itself: the end-to-end run, the pointer, Flux's chain one service at a time with no transfer over 3 s, no `503` and no pool timeout, the mail `OK`; so far in k3d and in the end-to-end test ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md)) | next |
+| Deploys without a maintenance window | a real merge reaches the server by itself: the end-to-end run, the pointer, Flux's chain one service at a time with no transfer over 3 s, no `503` and no pool timeout, the mail `OK`; on the server since 2026-11-30 through CI and Flux; done once a merge reaches the mail with no hand, as the pointer's run is still started by hand while its fix is under way ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md), [operations](docs/guides/operations.md#deploys-through-flux)) | next |
 | No refusals right after a deploy | the top offered rate right after a deploy: 0 refused | planned |
 | Money is never created or lost, in any order of events | property-based tests in CI: random sequences of transfers, duplicates, redeliveries and failures, every invariant checked after each step | planned |
 | Nothing received goes unaccounted | every message a service took is booked or reported | planned |
