@@ -234,15 +234,17 @@ cat >"$tools/flux" <<'EOF'
 #!/bin/sh
 echo "$@" >>"$CALLS"
 EOF
-# The releases are RELEASES at the first read of a run and RELEASES_LATER, when given, at the reads after it.
+# The releases are RELEASES at the first read of a run and RELEASES_LATER, when given, at the reads after it; the
+# reads after the first end with RELEASES_LATER_EXIT, when given, else as the first with RELEASES_EXIT.
 cat >"$tools/kubectl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
 case " $* " in
   *" get helmreleases "*)
     if [ -e "$READS" ] && [ -n "${RELEASES_LATER+given}" ]; then printf '%b' "$RELEASES_LATER"; else printf '%b' "$RELEASES"; fi
+    if [ -e "$READS" ]; then later_exit="${RELEASES_LATER_EXIT:-${RELEASES_EXIT:-0}}"; else later_exit="${RELEASES_EXIT:-0}"; fi
     : >"$READS"
-    exit "${RELEASES_EXIT:-0}" ;;
+    exit "$later_exit" ;;
   *" get "*) ;;
   *) exit 0 ;;
 esac
@@ -332,21 +334,31 @@ check "while a release is being upgraded through the whole pause, the window sta
   "$(RELEASES="$UPGRADING_LEDGER" opening)" \
   "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
 check "a release busy at the first read is read again after a pause of its own" \
-  "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls"), $(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
+  "$(RELEASES="$UPGRADING_LEDGER" opening >/dev/null
+    grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls"), $(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
   "2, 1"
 # The hourly reconciliation helm-controller makes of a release with nothing new, as of control at 17:20:04 on
-# 2026-12-01: Reconciling True for some seconds, the generations equal.
+# 2026-12-01: Reconciling True well under a second, the generations equal.
 CONTROL_IN_SYNC_CHECK=$(echo "$AT_REST" | sed 's/^control;.*/control;2;2;True;UpgradeSucceeded;True\\n/')
 check "a release in its hourly reconciliation with nothing new, at rest at the next read, does not close the window" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$AT_REST" opening)" "$opened"
-check "a reconciliation of another release at the next read, not busy at the first, does not close the window either" \
-  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$UPGRADING_LEDGER" opening)" "$opened"
+check "another release only at work at the next read, not busy at the first, does not close the window either" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;2;2;True;UpgradeSucceeded;True\\n/')" \
+    opening)" "$opened"
+check "another release with a spec not yet taken at the next read, not busy at the first, keeps the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
+check "another release waiting for one before it at the next read, not busy at the first, keeps the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" \
+    RELEASES_LATER="$(echo "$AT_REST" | sed 's/^generator;.*/generator;3;2;False;DependencyNotReady;True\\n/')" opening)" \
+  "ended closed skipped: a release is still being installed, generator: the window stays closed this hour"
 check "a release busy at the first read and at the next one keeps the window closed" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$CONTROL_IN_SYNC_CHECK" opening)" \
   "ended closed skipped: a release is still being installed, control: the window stays closed this hour"
-check "a check that cannot read the releases again fails the job and leaves the window closed" \
-  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$CONTROL_IN_SYNC_CHECK" RELEASES_EXIT=1 opening | cut -d' ' -f1,2)" \
-  "failed closed"
+check "a check that cannot read the releases again fails the job after its pause and leaves the window closed" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER_EXIT=1 opening | cut -d' ' -f1,2), \
+$(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
+  "failed closed, 1"
 pause=$(script_of deploy-window-open | sed -n 's/^sleep \([0-9]*\)$/\1/p')
 read_limit=$(script_of deploy-window-open | sed -n 's/.*wget -q -T \([0-9]*\) .*/\1/p')
 latest=$((${read_limit:-0} + ${pause:-$HOUR_SECONDS}))

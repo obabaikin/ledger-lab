@@ -171,9 +171,10 @@ window. It needs `kubectl` and `helm` pointed at the cluster.
 - **It also reads the bank's HelmReleases** and opens only when none is being installed, upgraded, tested or rolled
   back, or waiting for a release before it that has not failed; otherwise its log says
   `skipped: a release is still being installed, <name>` and the hour is skipped. A release that failed and was rolled
-  back counts as at rest. A release busy at the first read is read again 15 s later and counts only if it is still
-  busy, so helm-controller's hourly reconciliation of a release with nothing new, a few seconds long, does not close the
-  window. A failed read fails the job, and the window stays closed; see the releases with
+  back counts as at rest. When one is busy the releases are read again 15 s later: one then waiting or with a spec not
+  yet taken skips the hour, one only at work skips it only if it was busy at the first read too, so helm-controller's
+  hourly reconciliation of a release with nothing new, well under a second, does not close the window. A failed read
+  fails the job, and the window stays closed; see the releases with
   `flux get helmreleases -n ledger-lab`.
 - **Flux's own pods are outside the memory alert**: their limits are in `infra/flux/flux-values.yaml`, not in the chart.
 
