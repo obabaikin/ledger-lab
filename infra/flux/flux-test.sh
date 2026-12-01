@@ -196,11 +196,12 @@ schedule_of() { object_of "$1" "$2" | grep -E '^  schedule:|^ +flux |^ +kubectl 
 check "the window opens at twenty past every hour by removing the pointer's pause" \
   "$(schedule_of "$window" deploy-window-open)" \
   'schedule: "20 * * * *" kubectl --namespace flux-system patch kustomization deploy --type merge \ '
-check "the window closes at twenty-two past every hour by suspending the pointer" \
+check "the window closes at twenty-two and again at twenty-four past every hour, both runs suspending the pointer" \
   "$(schedule_of "$window" deploy-window-close)" \
-  'schedule: "22 * * * *" flux suspend kustomization deploy --namespace flux-system '
+  'schedule: "22,24 * * * *" flux suspend kustomization deploy --namespace flux-system '
 
-minute_of() { object_of "$window" "$1" | sed -n 's/^  schedule: "\([0-9]*\) .*/\1/p'; }
+minute_of() { object_of "$window" "$1" | sed -n 's/^  schedule: "\([0-9]*\)[ ,].*/\1/p'; }
+last_minute_of() { object_of "$window" "$1" | sed -n 's/^  schedule: "\([0-9,]*,\)\{0,1\}\([0-9]*\) .*/\2/p'; }
 deadline_of() { object_of "$window" "$1" | sed -n 's/^  startingDeadlineSeconds: //p'; }
 life_of() { object_of "$window" "$1" | sed -n 's/^      activeDeadlineSeconds: //p'; }
 HOUR_SECONDS=3600
@@ -214,10 +215,15 @@ for job in deploy-window-open deploy-window-close; do
   latest=$((${deadline:-$HOUR_SECONDS} + ${life:-$HOUR_SECONDS}))
   if [ "$latest" -lt "$window_seconds" ]; then within=shorter; else within="$latest of $window_seconds"; fi
   check "$job, started late and retried, has ended before the window's length has passed" "$within" shorter
-  closed_seconds=$((HOUR_SECONDS - window_seconds))
+  closed_seconds=$((HOUR_SECONDS - ($(last_minute_of deploy-window-close) - $(minute_of deploy-window-open)) * 60))
   if [ "$latest" -lt "$closed_seconds" ]; then within=shorter; else within="$latest of $closed_seconds"; fi
   check "$job, started late and retried, has ended before the time the window stays closed has passed" "$within" shorter
 done
+closing_gap_seconds=$((($(last_minute_of deploy-window-close) - $(minute_of deploy-window-close)) * 60))
+latest=$(($(deadline_of deploy-window-close) + $(life_of deploy-window-close)))
+if [ "$latest" -lt "$closing_gap_seconds" ]; then within=shorter; else within="$latest of $closing_gap_seconds"; fi
+check "the first closing run, started late and retried, has ended before the second is due, which so is not skipped" \
+  "$within" shorter
 check "both jobs keep their retries within the job's life" \
   "$(grep -A1 '^      backoffLimit: 2$' "$window" | grep -c '^      activeDeadlineSeconds: [0-9]*$')" 2
 

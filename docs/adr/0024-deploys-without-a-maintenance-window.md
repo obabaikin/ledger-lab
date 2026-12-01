@@ -54,13 +54,14 @@ undone by the next run, and a commit whose chain failed is followed by the next 
 the pointer's is ready the pointer stays, so an older ready one never takes it back. The job writes nothing but the
 branch `deploy`; `main` takes pull requests only.
 
-- **The order is held by time.** A chain starts within :20-:22 (below) and is to end by :55, so the pointer writes
-  nothing within :20-:55: a run then ends with "a chain may be running" and asks nothing, and a run that reaches :20
-  while it decides does not push. Outside those minutes the site's version tells what the last chain left.
-  `ANY_MINUTE=1` lifts the minutes for the operator's run by hand.
-- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is), runs at :05
-  and :12 of every hour, two tries before the window, for a commit whose `ReadyToDeploy` finished within :20-:55 and
-  for a lost event, and the operator by hand.
+- **The order is held by time.** Flux applies the pointer only within :20-:22 (below), so a pointer is written at
+  once at any minute but :19-:22 (:19 too, as Flux reads the branch every minute). A run within those minutes waits
+  until :23 and then decides; a run that reaches them while it decides waits until :23 and pushes what it decided.
+  A pointer written while a chain runs is applied at the next window, and is decided against the version the site
+  still reports, so a service the running chain has already updated gets a release check again (Consequences).
+  `ANY_MINUTE=1` lifts the wait.
+- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is); runs at
+  :05 and :12 of every hour only for a lost event. No run by hand is part of a deploy.
 
 **A deploy starts between minute 20 and 22 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
 over 7 days on the server (167 periods) every verdict came 15.0 minutes after the period's end, median, p90 and
@@ -79,9 +80,10 @@ chain that has started is not held by it and runs to its end, which is to come b
 each release has 10 minutes to become ready, so six give at most 60; a chain with every service checked took 13 to
 19 minutes on k3d, and one still running at :55 is an alert. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
 `flux resume` waits for the reconciliation and its retry once opened a window that had closed meanwhile; closing is
-`flux suspend`. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
-60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes, so a late job never acts after the job of
-the other kind. Their
+`flux suspend`, at :22 and again at :24, so a first closing that failed or was skipped does not leave the window open
+for a pointer written from :23. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
+60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes and the 2 minutes between the closing
+runs, so a late job never acts after the job of the other kind. Their
 account may get and patch that one Kustomization, list the Kustomizations of Flux's namespace, and get and list the
 HelmReleases of the bank's namespace. This gives the hour
 a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
@@ -103,7 +105,7 @@ checked" and fails.
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
   version, the generator and control were not touched. The failure is mailed; control did not get the pointer's
-  version, so the site still reports the one before, and after :55 the pointer goes to the next ready commit, the fix.
+  version, so the site still reports the one before, and the pointer goes to the next ready commit, the fix.
 - **After a rollback the next merged pull request is the fix or a revert**: it is the newest commit and is deployed by
   itself, and the operator who moved the pointer back does not have to move it again.
 - Flux also restores a field of the chart that was changed by hand in the cluster.
@@ -147,10 +149,14 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 - **What the cluster's Secret changes is not checked**, and a changed database password restarts no pod.
 - **Drift is corrected at the release's interval of an hour**, and a field added by hand that the chart does not set
   is not removed.
-- **The order rests on the clock.** A chain that runs past :55 is not seen by the pointer, which may then write a new
-  one; it is applied at the next :20, and the alert at :55 has told the operator.
-- **A pointer moved right after :55 waits for the next :20**, up to 25 minutes, and a merge whose `ReadyToDeploy`
-  finished within :20-:55 waits for the run at :05 or :12.
+- **The order rests on the clock.** A chain that runs past :55 holds the next window closed (its releases are not at
+  rest), and the alert at :55 has told the operator.
+- **A pointer waits for the next :20**, up to an hour, and a run that starts within :19-:22 waits up to 4 minutes.
+- **A pointer written while a chain runs checks more than it changes**: the services that chain updated are checked
+  again in the next one, each check about 2 minutes longer for the chain. The check judges the whole bank's guarantee
+  over its window, so a chance spike in it (a transfer over 3 s, a `503`, a pool timeout) rolls back a service that did
+  not change, stops the chain, mails `ROLLED BACK`, and that commit is not pointed at again. Rare: about 9 transfers
+  over 3 s in 30 days outside the move. Comparing with the last pointer instead of the site's version is planned.
 - **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
 
 ## Considered
@@ -177,6 +183,10 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
   the repository's contents in the cluster, and the status, the dispatch, the token's Secret and a switch for k3d
   added flags and ways to fail; the order is held by the minutes instead (decided by the author: the fewer flags, the
   fewer errors). To revisit if the minutes hold deploys back too long.
+- **No pointer written within :20-:55**, while a chain may be running, so the site's version always told what the last
+  chain left. Built and dropped: `ReadyToDeploy` on main mostly ends within those minutes, and GitHub started the
+  scheduled runs at :05 and :12 late or not at all (2026-11-30: 01:05, 01:12, 03:05), so the pointer stood until it
+  was moved by hand.
 - **Kargo for the queue of commits.** Not measured; the queue is one CI script with tests. To revisit if that script
   starts to fail.
 - **Blue/green.** Twice the bank's memory.

@@ -4,9 +4,10 @@
 # deploy (changed.sh, against the commit that runs). The commits between are passed: the deploy goes from what runs to
 # that commit at once (ADR 0024). What runs is the pointer holding the site's version (deployed-release.sh); the site
 # that does not answer, or runs a version no pointer holds, leaves the pointer.
-# The order is held by time: Flux starts a chain within :20-:22 UTC only and the chain ends by :55, so a run within
-# :20-:55 writes nothing and asks nothing, and a run that reaches :20 while it decides does not push; ANY_MINUTE=1
-# lifts that for the operator's run by hand.
+# A pointer is never pushed within :19-:22 UTC: Flux applies the pointer within :20-:22 (infra/flux/window.sh) and
+# reads the branch every minute, so :19 counts too. A run within those minutes waits until :23 and then decides; a run
+# that reaches them while it decides waits until :23 and then pushes what it decided. Any other minute it writes at
+# once, a chain running too: Flux applies the pointer at the next window only. ANY_MINUTE=1 lifts the wait.
 # A commit the branch deploy has pointed at before is not deployed again: the pointer was moved back from it by hand,
 # or its chain failed; the next ready commit after it is the fix.
 # What a commit has to deploy and its pointer are decided by that commit's own changed.sh, module-tag.sh and release.sh:
@@ -38,25 +39,33 @@ NOTHING=3
 CHANGED=infra/ci/changed.sh
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
-# The minutes of the hour, UTC, a chain may be running in: from the window's start (infra/flux/window.sh) to its end.
-CHAIN_MINUTES_FROM=20
-CHAIN_MINUTES_TO=55
+# The minutes of the hour, UTC, in which Flux may apply a pointer: its window (infra/flux/window.sh), and the minute
+# before it, as the branch is read every minute.
+FLUX_MINUTES_FROM=19
+FLUX_MINUTES_TO=22
+WAIT_STEP_SECONDS=10
 
 if [ $# -ne 0 ] || [ -z "${SITE_URL:-}" ] || [ -z "${REPOSITORY_URL:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
   echo "usage: SITE_URL=<address> REPOSITORY_URL=<git URL> GITHUB_REPOSITORY=<owner/name> $0" >&2
   exit 2
 fi
 
-# Ends the run, writing nothing, within the minutes a chain may be running in.
-stay_while_chain_may_run() {
+within_flux_minutes() {
   minute=$(date -u +%M)
   minute=${minute#0}
-  if [ "${ANY_MINUTE:-}" != 1 ] && [ "$minute" -ge "$CHAIN_MINUTES_FROM" ] && [ "$minute" -le "$CHAIN_MINUTES_TO" ]; then
-    printf 'within :%02d-:%02d UTC a chain may be running: the pointer stays\n' "$CHAIN_MINUTES_FROM" "$CHAIN_MINUTES_TO"
-    exit 0
-  fi
+  [ "$minute" -ge "$FLUX_MINUTES_FROM" ] && [ "$minute" -le "$FLUX_MINUTES_TO" ]
 }
-stay_while_chain_may_run
+wait_out_flux_minutes() {
+  if [ "${ANY_MINUTE:-}" = 1 ] || ! within_flux_minutes; then
+    return 0
+  fi
+  printf 'within :%02d-:%02d UTC Flux may apply the pointer: waiting until :%02d\n' \
+    "$FLUX_MINUTES_FROM" "$FLUX_MINUTES_TO" "$((FLUX_MINUTES_TO + 1))"
+  while within_flux_minutes; do
+    sleep "$WAIT_STEP_SECONDS"
+  done
+}
+wait_out_flux_minutes
 
 site=$(curl -sf --max-time "$SITE_TIMEOUT_SECONDS" "$SITE_URL/api/site" | jq -er '.version | strings') || site=""
 if [ -z "$site" ]; then
@@ -174,8 +183,8 @@ for candidate in $(git rev-list --first-parent "$deployed..$main"); do
   blob=$(git hash-object -w "$release")
   tree=$(printf '100644 blob %s\t%s\n' "$blob" "$POINTER_FILE" | git mktree)
   pointer=$(git commit-tree "$tree" -p "$tip" -m "deploy $candidate")
-  # The run may have reached the window's minutes while it was deciding.
-  stay_while_chain_may_run
+  # Pushed as decided after the wait, as a pointer written while a chain runs is (ADR 0024).
+  wait_out_flux_minutes
   # Not forced: a pointer moved meanwhile, by hand or by another run, is kept and this run fails.
   git push --quiet "$REMOTE" "$pointer:refs/heads/$POINTER_BRANCH"
   echo "pointer moved from $deployed to $candidate"
