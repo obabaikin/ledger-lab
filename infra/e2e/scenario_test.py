@@ -26,24 +26,27 @@ def iso(hour, minute):
     return f"2026-11-25T{hour:02d}:{minute:02d}:00Z"
 
 
-def details(accepted=1000, journal=1000, rows=1000, unknown=0, resolved=0, breaks=None, state="RECONCILED",
-            verdict="BALANCED", notes=(), report=True, start=iso(4, 10), end=iso(4, 15)):
+def details(accepted=1000, journal=1000, rows=1000, unknown=0, resolved=0, learned=None, breaks=None,
+            state="RECONCILED", verdict="BALANCED", notes=(), report=True, start=iso(4, 10), end=iso(4, 15)):
     period = {"start": start, "end": end, "state": state, "verdict": verdict, "failure": None}
     if not report:
         return {"period": period, "report": None}
     counts = {"acknowledgedNotInStatement": 0, "failedButInStatement": 0, "notInJournal": 0, "payloadMismatch": 0,
               "statusMismatch": 0}
     counts.update(breaks or {})
+    statement = {"rows": rows, "unknownToClient": unknown}
+    if learned is not None:
+        statement["learnedByAsking"] = learned
     return {"period": period, "report": {
         "verdict": verdict, "mismatches": [], "gateway": {"accepted": accepted},
-        "client": {"acceptedByJournal": journal, "statement": {"rows": rows, "unknownToClient": unknown},
+        "client": {"acceptedByJournal": journal, "statement": statement,
                    "breaks": {name: {"count": count} for name, count in counts.items()},
                    "unknownResolved": {"accepted": resolved, "notAccepted": 13}},
         "notes": list(notes)}}
 
 
-def next_period(resolved=0):
-    return details(resolved=resolved)
+def next_period(resolved=0, learned=None):
+    return details(resolved=resolved, learned=learned)
 
 
 def pod(name, uid, service=None, terminating=False, ready=True, restarts=0):
@@ -141,6 +144,25 @@ class PeriodChecksTest(unittest.TestCase):
         self.assertFalse(self.check(current, next_period(resolved=1), index=2).ok)
         self.assertFalse(self.check(current, next_period(resolved=3), index=2).ok)
 
+    def test_a_transfer_learned_by_asking_counts_in_the_journal_and_not_as_unknown(self):
+        learned = details(accepted=1000, journal=1000, rows=1000, unknown=0, learned=1)
+        self.assertTrue(self.check(learned).ok, self.check(learned).line())
+        self.assertFalse(self.check(details(accepted=1000, journal=1000, rows=1000, unknown=1, learned=1)).ok)
+
+    def test_the_next_period_resolves_the_unknown_and_what_it_learned_by_asking(self):
+        current = details(accepted=1000, journal=997, rows=1000, unknown=3)
+        resolution = self.check(current, next_period(resolved=5, learned=2), index=2)
+        self.assertTrue(resolution.ok, resolution.line())
+        self.assertIn("unknown 3", resolution.detail)
+        self.assertIn("learned by asking in the next period 2", resolution.detail)
+        self.assertIn("resolved as accepted 5", resolution.detail)
+        self.assertFalse(self.check(current, next_period(resolved=4, learned=2), index=2).ok)
+
+    def test_a_next_period_without_learned_by_asking_counts_it_as_none(self):
+        current = details(accepted=1000, journal=997, rows=1000, unknown=3)
+        self.assertTrue(self.check(current, next_period(resolved=3), index=2).ok)
+        self.assertFalse(self.check(current, next_period(resolved=5), index=2).ok)
+
     def test_nothing_unknown_and_nothing_resolved_passes(self):
         self.assertTrue(self.check(details(), next_period(resolved=0), index=2).ok)
 
@@ -155,11 +177,12 @@ class PeriodChecksTest(unittest.TestCase):
         checks = scenario.period_checks(details(state="FAILED", report=False), next_period())
         self.assertFalse(any(check.ok for check in checks))
 
-    def test_the_totals_over_the_scenario_count_what_the_next_periods_resolved(self):
+    def test_the_totals_over_the_scenario_count_the_unknown_and_not_what_the_next_periods_resolved(self):
         first = details(accepted=1000, journal=998, rows=1000, unknown=2, resolved=5)
-        second = details(accepted=500, journal=500, rows=500, resolved=2)
-        line = scenario.totals_line([first, second], next_period(resolved=0))
-        self.assertIn("gateway accepted 1500, clients' journal 1498 + resolved as accepted 2 in 2 periods", line)
+        second = details(accepted=500, journal=500, rows=500, resolved=2, learned=1)
+        line = scenario.totals_line([first, second])
+        self.assertIn("gateway accepted 1500, clients' journal 1498 + unknown to them 2 in 2 periods", line)
+        self.assertNotIn("resolved", line)
 
 
 class WaitedPeriodsTest(unittest.TestCase):
