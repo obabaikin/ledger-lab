@@ -13,7 +13,7 @@ public record MinuteResponses(
     long total,
     @Schema(description = "Of them without a usable answer: a 5xx other than busy, no connection, or no answer in time.")
     long errors,
-    @Schema(description = "Of them refused as busy (503): an answer, the transfer was not taken.")
+    @Schema(description = "Of them refused as busy (503); not in errors.")
     long busy
 ) {
 }

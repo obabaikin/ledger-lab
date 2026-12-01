@@ -95,6 +95,7 @@ class LoadTest {
         assertThat(journal.outcomes.values().stream().filter(it -> it.bankStatus() == TransferStatus.POSTED).count()).isEqualTo(status.posted());
         assertThat(journal.outcomes.values().stream().filter(it -> it.bankStatus() == TransferStatus.REJECTED).count()).isEqualTo(status.rejected());
         assertThat(status.rejectedByReason().values().stream().mapToLong(Long::longValue).sum()).isEqualTo(status.rejected());
+        assertThat(journal.refused).hasValue(status.refused());
     }
 
     @Test

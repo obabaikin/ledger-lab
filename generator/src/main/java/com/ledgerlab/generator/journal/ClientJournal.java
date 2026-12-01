@@ -24,4 +24,7 @@ public interface ClientJournal {
         @Nullable RejectReason rejectReason,
         @Nullable Instant acceptedAt
     );
+
+    /** A transfer the gateway refused as busy at least once; does not wait, like an outcome. */
+    void refusedAsBusy();
 }

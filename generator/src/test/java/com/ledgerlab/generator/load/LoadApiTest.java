@@ -40,12 +40,12 @@ class LoadApiTest extends IntegrationTest {
 
     @Test
     void the_load_reports_the_clients_totals_since_the_bank_started() {
-        jdbcTemplate.update("UPDATE client_totals SET sent = 100, acknowledged = 60, failed = 5, unknown_accepted = 7, unknown_not_accepted = 11");
+        jdbcTemplate.update("UPDATE client_totals SET sent = 100, acknowledged = 60, failed = 5, unknown_accepted = 7, unknown_not_accepted = 11, refused = 13");
         totals.refresh();
 
         var total = http.getForObject("/internal/load", LoadStatus.class).total();
 
-        assertThat(total).isEqualTo(new ClientTotals(100, 60, 5 + 7 + 11, 100 - 60 - 23));
+        assertThat(total).isEqualTo(new ClientTotals(100, 60, 5 + 7 + 11, 100 - 60 - 23, 13));
     }
 
     @Test

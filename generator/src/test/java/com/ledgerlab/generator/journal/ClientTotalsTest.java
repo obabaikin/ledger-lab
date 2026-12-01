@@ -66,7 +66,29 @@ class ClientTotalsTest extends IntegrationTest {
         flushed();
 
         // three intents (the flush included), one taken, one given up, one without an outcome
-        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 1, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 1, 1, 0));
+    }
+
+    @Test
+    void a_transfer_refused_as_busy_adds_to_the_refused_total_which_a_restarted_generator_reads_from_the_database() throws Exception {
+        writer.refusedAsBusy();
+        writer.refusedAsBusy();
+        flushed();
+        store.rollUp();
+        writer.refusedAsBusy();
+        flushed();
+
+        var restarted = new ClientTotalsStore(jdbcClient, Clock.systemUTC(), props);
+
+        assertThat(restarted.read().refused()).isEqualTo(3);
+    }
+
+    @Test
+    void a_generator_of_the_previous_version_still_adds_its_increments_without_refused() {
+        jdbcTemplate.update("INSERT INTO client_totals_delta (sent, acknowledged, failed, unknown_accepted, unknown_not_accepted) VALUES (2, 1, 0, 0, 0)");
+        store.rollUp();
+
+        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1, 0));
     }
 
     @Test
@@ -83,7 +105,7 @@ class ClientTotalsTest extends IntegrationTest {
         }
 
         assertThat(intentRows(transfer.transferId())).isZero();
-        assertThat(store.read()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
     }
 
     @Test
@@ -99,7 +121,7 @@ class ClientTotalsTest extends IntegrationTest {
         writer.writeNow(List.of(new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null)));
         flushed();
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 0, 2));
+        assertThat(store.read()).isEqualTo(new ClientTotals(3, 1, 0, 2, 0));
     }
 
     @Test
@@ -107,11 +129,11 @@ class ClientTotalsTest extends IntegrationTest {
         var transfer = TestData.transfer();
         var sentAt = now();
         writer.intent(sentAt, transfer);
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 0, 1, 0));
 
         writer.writeNow(List.of(new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null)));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0, 0));
     }
 
     @Test
@@ -177,7 +199,7 @@ class ClientTotalsTest extends IntegrationTest {
             new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_ACCEPTED, null, null, null),
             new JournalWriter.Outcome(sentAt, transfer.transferId(), JournalOutcome.UNKNOWN_NOT_ACCEPTED, null, null, null)));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0));
+        assertThat(store.read()).isEqualTo(new ClientTotals(1, 0, 1, 0, 0));
     }
 
     @Test
@@ -192,7 +214,7 @@ class ClientTotalsTest extends IntegrationTest {
         jdbcTemplate.update("DELETE FROM client_totals");
         jdbcTemplate.update(migration.substring(migration.indexOf("INSERT INTO client_totals")));
 
-        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1));
+        assertThat(store.read()).isEqualTo(new ClientTotals(2, 1, 0, 1, 0));
         assertThat(jdbcTemplate.queryForObject("SELECT started_at FROM client_totals", Timestamp.class).toInstant()).isEqualTo(sentAt);
     }
 
@@ -204,7 +226,7 @@ class ClientTotalsTest extends IntegrationTest {
 
         fresh.refresh();
         clock.now = clock.now.plus(props.totals().readInterval().multipliedBy(ClientTotalsStore.STALE_AFTER_READS));
-        assertThat(fresh.current()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(fresh.current()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
 
         clock.now = clock.now.plusMillis(1);
         assertThat(fresh.current()).isNull();
@@ -231,7 +253,7 @@ class ClientTotalsTest extends IntegrationTest {
 
         clock.now = clock.now.plus(props.totals().readInterval());
         store.refresh();
-        assertThat(store.current()).isEqualTo(new ClientTotals(0, 0, 0, 0));
+        assertThat(store.current()).isEqualTo(new ClientTotals(0, 0, 0, 0, 0));
 
         clock.now = clock.now.plus(props.totals().readInterval().multipliedBy(ClientTotalsStore.STALE_AFTER_READS));
         store.refresh();

@@ -11,6 +11,8 @@ public record ClientTotals(
     @Schema(description = "Transfers whose client stopped trying: refused for good, or without an answer, whatever the bank said when asked later.")
     long gaveUp,
     @Schema(description = "Sent, without an outcome yet: in flight, or given up and not yet asked about.")
-    long unanswered
+    long unanswered,
+    @Schema(description = "Transfers the gateway refused as busy (503) at least once, retried or not; each counts once.")
+    long refused
 ) {
 }

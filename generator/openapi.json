@@ -56,6 +56,11 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "refused" : {
+            "description" : "Transfers the gateway refused as busy (503) at least once, retried or not; each counts once.",
+            "format" : "int64",
+            "type" : "integer"
+          },
           "sent" : {
             "description" : "Transfers the clients sent: each intent the journal stored.",
             "format" : "int64",
@@ -187,7 +192,7 @@
             "type" : "integer"
           },
           "busy" : {
-            "description" : "Of them refused as busy (503): an answer, the transfer was not taken.",
+            "description" : "Of them refused as busy (503); not in errors.",
             "format" : "int64",
             "type" : "integer"
           },

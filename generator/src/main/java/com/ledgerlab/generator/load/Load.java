@@ -428,6 +428,7 @@ public class Load implements SmartLifecycle {
     private void countRefused(Collection<Answer> answers) {
         if (answers.stream().anyMatch(it -> it.result().refusals() > 0)) {
             refused.increment();
+            journal.refusedAsBusy();
         }
     }
 
