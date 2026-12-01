@@ -1,10 +1,10 @@
 import type { BankView } from './api/client'
 import { REPOSITORY_URL } from './Diagram'
-import { count, dayAndMonth, hoursMinutes, MS_PER_SECOND, percent, utcDayAndMonth } from './format'
+import { count, dayAndMonth, hoursMinutes, MS_PER_SECOND, percent, percentDown, utcDayAndMonth } from './format'
 import type { Section } from './sections'
 import { t } from './texts'
 
-const VALUE_DIGITS = 2
+const VALUE_DIGITS = 4
 const AVAILABILITY_TARGET_DIGITS = 1
 const POSTING_TARGET_DIGITS = 0
 const BUDGET_DIGITS = 0
@@ -31,7 +31,7 @@ export const health = (used: number, missed: boolean): Health =>
 export type Level = { value: string | null; used: number | null; state: Health | null }
 
 const level = (share: number | null, used: number | null, missed: boolean): Level => ({
-  value: share === null ? null : percent(share, VALUE_DIGITS),
+  value: share === null ? null : percentDown(share, VALUE_DIGITS),
   used,
   state: used === null ? null : health(used, missed),
 })

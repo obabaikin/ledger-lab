@@ -126,11 +126,11 @@ describe('the open page', () => {
     control()
     renderAt('/')
 
-    expect(await screen.findByTestId('slo-availability-value')).toHaveTextContent('99.83 %')
+    expect(await screen.findByTestId('slo-availability-value')).toHaveTextContent('99.8300 %')
     expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowDays(30)))
     expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedRequests('1,700', '1,000'))
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.postingTitle(3))
-    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.97 %')
+    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9700 %')
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowDays(30)))
     expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent('2 %')
     expect(screen.getByTestId('posting-split')).toHaveTextContent(en.availability.postingSplit('12,000', '3,400'))
