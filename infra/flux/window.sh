@@ -67,6 +67,18 @@ FAILED_AT_REST="\$2 == \$3 && \$4 == \"False\" && !($WAITING) && \$6 != \"True\"
 # or one not waiting with a spec the controller has not taken yet or at work. A waiting release's generations differ,
 # so they are not read for it.
 BUSY="\$1 != \"\" && ($WAITING ? failed == \"\" : (\$2 != \$3 || \$6 == \"True\"))"
+# helm-controller's hourly reconciliation of a release with nothing new keeps Reconciling True for some seconds, as of
+# control at :20:04 every hour: a release busy at the first read is busy only if it still is after this pause, which
+# with the read of the periods stays within the job's life.
+RELEASES_REREAD_SECONDS=15
+READ_BUSY="read_busy() {
+                    releases=\$(kubectl --namespace $NAMESPACE get helmreleases -o jsonpath='$RELEASE_FIELDS') || {
+                      echo 'cannot read the releases of the bank: the window stays closed' >&2
+                      exit 1
+                    }
+                    failed=\$(echo \"\$releases\" | awk -F';' '$FAILED_AT_REST { print \$1 }')
+                    busy=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$BUSY { print \$1 }')
+                  }"
 OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL') || {
                     echo 'cannot read the periods from control: the window stays closed' >&2
                     exit 1
@@ -75,12 +87,15 @@ OPEN_IF_CLOSED="periods=\$(wget -q -T $PERIODS_READ_SECONDS -O - '$PERIODS_URL')
                     echo 'skipped: the last period that is over is still closing: the window stays closed this hour'
                     exit 0
                   fi
-                  releases=\$(kubectl --namespace $NAMESPACE get helmreleases -o jsonpath='$RELEASE_FIELDS') || {
-                    echo 'cannot read the releases of the bank: the window stays closed' >&2
-                    exit 1
-                  }
-                  failed=\$(echo \"\$releases\" | awk -F';' '$FAILED_AT_REST { print \$1 }')
-                  busy=\$(echo \"\$releases\" | awk -F';' -v failed=\"\$failed\" '$BUSY { print \$1 }' | head -n 1)
+                  $READ_BUSY
+                  read_busy
+                  if [ -n \"\$busy\" ]; then
+                    first=\$busy
+                    sleep $RELEASES_REREAD_SECONDS
+                    read_busy
+                    busy=\$(printf '%s\\n--\\n%s\\n' \"\$first\" \"\$busy\" |
+                      awk '\$0 == \"--\" { later = 1; next } !later { was[\$0] = 1; next } was[\$0] { print; exit }')
+                  fi
                   if [ -n \"\$busy\" ]; then
                     echo \"skipped: a release is still being installed, \$busy: the window stays closed this hour\"
                     exit 0
