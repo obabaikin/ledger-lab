@@ -26,9 +26,10 @@ back. The SLO stays 99.9 %; the budget is 0.1 % of the judged requests, rounded 
 - **A minute left out takes out all its requests**, the answered ones too, as the time to posting takes out every
   transfer of such a minute. The minutes left out are the same as before: announced maintenance, a crash from the
   page and a load above the promised rate, unless a service restarts beyond what the event explains.
-- **Expand, then contract.** The hourly sums get request counts; an hour summed up before has none and is not
-  counted, and the page says since when the requests are counted. The old minute columns stay for an older control
-  running beside the new one during a deploy, and are dropped later.
+- **Expand, then contract.** The hourly sums get request counts. An hour summed up before has none and its minutes
+  are gone; a later migration counts it from its own sums, the whole hour one way: planned if a minute of it was,
+  else outside if a minute of it was, else judged. The page says since when the requests are counted. The old minute
+  columns stay for an older control running beside the new one during a deploy, and are dropped later.
 
 ## Consequences
 
