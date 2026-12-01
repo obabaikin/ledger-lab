@@ -39,12 +39,12 @@ describe('the summary bar', () => {
 
   it('shows each level to four decimals rounded down, as its card', async () => {
     const view = bank()
-    const share = 1 - 145 / 76_353_659
+    const share = 1 - 1 / 76_000_000
     page({ ...view, slo: { ...view.slo, share }, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share }, view.posting.targets[1]!] } })
     await bar()
 
-    expect(screen.getByTestId('sum-availability')).toHaveAccessibleName(`${en.summary.availability} 99.9998 %`)
-    expect(screen.getByTestId('sum-posting-0')).toHaveAccessibleName(`${en.summary.within(3)} 99.9998 %`)
+    expect(screen.getByTestId('sum-availability')).toHaveAccessibleName(`${en.summary.availability} 99.9999 %`)
+    expect(screen.getByTestId('sum-posting-0')).toHaveAccessibleName(`${en.summary.within(3)} 99.9999 %`)
   })
 
   it('shows the pulse in yellow, with the same number as the heading from the same answer', async () => {

@@ -186,8 +186,9 @@ public class AvailabilityRepository {
     }
 
     /**
-     * The hours added up so far, and the minutes after the last of them; the window starts on the hour. An hour added up
-     * before requests were counted is left out of the requests, of the busy share too.
+     * The hours added up so far, and the minutes after the last of them; the window starts on the hour. An hour without
+     * request counts (there are none once V16 has filled them from the hour's own sums) is left out of the requests, of
+     * the busy share too.
      */
     public Counts countsSince(Instant from, Rules rules) {
         return withRules(jdbc.sql(

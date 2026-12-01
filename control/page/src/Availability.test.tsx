@@ -158,9 +158,9 @@ describe('service levels', () => {
 
   it('show posting within 3 s to four decimals rounded down too', () => {
     const view = bank()
-    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: answered(145, 76_353_659) }, view.posting.targets[1]!] } }} />)
+    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: answered(1, 76_000_000) }, view.posting.targets[1]!] } }} />)
 
-    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9998 %')
+    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9999 %')
   })
 
   it('state the targets with their own digits, not four rounded down', () => {
