@@ -198,14 +198,16 @@ Local Kubernetes, the server, invites and work on the page: [docs/guides/operati
 - **Delivery:** every push to `main` builds the images whose module changed and publishes them to GHCR, each tagged
   with a hash of what it is built from, so an unchanged service keeps its image and its pods.
 - **Deploys without a maintenance window** ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md)): Flux in
-  the cluster follows a branch that names the commit to run; nothing outside holds a key to the cluster. Once an hour CI
-  moves that pointer to the newest commit of `main` whose `ReadyToDeploy` check (its end-to-end run) passed and that has something to deploy, if
-  the last deploy is through; the commits between are passed over. Flux replaces one service at a time, platform,
+  the cluster follows a branch that names the commit to run; nothing outside holds a key to the cluster. When the
+  end-to-end run of `main` ends, CI moves that pointer to the newest commit whose `ReadyToDeploy` check passed and that
+  has something to deploy; the commits between are passed over. Flux applies it within :20-:22 of the hour and
+  replaces one service at a time, platform,
   reporting, ledger, gateway, generator, control, and only those that changed. Two minutes after a service's new pods
   are ready a check asks Prometheus: a transfer over 3 s, a `503` or a pool timeout rolls that service back, stops the
   chain and mails the operator. Verified in k3d and by the end-to-end test, and on the server since 2026-11-30: its
   first deploy through Flux replaced the ledger and control with no client error and no transfer over 3 s. Its
-  pointer was moved by hand, as the hourly run missed its minutes; the fix is under way.
+  pointer was moved by hand: the run after the end-to-end test fell in minutes it then left alone, and GitHub skipped
+  the scheduled runs; the fix is under way.
 - **Monitoring:** Prometheus scrapes the services every second, and the node, Postgres (with the statements that take
   the most time) and every container's memory every 5 s. Alertmanager mails how a deploy ended and the alerts: a
   deploy that runs late or is stalled, memory near a limit, a certificate about to expire.
