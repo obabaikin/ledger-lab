@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   url: https://github.com/obabaikin/ledger-lab
-  ref: {commit: "839f980053aa3a12230817eb77dcf72ab0df4cf5"}
+  ref: {commit: "879a8468ce1c6ee17709c10cda376d5be00b38e6"}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -35,7 +35,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: platform
-    version: "v1.3.0-20-g839f980"
+    version: "v1.3.0-29-g879a846"
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -66,9 +66,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: reporting
-    version: "v1.3.0-20-g839f980"
+    version: "v1.3.0-29-g879a846"
     services: {reporting: {tag: "a7d7e5a77ce9"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -99,9 +98,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: ledger
-    version: "v1.3.0-20-g839f980"
+    version: "v1.3.0-29-g879a846"
     services: {ledger: {tag: "fc6bd5b1e0c6"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -132,9 +130,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: gateway
-    version: "v1.3.0-20-g839f980"
+    version: "v1.3.0-29-g879a846"
     services: {gateway: {tag: "de339ce0ce03"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -165,8 +162,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: generator
-    version: "v1.3.0-20-g839f980"
-    services: {generator: {tag: "cf649dbbb8dc"}}
+    version: "v1.3.0-29-g879a846"
+    services: {generator: {tag: "313c71173030"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -198,6 +195,6 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: control
-    version: "v1.3.0-20-g839f980"
-    services: {control: {tag: "2aa4c93076ec"}}
+    version: "v1.3.0-29-g879a846"
+    services: {control: {tag: "7997aa5554a8"}}
     releaseCheck: {enabled: true}
