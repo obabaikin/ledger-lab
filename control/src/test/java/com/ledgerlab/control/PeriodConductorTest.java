@@ -270,6 +270,28 @@ class PeriodConductorTest extends BankIntegrationTest {
     }
 
     @Test
+    @DisplayName("the clients' report keeps the statement lines they learned by asking the bank, and a report stored without that count reads it as 0")
+    void the_clients_report_keeps_the_statement_lines_they_learned_by_asking_the_bank_and_a_report_stored_without_that_count_reads_it_as_0() {
+        bankStartedIn(PERIOD);
+        bankAnswersFor(PERIOD);
+
+        closeAndReconcile(PERIOD);
+
+        assertThat(clientStatementOf(PERIOD).get("learnedByAsking")).isEqualTo(2);
+
+        jdbc.sql("UPDATE periods SET report = report #- '{client,statement,learnedByAsking}' WHERE period_start = :start")
+            .param("start", Timestamp.from(PERIOD))
+            .update();
+
+        assertThat(clientStatementOf(PERIOD)).containsEntry("learnedByAsking", 0).containsEntry("rows", (int) ACCEPTED);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> clientStatementOf(Instant period) {
+        return (Map<String, Object>) ((Map<?, ?>) reportOf(period).get("client")).get("statement");
+    }
+
+    @Test
     @DisplayName("a transfer the clients were told of and the statement lacks makes the period a mismatch whose report names the transfer")
     void a_transfer_the_clients_were_told_of_and_the_statement_lacks_makes_the_period_a_mismatch_whose_report_names_the_transfer() {
         var lost = UUID.randomUUID();

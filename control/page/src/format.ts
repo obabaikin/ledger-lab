@@ -22,5 +22,15 @@ export const utcDayAndMonth = (day: string) => new Date(day).toLocaleDateString(
 
 export const percent = (share: number, digits: number) => `${(share * 100).toFixed(digits)} %`
 
+const PERCENT = 100
+/** In steps of the last digit shown: absorbs a float error such as 1 - 3234 / 60000 = 0.94609999…, yet far below one request in 76 million. */
+const FLOOR_TOLERANCE = 1e-6
+
+/** Rounded down, so a share below 1 never shows as 100 %. */
+export const percentDown = (share: number, digits: number) => {
+  const scale = PERCENT * 10 ** digits
+  return `${(Math.floor(share * scale + FLOOR_TOLERANCE) / 10 ** digits).toFixed(digits)} %`
+}
+
 /** A speed in transfers per second, without thousands separators: 1400/s. */
 export const rate = (tps: number) => String(Math.round(tps))

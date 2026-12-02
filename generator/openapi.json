@@ -335,12 +335,17 @@
             },
             "type" : "object"
           },
+          "learnedByAsking" : {
+            "description" : "Lines whose outcome the client learned by asking the bank; counted in acceptedByJournal.",
+            "format" : "int64",
+            "type" : "integer"
+          },
           "rows" : {
             "format" : "int64",
             "type" : "integer"
           },
           "unknownToClient" : {
-            "description" : "Lines whose transfer the client sent without learning the outcome, the generator's stop included.",
+            "description" : "Lines whose transfer the client sent and has no outcome for yet, the generator's stop included.",
             "format" : "int64",
             "type" : "integer"
           }

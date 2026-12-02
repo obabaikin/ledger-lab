@@ -9,7 +9,9 @@ public record StatementTotals(
     long rows,
     long amountCents,
     Map<TransferStatus, Long> byStatus,
-    @Schema(description = "Lines whose transfer the client sent without learning the outcome, the generator's stop included.")
-    long unknownToClient
+    @Schema(description = "Lines whose transfer the client sent and has no outcome for yet, the generator's stop included.")
+    long unknownToClient,
+    @Schema(description = "Lines whose outcome the client learned by asking the bank; counted in acceptedByJournal.")
+    long learnedByAsking
 ) {
 }

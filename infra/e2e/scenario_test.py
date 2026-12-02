@@ -26,24 +26,27 @@ def iso(hour, minute):
     return f"2026-11-25T{hour:02d}:{minute:02d}:00Z"
 
 
-def details(accepted=1000, journal=1000, rows=1000, unknown=0, resolved=0, breaks=None, state="RECONCILED",
-            verdict="BALANCED", notes=(), report=True, start=iso(4, 10), end=iso(4, 15)):
+def details(accepted=1000, journal=1000, rows=1000, unknown=0, resolved=0, learned=0, breaks=None,
+            state="RECONCILED", verdict="BALANCED", notes=(), report=True, start=iso(4, 10), end=iso(4, 15)):
     period = {"start": start, "end": end, "state": state, "verdict": verdict, "failure": None}
     if not report:
         return {"period": period, "report": None}
     counts = {"acknowledgedNotInStatement": 0, "failedButInStatement": 0, "notInJournal": 0, "payloadMismatch": 0,
               "statusMismatch": 0}
     counts.update(breaks or {})
+    statement = {"rows": rows, "unknownToClient": unknown}
+    if learned is not None:
+        statement["learnedByAsking"] = learned
     return {"period": period, "report": {
         "verdict": verdict, "mismatches": [], "gateway": {"accepted": accepted},
-        "client": {"acceptedByJournal": journal, "statement": {"rows": rows, "unknownToClient": unknown},
+        "client": {"acceptedByJournal": journal, "statement": statement,
                    "breaks": {name: {"count": count} for name, count in counts.items()},
                    "unknownResolved": {"accepted": resolved, "notAccepted": 13}},
         "notes": list(notes)}}
 
 
-def next_period(resolved=0):
-    return details(resolved=resolved)
+def next_period(resolved=0, learned=0):
+    return details(resolved=resolved, learned=learned)
 
 
 def pod(name, uid, service=None, terminating=False, ready=True, restarts=0):
@@ -94,12 +97,13 @@ class CrossedPeriodsTest(unittest.TestCase):
 
 class PeriodChecksTest(unittest.TestCase):
     def check(self, current, following=None, index=1):
-        return scenario.period_checks(current, following or next_period())[index]
+        return scenario.period_checks(current, following or next_period())[0][index]
 
     def test_a_balanced_period_passes_all_four(self):
-        checks = scenario.period_checks(details(), next_period())
+        checks, references = scenario.period_checks(details(), next_period())
         self.assertTrue(all(check.ok for check in checks), [check.line() for check in checks])
         self.assertEqual(len(checks), 4)
+        self.assertEqual(references, [])
         self.assertEqual(checks[0].name, "period 04:10-04:15 verdict")
         self.assertIn("gateway accepted 1000, clients' journal 1000 + unknown to them 0", checks[1].detail)
 
@@ -141,6 +145,42 @@ class PeriodChecksTest(unittest.TestCase):
         self.assertFalse(self.check(current, next_period(resolved=1), index=2).ok)
         self.assertFalse(self.check(current, next_period(resolved=3), index=2).ok)
 
+    def test_the_next_period_resolves_the_unknown_and_what_it_learned_by_asking(self):
+        current = details(accepted=1000, journal=997, rows=1000, unknown=3)
+        resolution = self.check(current, next_period(resolved=5, learned=2), index=2)
+        self.assertTrue(resolution.ok, resolution.line())
+        self.assertIn("unknown 3", resolution.detail)
+        self.assertIn("learned by asking in the next period 2", resolution.detail)
+        self.assertIn("resolved as accepted 5", resolution.detail)
+        self.assertFalse(self.check(current, next_period(resolved=4, learned=2), index=2).ok)
+
+    def test_a_period_the_base_generator_reconciled_prints_its_totals_and_resolution_for_reference_not_as_checks(self):
+        counted_twice = details(accepted=1000, journal=1000, rows=1000, unknown=1, learned=None)
+        checks, references = scenario.period_checks(counted_twice, next_period(resolved=1, learned=None))
+        self.assertEqual([check.name for check in checks],
+                         ["period 04:10-04:15 verdict", "period 04:10-04:15 reporting agrees with the books"])
+        self.assertTrue(all(check.ok for check in checks), [check.line() for check in checks])
+        self.assertEqual(len(references), 2)
+        self.assertTrue(all(scenario.BASE_GENERATOR_NOTE in line for line in references), references)
+        self.assertIn("period 04:10-04:15 clients' totals = gateway's", references[0])
+        self.assertIn("clients' journal 1000 + unknown to them 1", references[0])
+        self.assertIn("period 04:10-04:15 unknown resolved by the next period", references[1])
+
+    def test_the_resolution_against_a_next_period_the_base_generator_reconciled_is_not_judged(self):
+        current = details(accepted=1000, journal=997, rows=1000, unknown=3)
+        checks, references = scenario.period_checks(current, next_period(resolved=5, learned=None))
+        self.assertEqual([check.name for check in checks if not check.ok], [])
+        self.assertIn("period 04:10-04:15 clients' totals = gateway's", [check.name for check in checks])
+        self.assertEqual(len(references), 1)
+        self.assertIn("unknown resolved by the next period", references[0])
+        self.assertIn(scenario.BASE_GENERATOR_NOTE, references[0])
+
+    def test_a_report_with_learned_by_asking_and_a_real_mismatch_still_fails(self):
+        one_unknown_too_many = details(accepted=1000, journal=1000, rows=1000, unknown=1, learned=1)
+        self.assertFalse(self.check(one_unknown_too_many).ok)
+        current = details(accepted=1000, journal=997, rows=1000, unknown=3)
+        self.assertFalse(self.check(current, next_period(resolved=5, learned=0), index=2).ok)
+
     def test_nothing_unknown_and_nothing_resolved_passes(self):
         self.assertTrue(self.check(details(), next_period(resolved=0), index=2).ok)
 
@@ -152,14 +192,17 @@ class PeriodChecksTest(unittest.TestCase):
         self.assertTrue(self.check(details(notes=["ACCOUNTS_NOT_COMPARED"]), index=3).ok)
 
     def test_a_period_without_a_report_fails_all_four(self):
-        checks = scenario.period_checks(details(state="FAILED", report=False), next_period())
+        checks, references = scenario.period_checks(details(state="FAILED", report=False), next_period())
+        self.assertEqual(len(checks), 4)
         self.assertFalse(any(check.ok for check in checks))
+        self.assertEqual(references, [])
 
-    def test_the_totals_over_the_scenario_count_what_the_next_periods_resolved(self):
+    def test_the_totals_over_the_scenario_count_the_unknown_and_not_what_the_next_periods_resolved(self):
         first = details(accepted=1000, journal=998, rows=1000, unknown=2, resolved=5)
-        second = details(accepted=500, journal=500, rows=500, resolved=2)
-        line = scenario.totals_line([first, second], next_period(resolved=0))
-        self.assertIn("gateway accepted 1500, clients' journal 1498 + resolved as accepted 2 in 2 periods", line)
+        second = details(accepted=500, journal=500, rows=500, resolved=2, learned=1)
+        line = scenario.totals_line([first, second])
+        self.assertIn("gateway accepted 1500, clients' journal 1498 + unknown to them 2 in 2 periods", line)
+        self.assertNotIn("resolved", line)
 
 
 class WaitedPeriodsTest(unittest.TestCase):
@@ -757,6 +800,7 @@ class FakeCluster:
                           for index, name in enumerate(scenario.CHAIN)}
         self.pending = []
         self.accepted = ACCEPTED
+        self.learned = 0
         self.state = "RECONCILED"
         self.delete_fails = False
         self.also_replaced = set()
@@ -894,6 +938,7 @@ class FakeCluster:
         if path.startswith("/api/bank/periods/"):
             start = scenario.epoch(path.rsplit("/", 1)[1])
             return 200, json.dumps(details(accepted=self.accepted, journal=self.accepted, rows=self.accepted,
+                                           learned=self.learned,
                                            start=stamp(start), end=stamp(start + 300))).encode()
         return self.page_status, b"<html>"
 
@@ -997,8 +1042,10 @@ class ScenarioRunTest(unittest.TestCase):
                                   artifacts=self.temp.name, base=base, commit="HEAD")
         run = scenario.Scenario(args)
         run.k = self.cluster
-        with contextlib.redirect_stdout(io.StringIO()):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
             code = run.run()
+        self.output = output.getvalue()
         return code, run.checks
 
     def failed(self, checks):
@@ -1028,6 +1075,16 @@ class ScenarioRunTest(unittest.TestCase):
         self.assertEqual(len([name for name in names if name.startswith("deploy left every pod")]), 2)
         self.assertIn("['gateway']", self.detail(checks, "release check passed"))
         self.assertIn("['control', 'gateway']", self.detail(checks, "the deploy replaced the pods of the services it changed"))
+
+    def test_periods_the_base_generator_reconciled_print_their_totals_and_resolution_and_do_not_judge_them(self):
+        self.cluster.learned = None
+        code, checks = self.run_scenario()
+        self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
+        names = [check.name for check in checks]
+        self.assertIn("period 04:10-04:15 verdict", names)
+        self.assertFalse([name for name in names if "clients' totals" in name or "unknown resolved" in name], names)
+        references = [line for line in self.output.splitlines() if scenario.BASE_GENERATOR_NOTE in line]
+        self.assertEqual(len(references), 4, self.output)
 
     def test_the_images_come_before_the_steady_bank_and_the_pointer_takes_them_from_the_node(self):
         self.run_scenario()

@@ -62,7 +62,8 @@ final class StatementComparison implements AutoCloseable {
         SELECT count(*) AS line_count,
                coalesce(sum(s.amount_cents), 0) AS amount_cents,
                count(*) FILTER (WHERE s.status IS NULL OR s.status NOT IN (:finalStatuses)) AS not_final,
-               count(*) FILTER (WHERE j.transfer_id IS NOT NULL AND (j.outcome IS NULL OR j.outcome = :unknownAccepted)) AS unknown_to_client,
+               count(*) FILTER (WHERE j.transfer_id IS NOT NULL AND j.outcome IS NULL) AS unknown_to_client,
+               count(*) FILTER (WHERE j.outcome = :unknownAccepted) AS learned_by_asking,
                count(*) FILTER (WHERE %s) AS not_in_journal,
                count(*) FILTER (WHERE %s) AS not_taken_but_in_statement,
                count(*) FILTER (WHERE %s) AS payload_mismatch,
@@ -143,7 +144,7 @@ final class StatementComparison implements AutoCloseable {
             .params(params)
             .query((rs, row) -> new LineCounts(
                 rs.getLong("line_count"), rs.getLong("amount_cents"), rs.getLong("not_final"), rs.getLong("unknown_to_client"),
-                rs.getLong("not_in_journal"), rs.getLong("not_taken_but_in_statement"), rs.getLong("payload_mismatch"), rs.getLong("status_mismatch")))
+                rs.getLong("learned_by_asking"), rs.getLong("not_in_journal"), rs.getLong("not_taken_but_in_statement"), rs.getLong("payload_mismatch"), rs.getLong("status_mismatch")))
             .single();
         var accepted = jdbc.sql(ACCEPTED_COUNTS)
             .params(params)
@@ -161,7 +162,7 @@ final class StatementComparison implements AutoCloseable {
             breaks.none(),
             lines.notFinal() == 0,
             accepted.accepted(),
-            new StatementTotals(lines.rows(), lines.amountCents(), byStatus(), lines.unknownToClient()),
+            new StatementTotals(lines.rows(), lines.amountCents(), byStatus(), lines.unknownToClient(), lines.learnedByAsking()),
             breaks,
             unknownResolved);
     }
@@ -181,7 +182,7 @@ final class StatementComparison implements AutoCloseable {
     }
 
     private record LineCounts(
-        long rows, long amountCents, long notFinal, long unknownToClient,
+        long rows, long amountCents, long notFinal, long unknownToClient, long learnedByAsking,
         long notInJournal, long notTakenButInStatement, long payloadMismatch, long statusMismatch
     ) {
     }

@@ -29,12 +29,22 @@ describe('the summary bar', () => {
     await bar()
 
     expect(screen.getByTestId('sum-now')).toHaveAccessibleName(`${en.summary.now} ${en.summary.speed('400')}`)
-    expect(screen.getByTestId('sum-availability')).toHaveAccessibleName(`${en.summary.availability} 99.83 %`)
-    expect(screen.getByTestId('sum-posting-0')).toHaveAccessibleName(`${en.summary.within(3)} 99.97 %`)
-    expect(screen.getByTestId('sum-posting-1')).toHaveAccessibleName(`${en.summary.within(5)} 99.98 %`)
+    expect(screen.getByTestId('sum-availability')).toHaveAccessibleName(`${en.summary.availability} 99.8300 %`)
+    expect(screen.getByTestId('sum-posting-0')).toHaveAccessibleName(`${en.summary.within(3)} 99.9700 %`)
+    expect(screen.getByTestId('sum-posting-1')).toHaveAccessibleName(`${en.summary.within(5)} 99.9800 %`)
     for (const [item, card] of [['sum-availability', 'slo-availability-value'], ['sum-posting-0', 'slo-posting-0-value'], ['sum-posting-1', 'slo-posting-1-value']] as const)
       expect(dotOf(screen.getByTestId(item))).toBe(dotOf(screen.getByTestId(card)))
     expect(dotOf(screen.getByTestId('sum-posting-0'))).toBe('dot warn')
+  })
+
+  it('shows each level to four decimals rounded down, as its card', async () => {
+    const view = bank()
+    const share = 1 - 1 / 76_000_000
+    page({ ...view, slo: { ...view.slo, share }, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share }, view.posting.targets[1]!] } })
+    await bar()
+
+    expect(screen.getByTestId('sum-availability')).toHaveAccessibleName(`${en.summary.availability} 99.9999 %`)
+    expect(screen.getByTestId('sum-posting-0')).toHaveAccessibleName(`${en.summary.within(3)} 99.9999 %`)
   })
 
   it('shows the pulse in yellow, with the same number as the heading from the same answer', async () => {

@@ -546,11 +546,11 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("an hour added up before requests were counted is left out, its busy share too; since tells the first hour counted")
-    void an_hour_added_up_before_requests_were_counted_is_left_out_its_busy_share_too_since_tells_the_first_hour_counted() {
+    @DisplayName("an hour without request counts, as before V16 filled them, is left out, its busy share too; since tells the first hour counted")
+    void an_hour_without_request_counts_as_before_V16_filled_them_is_left_out_its_busy_share_too_since_tells_the_first_hour_counted() {
         var now = clock.now();
         var firstHour = now.minus(Duration.ofDays(3)).truncatedTo(ChronoUnit.HOURS);
-        hourBeforeRequestsCounted(now.minus(Duration.ofDays(10)), 1_000_000, 500_000);
+        hourWithoutRequestCounts(now.minus(Duration.ofDays(10)), 1_000_000, 500_000);
         hour(firstHour, 100_000, 10);
 
         var slo = availability.slo(now);
@@ -642,7 +642,7 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     /** As the version before added it up: minutes, not requests. */
-    private void hourBeforeRequestsCounted(Instant within, long total, long busy) {
+    private void hourWithoutRequestCounts(Instant within, long total, long busy) {
         jdbc.sql(
             """
             INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, total, errors, busy)

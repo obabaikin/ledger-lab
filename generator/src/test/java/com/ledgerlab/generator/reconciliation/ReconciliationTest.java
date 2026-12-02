@@ -257,9 +257,57 @@ class ReconciliationTest extends IntegrationTest {
         assertThat(storedOutcome(neverArrived)).isEqualTo(JournalOutcome.UNKNOWN_NOT_ACCEPTED.name());
         assertThat(report.balanced()).isTrue();
         assertThat(report.statement().rows()).isEqualTo(1);
-        assertThat(report.statement().unknownToClient()).isEqualTo(1);
         assertThat(report.acceptedByJournal()).isEqualTo(1);
+        assertThat(report.statement().unknownToClient()).isZero();
+        assertThat(report.statement().learnedByAsking()).isEqualTo(1);
+        assertThat(report.statement().rows()).isEqualTo(report.acceptedByJournal() + report.statement().unknownToClient());
         assertThat(gateway.transferQuestions.get()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("a period reconciled again after the next one counts the transfers learned since by asking as accepted, not as unknown, and still adds up")
+    void a_period_reconciled_again_after_the_next_one_counts_the_transfers_learned_since_by_asking_as_accepted_not_as_unknown_and_still_adds_up() {
+        period = lastEndedPeriod().previous();
+        at = period.start().plusSeconds(10);
+        agreed(next());
+        var withoutOutcome = intent(next());
+        gateway.accept(withoutOutcome, 1, 2, 100, TransferStatus.POSTED, null, at);
+
+        var first = report();
+        assertThat(first.statement().unknownToClient()).isEqualTo(1);
+        assertThat(first.statement().learnedByAsking()).isZero();
+        assertThat(first.acceptedByJournal()).isEqualTo(1);
+
+        assertThat(reconcile(period.next()).state()).isEqualTo(ReconciliationState.DONE);
+        var again = report();
+
+        assertThat(again.balanced()).isTrue();
+        assertThat(again.statement().rows()).isEqualTo(first.statement().rows());
+        assertThat(again.statement().unknownToClient()).isZero();
+        assertThat(again.statement().learnedByAsking()).isEqualTo(1);
+        assertThat(again.acceptedByJournal()).isEqualTo(first.acceptedByJournal() + 1);
+        assertThat(again.statement().rows()).isEqualTo(again.acceptedByJournal() + again.statement().unknownToClient());
+    }
+
+    @Test
+    @DisplayName("a transfer sent without an answer in one period and accepted in the next is resolved in the next one's report as learned by asking")
+    void a_transfer_sent_without_an_answer_in_one_period_and_accepted_in_the_next_is_resolved_in_the_next_ones_report_as_learned_by_asking() {
+        period = lastEndedPeriod().previous();
+        var transferId = intent(period.end().minusMillis(20));
+        gateway.accept(transferId, 1, 2, 100, TransferStatus.POSTED, null, period.end().plusMillis(5));
+
+        var sentIn = report();
+        assertThat(sentIn.statement().rows()).isZero();
+        assertThat(sentIn.statement().unknownToClient()).isZero();
+
+        period = period.next();
+        var acceptedIn = report();
+
+        assertThat(acceptedIn.balanced()).isTrue();
+        assertThat(acceptedIn.statement().learnedByAsking()).isEqualTo(1);
+        assertThat(acceptedIn.statement().unknownToClient()).isZero();
+        assertThat(acceptedIn.unknownResolved().accepted())
+            .isEqualTo(sentIn.statement().unknownToClient() + acceptedIn.statement().learnedByAsking());
     }
 
     @Test
@@ -285,6 +333,8 @@ class ReconciliationTest extends IntegrationTest {
 
         assertThat(report.balanced()).isTrue();
         assertThat(report.statement().unknownToClient()).isEqualTo(1);
+        assertThat(report.acceptedByJournal()).isZero();
+        assertThat(report.statement().learnedByAsking()).isZero();
         assertThat(outcomeRows(transferId)).as("unknown transfers of a period are asked about when the next one is reconciled").isZero();
     }
 

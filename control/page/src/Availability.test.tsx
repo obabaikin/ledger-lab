@@ -116,7 +116,7 @@ describe('service levels', () => {
     render(<Availability bank={{ ...view, slo }} />)
 
     const card = within(screen.getByTestId('slo-availability'))
-    expect(screen.getByTestId('slo-availability-value')).toHaveTextContent('99.95 %')
+    expect(screen.getByTestId('slo-availability-value')).toHaveTextContent('99.9520 %')
     expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowSince(dayAndMonth('2026-11-29T15:00:00Z'))))
     expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedRequests('1,200', '2,500'))
     expect(card.getByRole('meter')).toHaveAttribute('aria-valuenow', '0.48')
@@ -126,6 +126,49 @@ describe('service levels', () => {
     ])
     expect(screen.getByTestId('availability-split')).toHaveTextContent(en.availability.availabilitySplit('40,000', '7,500'))
     expect(screen.getByTestId('busy')).toHaveTextContent(en.availability.busy('0.02 %'))
+  })
+
+  const answered = (failed: number, judged: number) => 1 - failed / judged
+  const availabilityShown = (share: number) => {
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, share } }} />)
+    return screen.getByTestId('slo-availability-value')
+  }
+
+  it('show availability to four decimals rounded down: 145 failed of 76,353,659 requests is 99.9998 %', () => {
+    expect(availabilityShown(answered(145, 76_353_659))).toHaveTextContent('99.9998 %')
+  })
+
+  it('show one failed request of 76 million as 99.9999 %, never as 100.0000 %', () => {
+    expect(availabilityShown(answered(1, 76_000_000))).toHaveTextContent('99.9999 %')
+  })
+
+  it('show 100.0000 % with no failed request', () => {
+    expect(availabilityShown(answered(0, 76_000_000))).toHaveTextContent('100.0000 %')
+  })
+
+  it('show a share of 0.9999 as 99.9900 %', () => {
+    expect(availabilityShown(0.9999)).toHaveTextContent('99.9900 %')
+  })
+
+  it('show a share that is a float error below 94.61 % as 94.6100 %, not one step lower', () => {
+    expect(answered(3_234, 60_000)).toBeLessThan(0.9461)
+    expect(availabilityShown(answered(3_234, 60_000))).toHaveTextContent('94.6100 %')
+  })
+
+  it('show posting within 3 s to four decimals rounded down too', () => {
+    const view = bank()
+    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: answered(1, 76_000_000) }, view.posting.targets[1]!] } }} />)
+
+    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9999 %')
+  })
+
+  it('state the targets with their own digits, not four rounded down', () => {
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, target: 0.999 } }} />)
+
+    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowDays(30)))
+    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowDays(30)))
   })
 
   it('say availability is not measured before the first judged request, without a budget or a busy share', () => {

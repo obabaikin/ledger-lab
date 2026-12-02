@@ -1186,6 +1186,11 @@
             },
             "type" : "object"
           },
+          "learnedByAsking" : {
+            "description" : "Lines whose outcome the clients learned by asking the bank; counted in acceptedByJournal. 0 from a generator older than this count.",
+            "format" : "int64",
+            "type" : "integer"
+          },
           "rows" : {
             "format" : "int64",
             "type" : "integer"
@@ -1195,7 +1200,7 @@
             "type" : "integer"
           }
         },
-        "required" : [ "amountCents", "byStatus", "rows", "unknownToClient" ],
+        "required" : [ "amountCents", "byStatus", "learnedByAsking", "rows", "unknownToClient" ],
         "type" : "object"
       },
       "Target" : {

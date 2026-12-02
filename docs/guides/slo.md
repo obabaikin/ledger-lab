@@ -30,8 +30,9 @@ SLI: share of the judged requests that got an answer. SLO: 99.9 %.
 - Over the judged requests of 30 days the share is `(judged − failed) / judged`. Exactly 99.90 % meets the SLO.
   Without a judged request in the window the page says "not measured", not 100 %.
 - The page also shows the share of requests refused as busy.
-- The counts start with the version that counts requests: an hour summed up before it has no request counts and is
-  not counted. Until 30 days have passed, the page says since when they are counted.
+- An hour summed up before the version that counts requests is counted from its own sums, whole, by the same rules
+  as a minute: planned if a minute of it was planned, else outside if a minute of it was outside, else judged, with
+  its errors and busy refusals failed. Until 30 days of counts have passed, the page says since when they are counted.
 - Why shares of requests, not minutes: the first rule counted a minute bad when fewer than 99 % of its requests got an
   answer. A pause of 2 s made a minute bad, and the same pause across :59 and :00 made two; a budget of 43 bad minutes
   said nothing about how many clients were refused. A threshold in time also hides a partial failure: 0.5 % of

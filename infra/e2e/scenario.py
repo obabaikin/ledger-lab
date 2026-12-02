@@ -13,8 +13,11 @@ Then ledger-0 and the gateway's pod are killed: after the chain, as a release ch
 as a broken guarantee.
 Then every period the scenario crossed must be reconciled BALANCED under load (a share of the generator's steady speed
 accepted); the clients' journal and the transfers they got no answer for must count what the gateway accepted, and the
-next period's reconciliation must resolve exactly those as accepted; reporting must agree with the books, the money on
-the accounts must be what it was, and the page must answer with the commit's version.
+next period's reconciliation must resolve as accepted exactly those and the ones it learned of by asking the bank;
+reporting must agree with the books, the money on the accounts must be what it was, and the page must answer with the
+commit's version. A period reconciled by a generator without learnedByAsking (the base's, which counts a transfer
+learned by asking twice) has its totals and their resolution printed for reference, not judged, until the base has the
+field (LL038).
 
 Usage: infra/e2e/scenario.py run|steady|collect [--base <commit>] [--commit <commit, default HEAD>]
          [--mode transition|install] [--cluster ledger-lab] [--namespace ledger-lab]
@@ -113,6 +116,8 @@ FINAL_STATES = frozenset(("RECONCILED", "FAILED"))
 STATE_RECONCILED = "RECONCILED"
 VERDICT_BALANCED = "BALANCED"
 DISCREPANCY_NOTES = frozenset(("REPORTING_UNAVAILABLE", "PROJECTION_BEHIND_BOOKS"))
+LEARNED_BY_ASKING = "learnedByAsking"
+BASE_GENERATOR_NOTE = "not judged: the base generator reconciled it and counts a transfer learned by asking twice (357)"
 PERIODS_LIMIT = 100
 # The least share of the generator's steady speed a checked period must have accepted over its time inside the scenario:
 # well below the speed, as a killed gateway and the deploy take traffic away, yet a bank without load fails.
@@ -203,7 +208,13 @@ def client_numbers(details):
     statement = client.get("statement") or {}
     breaks = {name: (value or {}).get("count") for name, value in (client.get("breaks") or {}).items()}
     return ((report.get("gateway") or {}).get("accepted"), client.get("acceptedByJournal"), statement.get("rows"),
-            statement.get("unknownToClient"), breaks, (client.get("unknownResolved") or {}).get("accepted"))
+            statement.get("unknownToClient"), breaks, (client.get("unknownResolved") or {}).get("accepted"),
+            statement.get(LEARNED_BY_ASKING))
+
+
+def from_base_generator(details):
+    statement = ((details.get("report") or {}).get("client") or {}).get("statement")
+    return statement is not None and LEARNED_BY_ASKING not in statement
 
 
 def period_checks(details, following):
@@ -214,33 +225,42 @@ def period_checks(details, following):
                     f"{period.get('state')} {period.get('verdict')}"
                     + (f", mismatches {report.get('mismatches')}" if report.get("mismatches") else "")
                     + (f", failure {period.get('failure')}" if period.get("failure") else ""))
-    accepted, journal, rows, unknown, breaks, _ = client_numbers(details)
+    accepted, journal, rows, unknown, breaks, _, _ = client_numbers(details)
     broken = {name: count for name, count in breaks.items() if count != 0}
     totals_ok = (None not in (accepted, journal, unknown) and accepted == journal + unknown == rows
                  and bool(breaks) and not broken)
     totals = Check(f"{name} clients' totals = gateway's", totals_ok,
                    f"gateway accepted {accepted}, clients' journal {journal} + unknown to them {unknown}, "
                    f"statement rows {rows}, breaks {broken or ('none' if breaks else 'not reported')}")
-    resolved = client_numbers(following)[5] if following else None
-    resolution = Check(f"{name} unknown resolved by the next period", unknown is not None and resolved == unknown,
-                       f"unknown {unknown}, resolved as accepted {resolved}")
+    _, _, _, _, _, resolved, learned = client_numbers(following) if following else (None,) * 7
+    resolution = Check(f"{name} unknown resolved by the next period",
+                       None not in (unknown, resolved, learned) and resolved == unknown + learned,
+                       f"unknown {unknown} + learned by asking in the next period {learned}, "
+                       f"resolved as accepted {resolved}")
     notes = report.get("notes")
     discrepancies = sorted(DISCREPANCY_NOTES & set(notes or []))
     reporting = Check(f"{name} reporting agrees with the books", notes is not None and not discrepancies,
                       f"notes {notes}" if notes is not None else "no report")
-    return [verdict, totals, resolution, reporting]
+    checks, references = [verdict], []
+    base = from_base_generator(details)
+    resolved_by_base = base or from_base_generator(following or {})
+    for check, not_judged in ((totals, base), (resolution, resolved_by_base)):
+        if not_judged:
+            references.append(f"{check.name} ({BASE_GENERATOR_NOTE}): {check.detail}")
+        else:
+            checks.append(check)
+    return checks + [reporting], references
 
 
-def totals_line(all_details, following):
-    accepted = journal = resolved = 0
+def totals_line(all_details):
+    accepted = journal = unknown = 0
     for details in all_details:
         numbers = client_numbers(details)
         accepted += numbers[0] or 0
         journal += numbers[1] or 0
-    for details in all_details[1:] + [following]:
-        resolved += (client_numbers(details)[5] or 0) if details else 0
-    return (f"over the scenario: gateway accepted {accepted}, clients' journal {journal} + resolved as accepted "
-            f"{resolved} in {len(all_details)} periods")
+        unknown += numbers[3] or 0
+    return (f"over the scenario: gateway accepted {accepted}, clients' journal {journal} + unknown to them {unknown} "
+            f"in {len(all_details)} periods")
 
 
 def steady_tps(load):
@@ -836,9 +856,11 @@ class Scenario:
             fetched.append(self.k.get_json(f"/api/bank/periods/{iso}"))
         self.details = fetched[:-1]
         for details, following in zip(fetched, fetched[1:]):
-            self.checks += period_checks(details, following)
+            checks, references = period_checks(details, following)
+            self.checks += checks
+            self.summary += references
             self.checks.append(load_check(details, self.tps, self.started, self.ended))
-        self.summary.append(totals_line(self.details, fetched[-1]))
+        self.summary.append(totals_line(self.details))
 
     def final_checks(self):
         try:
