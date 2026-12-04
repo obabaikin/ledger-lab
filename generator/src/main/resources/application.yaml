@@ -77,7 +77,9 @@ generator:
     # partition change, and every insert queued behind it.
     unpartitioned-delete-batch: 10000
   reconciliation:
-    statement-timeout: 60s
+    # Below the datasource's socketTimeout of 90 (seconds, above): the database ends the statement before the
+    # connection gives up on it. The longest comparison took 36.5 s on the server (2026-12-03).
+    statement-timeout: 80s
     # Per hash, times Postgres's hash_mem_multiplier (2), and a comparison holds up to two: sized for Postgres's 912Mi.
     work-mem: 32MB
     example-limit: 20
