@@ -80,9 +80,10 @@ ledger:
     apply-interval: 250ms
     batch-size: 1000
   reconciliation:
-    # Per query of a period's count, below control's periods.count-timeout of 2m (control/src/main/resources/application.yaml):
-    # the database stops a count control has already given up on. Far above a usual count, against one that never ends:
-    # 4s here cut counts on the server (2026-12-03).
+    # Per query of a period's count, below control's periods.count-timeout of 2m (control/src/main/resources/application.yaml).
+    # Counts only the query: the wait for a pooled connection (Hikari's default 30 s) and the network are outside the
+    # 10 s left to control, so a count may still outlast control's wait. Far above a usual count, against one that never
+    # ends: 4s here cut counts on the server (2026-12-03).
     count-statement-timeout: 110s
     # Per query of the books, below control's services.request-timeout of 5s (control/src/main/resources/application.yaml),
     # which it reads them with.

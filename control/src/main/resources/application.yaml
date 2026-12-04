@@ -38,7 +38,8 @@ control:
     settle-delay: 10m
     # From the request: the ledger's check and the clients' reconciliation take minutes on a full period.
     check-wait: 5m
-    # Counts that do not agree yet and a check or reconciliation not there yet are asked about again after this.
+    # Counts that do not agree yet and a check or reconciliation not there yet are asked about again after this. Above
+    # twice count-timeout (2m): one instance's count, the gateway's and the ledger's in turn, ends within its lease.
     retry-wait: 5m
     # From the period's end: without a verdict by then the period fails with the reason.
     verdict-deadline: 40m
@@ -47,7 +48,7 @@ control:
     # The counts read the whole period: the gateway's took up to 5.6 s on the server (Prometheus, 2026-11-14), over
     # services.request-timeout, and a count not answered in time is made again only after retry-wait. Above the ledger's
     # ledger.reconciliation.count-statement-timeout of 110s (ledger-service/src/main/resources/application.yaml), so
-    # the ledger ends its count before this call gives up.
+    # the ledger ends its count before this call gives up. retry-wait (5m) is above twice this.
     count-timeout: 2m
   bank:
     books-interval: 1m
@@ -97,6 +98,8 @@ control:
   generator:
     base-url: http://localhost:8082
   services:
+    # Above the ledger's ledger.reconciliation.books-statement-timeout of 4s
+    # (ledger-service/src/main/resources/application.yaml).
     request-timeout: 5s
   cleanup:
     interval: 1h

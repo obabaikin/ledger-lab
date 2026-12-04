@@ -56,6 +56,6 @@ on kept running in the database, so up to 7 copies of the slow query ran at once
   (15.7 ms against 9.2 ms on the run above).
 - The lookup is linear in the run's transfers. Runs today are at most about 30,000 transfers
   (1,000 TPS for 30 s); runs of hundreds of thousands would need this decision revisited.
-- A count's queries together may outlast control's 2 min wait, each under 110 s (a database
-  slow across the board); control then gives up and asks again later. That case is not covered
-  on purpose (updated 2026-12-04; before, five queries just under 4 s against a 5 s call).
+- A count may outlast control's 2 min wait, its query under 110 s plus the wait for a pooled
+  connection; control then gives up and asks again later. That case is not covered on purpose
+  (updated 2026-12-04; before, five queries just under 4 s against a 5 s call).
