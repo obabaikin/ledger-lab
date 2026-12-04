@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   url: https://github.com/obabaikin/ledger-lab
-  ref: {commit: "879a8468ce1c6ee17709c10cda376d5be00b38e6"}
+  ref: {commit: "f6303ae2a8ee0033614c86e528219d6db84068bb"}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -35,7 +35,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: platform
-    version: "v1.3.0-29-g879a846"
+    version: "v1.3.0-32-gf6303ae"
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -66,7 +66,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: reporting
-    version: "v1.3.0-29-g879a846"
+    version: "v1.3.0-32-gf6303ae"
     services: {reporting: {tag: "a7d7e5a77ce9"}}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -98,8 +98,9 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: ledger
-    version: "v1.3.0-29-g879a846"
-    services: {ledger: {tag: "fc6bd5b1e0c6"}}
+    version: "v1.3.0-32-gf6303ae"
+    services: {ledger: {tag: "506e4242184f"}}
+    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -130,7 +131,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: gateway
-    version: "v1.3.0-29-g879a846"
+    version: "v1.3.0-32-gf6303ae"
     services: {gateway: {tag: "de339ce0ce03"}}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -162,8 +163,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: generator
-    version: "v1.3.0-29-g879a846"
-    services: {generator: {tag: "313c71173030"}}
+    version: "v1.3.0-32-gf6303ae"
+    services: {generator: {tag: "21af7cb82362"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -195,6 +196,6 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: control
-    version: "v1.3.0-29-g879a846"
-    services: {control: {tag: "7997aa5554a8"}}
+    version: "v1.3.0-32-gf6303ae"
+    services: {control: {tag: "76b1b4ac130f"}}
     releaseCheck: {enabled: true}
