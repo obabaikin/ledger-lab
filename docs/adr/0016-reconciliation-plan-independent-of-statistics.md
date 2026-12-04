@@ -32,9 +32,11 @@ on kept running in the database, so up to 7 copies of the slow query ran at once
   growing with accounts times rows.
 - The checks themselves do not change. The other reconciliation queries read one table each and
   stay linear under any estimate.
-- Each reconciliation query gets `SET LOCAL statement_timeout` (4 s, below control's 5 s call
-  timeout), so the database stops a query nobody waits for. `SET LOCAL` ends with the
-  reconciliation's transaction and never reaches the pooled connection.
+- Each reconciliation query gets `SET LOCAL statement_timeout`, so the database stops a query
+  nobody waits for. `SET LOCAL` ends with the reconciliation's transaction and never reaches the
+  pooled connection. Updated 2026-12-04: the limit is per endpoint. A period's count gets 110 s,
+  below control's 2 min wait for a count; a fixed 4 s cut the counts of a busy hour on the server,
+  and the period failed for want of them. The books get 4 s, below control's 5 s call timeout.
 - A query cancelled at that timeout answers `503 {"error": "database statement timeout"}`;
   other database errors stay 500. Control already treats any non-2xx as "retry on the next tick".
 
@@ -54,5 +56,6 @@ on kept running in the database, so up to 7 copies of the slow query ran at once
   (15.7 ms against 9.2 ms on the run above).
 - The lookup is linear in the run's transfers. Runs today are at most about 30,000 transfers
   (1,000 TPS for 30 s); runs of hundreds of thousands would need this decision revisited.
-- Five queries each just under 4 s (a database slow across the board) still exceed control's
-  call timeout. That case is not covered on purpose.
+- A count's queries together may outlast control's 2 min wait, each under 110 s (a database
+  slow across the board); control then gives up and asks again later. That case is not covered
+  on purpose (updated 2026-12-04; before, five queries just under 4 s against a 5 s call).

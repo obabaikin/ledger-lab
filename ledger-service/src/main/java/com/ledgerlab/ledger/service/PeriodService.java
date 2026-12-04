@@ -51,7 +51,7 @@ public class PeriodService {
     @Transactional(readOnly = true)
     public PeriodReconciliation reconciliation(Instant periodStart) {
         var period = endedPeriod(periodStart);
-        periods.limitStatements(reconciliation.statementTimeout());
+        periods.limitStatements(reconciliation.countStatementTimeout());
         var counts = periods.countTransfers(period);
         return new PeriodReconciliation(
             period.start(),
@@ -68,7 +68,7 @@ public class PeriodService {
 
     @Transactional(readOnly = true)
     public Books books() {
-        periods.limitStatements(reconciliation.statementTimeout());
+        periods.limitStatements(reconciliation.booksStatementTimeout());
         return accounts.books();
     }
 }

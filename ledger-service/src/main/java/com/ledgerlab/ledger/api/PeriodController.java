@@ -3,7 +3,6 @@ package com.ledgerlab.ledger.api;
 import com.ledgerlab.ledger.domain.Books;
 import com.ledgerlab.ledger.domain.PeriodCheckState;
 import com.ledgerlab.ledger.domain.PeriodReconciliation;
-import com.ledgerlab.ledger.persistence.ReconciliationProperties;
 import com.ledgerlab.ledger.service.PeriodCheckStarter;
 import com.ledgerlab.ledger.service.PeriodService;
 import com.ledgerlab.ledger.service.UnknownPeriodException;
@@ -35,12 +34,10 @@ public class PeriodController {
 
     private final PeriodService periods;
     private final PeriodCheckStarter checks;
-    private final ReconciliationProperties reconciliation;
 
-    public PeriodController(PeriodService periods, PeriodCheckStarter checks, ReconciliationProperties reconciliation) {
+    public PeriodController(PeriodService periods, PeriodCheckStarter checks) {
         this.periods = periods;
         this.checks = checks;
-        this.reconciliation = reconciliation;
     }
 
     @Operation(summary = "Transfers of an ended period by outcome, and its check once made")
@@ -86,7 +83,7 @@ public class PeriodController {
     @ExceptionHandler(QueryTimeoutException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     public ApiError statementTimeout(QueryTimeoutException e) {
-        log.warn("A reconciliation query hit the database statement timeout ({} ms)", reconciliation.statementTimeout().toMillis(), e);
+        log.warn("A reconciliation query hit the database statement timeout", e);
         return new ApiError(STATEMENT_TIMEOUT);
     }
 }
