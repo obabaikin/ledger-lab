@@ -191,7 +191,7 @@ Local Kubernetes, the server, invites and work on the page: [docs/guides/operati
   size of the server, and on the server's single-node k3s. The ledger runs two instances and the gateway one;
   a deploy replaces the gateway without downtime ([ADR 0020](docs/adr/0020-gateway-deploys-without-downtime.md)).
   A crashed pod restarts within a second. Every pod of the chart has a memory limit; the bank, the load generator,
-  monitoring, k3s and the OS fit in the server's 12 GB together, except for about 0.3 GB of limits, not of use, while
+  monitoring, k3s and the OS fit in the server's 12 GB together, except for about 0.7 GB of limits, not of use, while
   the gateway is replaced, which two alerts watch.
 - **Server:** one VPS (6 vCPU, 12 GB), ordered by hand. Terraform manages only its firewall and the
   DNS record, so no configuration can buy a server.

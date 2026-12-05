@@ -101,6 +101,11 @@ checked" and fails.
   60 s after it, and a load raised above 1300 transfers per second until 30 s after its end. Such a check passes as
   "not checked". One difference: the service levels judge such a load after all if an instance restarted during it;
   the check does not look at restarts, since a rollout restarts instances itself.
+- A start of Postgres inside the window, as the Postgres exporter's start time shows it, also passes as "not checked
+  (database restarted)" (added 2026-12-05): a chart change that restarts Postgres in the `platform` release left the
+  next release's check, reporting's, counting the database's outage (`>3s 26, pool timeouts 11`), and the chain
+  stopped. No answer about the start time judges the service as before and says so on the line, so an exporter that is
+  down or a collector just turned on never stops a release by itself; it only loses the exemption.
 - A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
@@ -130,7 +135,8 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 
 - **The memory limits exceed the server while the gateway is replaced.** With the second gateway pod the limits of
   all pods, plus k3s and containerd as measured, come to about 0.3 GB above the node's memory, before the OS's own
-  processes ([the sum](../guides/operations.md#memory)). Limits are ceilings, not use, so this is watched instead of
+  processes; on 2026-12-05 this rose to about 0.7 GB when Postgres got 384 MiB more for its files' cache
+  ([the sum](../guides/operations.md#memory)). Limits are ceilings, not use, so this is watched instead of
   fixed: the alerts on the node's available memory and on a container near its limit. The first such alert or a kill
   by the kernel means finding the memory or a larger server.
 - **The check counts refusals, not every lost answer.** A request the client could not connect or got no answer to

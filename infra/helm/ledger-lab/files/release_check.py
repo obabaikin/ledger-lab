@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The release check after a service's upgrade: did the guarantee hold while the new version rolled out and settled
-under load. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos or of a load above
-the promised one) or 1 (broken, or not checked)."""
+under load. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos, of a load above
+the promised one or of a restart of the database) or 1 (broken, or not checked)."""
 
 import json
 import math
@@ -45,9 +45,17 @@ CHAOS_SERIES = 'control_chaos_events_total{job="control"}'
 # ones its availability is judged by.
 LOAD_SERIES = 'control_load_above_promise{job="control"}'
 
+# The postgres exporter's start time of the database (its postmaster collector). Unlike the series above, an empty
+# answer is read as no restart seen, and the release is judged: the exporter is no service of the bank, and its being
+# down or its collector new must not stop a release; without the exemption a restart can only fail a release, never
+# pass one.
+DATABASE_START_SERIES = 'pg_postmaster_start_time_seconds{job="postgres-exporter"}'
+
 LABEL_CHAOS = "not checked (chaos)"
 LABEL_LOAD = "not checked (load)"
+LABEL_DATABASE_RESTARTED = "not checked (database restarted)"
 LABEL_NOT_CHECKED = "not checked"
+NOTE_DATABASE_START_UNKNOWN = "the database's start time is not scraped"
 
 
 def chaos_query(seconds):
@@ -63,6 +71,10 @@ def load_known_query(seconds):
     return f"sum(sum_over_time({LOAD_SERIES}[{seconds}s]))"
 
 
+def database_start_query(seconds):
+    return f"max(max_over_time({DATABASE_START_SERIES}[{seconds}s]))"
+
+
 class NotChecked(Exception):
     pass
 
@@ -72,8 +84,9 @@ def http_fetch(url):
         return response.read()
 
 
-def query_value(fetch, prometheus_url, promql, at):
-    """The single number a sum() query returns, or NotChecked naming why there is none."""
+def query_value(fetch, prometheus_url, promql, at, empty_is_none=False):
+    """The single number a sum() query returns, or NotChecked naming why there is none; None for an empty answer when
+    empty_is_none."""
     params = urllib.parse.urlencode({"query": promql, "time": f"{at:.3f}"})
     try:
         raw = fetch(f"{prometheus_url.rstrip('/')}{QUERY_PATH}?{params}")
@@ -92,6 +105,8 @@ def query_value(fetch, prometheus_url, promql, at):
     result = (body.get("data") or {}).get("result")
     if not isinstance(result, list):
         raise NotChecked(f"malformed answer for {promql}")
+    if not result and empty_is_none:
+        return None
     if len(result) != 1:
         raise NotChecked(f"{len(result)} series for {promql}")
     try:
@@ -138,6 +153,10 @@ def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
         if query_value(fetch, prometheus_url, load_query(window), at) > 0:
             return (f"{service}: {LABEL_LOAD}: a load above the promised one was raised from the page in the last"
                     f" {window} s"), EXIT_KEPT
+        database_start = query_value(fetch, prometheus_url, database_start_query(window), at, empty_is_none=True)
+        if database_start is not None and at - database_start <= window:
+            return (f"{service}: {LABEL_DATABASE_RESTARTED}: postgres started {max(0, round(at - database_start))} s"
+                    f" ago, in the last {window} s"), EXIT_KEPT
         query_value(fetch, prometheus_url, load_known_query(window), at)
         broken = []
         for name, template, allowed in GUARANTEES:
@@ -146,9 +165,10 @@ def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
                 broken.append(f"{name} {count}")
     except NotChecked as e:
         return f"{service}: {LABEL_NOT_CHECKED}: {e}", EXIT_FAILED
+    note = f"; {NOTE_DATABASE_START_UNKNOWN}" if database_start is None else ""
     if broken:
-        return f"{service}: guarantee broken in the last {window} s: {', '.join(broken)}", EXIT_FAILED
-    return f"{service}: guarantee kept in the last {window} s", EXIT_KEPT
+        return f"{service}: guarantee broken in the last {window} s: {', '.join(broken)}{note}", EXIT_FAILED
+    return f"{service}: guarantee kept in the last {window} s{note}", EXIT_KEPT
 
 
 def main():
