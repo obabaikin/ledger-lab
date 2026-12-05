@@ -41,6 +41,7 @@ spec:
     metadata:
       labels: {{- include "ledger-lab.labels" (dict "name" "postgres") | nindent 8 }}
     spec:
+      terminationGracePeriodSeconds: {{ .Values.postgres.terminationGraceSeconds }}
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
@@ -59,6 +60,10 @@ spec:
               value: /var/lib/postgresql/data/pgdata
           ports:
             - containerPort: 5432
+          lifecycle:
+            preStop:
+              exec:
+                command: ["psql", "-U", "admin", "-d", "ledgerlab", "-c", "CHECKPOINT"]
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", "admin", "-d", "ledgerlab"]
