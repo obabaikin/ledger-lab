@@ -52,6 +52,9 @@ kubectl -n flux-system patch kustomization deploy --type merge -p '{"spec":{"sus
 kubectl -n flux-system patch cronjob deploy-window-open -p '{"spec":{"suspend":true}}'
 ```
 
+**Open the window by hand** (only within :20-:22; the job at :22 pauses it again):
+`kubectl -n flux-system patch kustomization deploy --type merge -p '{"spec":{"suspend":false}}'`.
+
 **When a deploy stops** (`ROLLED BACK`: move the pointer forward or back; `NEEDS A HAND NOW`: retry, never
 `helm rollback`):
 
@@ -59,7 +62,12 @@ kubectl -n flux-system patch cronjob deploy-window-open -p '{"spec":{"suspend":t
 kubectl -n ledger-lab logs job/release-check-<release>   # why the check failed
 at=$(date +%s); kubectl -n ledger-lab annotate --overwrite helmrelease <service> \
   reconcile.fluxcd.io/requestedAt=$at reconcile.fluxcd.io/forceAt=$at   # retry a stalled release
+kubectl -n flux-system logs job/<deploy-window-open-...>   # DeployWindowJobFailed: the window stayed closed
 ```
+
+Other mails: `ROLLBACK FAILED` (act as for `NEEDS A HAND NOW`), `DeployMetricMissing`/`DeployStateMissing` (Flux's
+metrics or kube-state-metrics are gone: deploys are not watched). The Secret `ledger-lab-values` holds the server's
+values with passwords; `flux-values.sh` refuses `change-me` or a missing `db-passwords`.
 
 **In k3d:** `infra/k3d/flux.sh [<commit>] [<values file>...]`; end-to-end: `infra/e2e/scenario.py run --base <commit>`.
 

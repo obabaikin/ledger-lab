@@ -77,7 +77,7 @@ Alertmanager and kube-state-metrics 64 MiB each; the generator went from 1280 to
 - **The check counts refusals, not every lost answer**: on k3d failed connections came only with node restarts or
   test crashes. Revisit on the server.
 - **The platform's check does not judge its restart**: replacing Kafka or Postgres still stops the bank for seconds
-  (error budget); a chart change makes the chain about 2 minutes longer.
+  (error budget, decided 2026-11-30); a chart change makes the chain about 2 minutes longer.
 - `increase()` misses a refusal before a new pod's first scrape; a new metric must ship a commit before the check reads
   it; the load gauge has no samples while control restarts.
 - Secret changes are not checked; drift is corrected hourly; a hand-added field the chart does not set stays.
@@ -105,8 +105,8 @@ Alertmanager and kube-state-metrics 64 MiB each; the generator went from 1280 to
 - **GitHub as Flux's source in the end-to-end test**: a PR's merge commit is on no branch, so a bare repository is
   served via `git http-backend` (`infra/k3d/git-http.py`). Revisit if Flux reads a local repository or `git://`.
 - **Delaying the failure mail instead of kube-state-metrics**: cannot tell stalled from slow.
-- **Kafka's CLI to leave static membership**: Kafka 4.2.1 has none; a one-off class does it
-  ([operations](../guides/operations.md#moving-the-server-to-flux)).
+- **Kafka's CLI to leave static membership**: Kafka 4.2.1 has none; a one-off class did it
+  (see the git history of [operations](../guides/operations.md#moving-the-server-to-flux)).
 
 ## Consequences
 
