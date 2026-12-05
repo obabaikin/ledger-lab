@@ -1493,7 +1493,6 @@ class ClusterTest(unittest.TestCase):
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "e2e.yml"
 MINUTE = 60
-# After the waits have ended: the report, the cluster's state collected by the scenario and by the workflow, its upload.
 REPORT_MINUTES = 5
 
 

@@ -1,27 +1,16 @@
 #!/bin/sh
-# Checks move-pointer.sh on a scratch repository and its clone, with a curl that answers as the site, a gh that answers
-# as GitHub's list of e2e runs and a run's jobs, and a date and a sleep that answer for the clock: a run within :19-:22
-# UTC, or one that reaches them while it decides, pushes only at :23, unless ANY_MINUTE=1; the commit that runs is the pointer holding the site's version, and
-# a site that does not answer or runs a version no pointer holds leaves the pointer; the pointer goes to the newest
-# commit of main after the one that runs whose job ReadyToDeploy of its last e2e run passed and that has something to
-# deploy against it, passing newer commits whose ReadyToDeploy has not passed, has not finished or is missing, a merge
-# counting as one commit; a commit the pointer was at before is not pointed at again; a commit's pointer is written by
-# that commit's own scripts and names the server's values file after the chart's, and a commit that changes that file
-# alone gets a pointer that checks the platform and every service; and the workflow starts the script when
-# ReadyToDeploy finished on
-# main, twice an hour before the window and by hand, and gives it time for the wait.
+# Checks move-pointer.sh on a scratch repository and its clone, with stub curl (the site), gh (GitHub's e2e runs),
+# date and sleep (the clock).
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/move-pointer.sh"
 RELEASE="$HERE/../flux/release.sh"
 WORKFLOW="$HERE/../../.github/workflows/deploy-pointer.yml"
-# The scripts a commit decides its own pointer with.
 OWN_SCRIPTS="infra/ci/changed.sh infra/ci/module-tag.sh infra/flux/release.sh"
 URL=http://git.example.invalid/ledger-lab.git
 SERVER_VALUES=infra/server/values.yaml
 SITE=http://site.example.invalid
-# A minute the pointer may move in, for the checks that are not about the minute.
 FREE_MINUTE=5
 failures=0
 work=$(mktemp -d)
@@ -48,7 +37,7 @@ echo "curl $*" >>"$CALLS"
 [ -n "${SITE_ANSWER:-}" ] || exit 22
 printf '%s' "$SITE_ANSWER"
 EOF
-# The minute of the hour is MINUTE's, or the one in MINUTE_FILE once it is written; any other date is the system's.
+# MINUTE, or MINUTE_FILE once written, sets the minute.
 cat >"$tools/date" <<EOF
 #!/bin/sh
 if [ "\$*" = "-u +%M" ]; then
@@ -57,8 +46,7 @@ else
   exec $(command -v date) "\$@"
 fi
 EOF
-# Answers with the runs written for the commit asked about, or the jobs written for the run asked about; MEANWHILE is
-# what happens while the script asks.
+# MEANWHILE runs while the script asks.
 cat >"$tools/gh" <<'EOF'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
@@ -80,7 +68,6 @@ else
   echo '{"total_count": 0, "workflow_runs": []}'
 fi
 EOF
-# Each sleep moves the minute in MINUTE_FILE one on.
 cat >"$tools/sleep" <<'EOF'
 #!/bin/sh
 echo "sleep $*" >>"$CALLS"
@@ -91,14 +78,10 @@ fi
 EOF
 chmod +x "$tools/curl" "$tools/gh" "$tools/date" "$tools/sleep"
 
-# The site runs the version of the deploy branch's tip: its chain is through.
 chain_done() { site_version=$(git show refs/heads/deploy:release.yaml | sed -n 's/^    version: "\(.*\)"$/\1/p' | head -n 1); }
 site_version=none
 
-# The e2e runs of a commit, as GitHub lists them, in the order given, and the jobs of each:
-# e2e_runs <commit> <ReadyToDeploy>@<started>[@<created>] ...; a run that was not rerun was created when it started.
-# <ReadyToDeploy> is the job's conclusion, the run's too; running: the run and the job are in progress; no-job: a run
-# that passed, from before the job. The id of the last run given is left in $last_run.
+# e2e_runs <commit> <ReadyToDeploy>@<started>[@<created>] ...; running and no-job are states too. Sets $last_run.
 run_ids=0
 e2e_runs() {
   commit="$1"
@@ -144,7 +127,7 @@ commit_change() {
   git commit -q -m "$*"
   git rev-parse HEAD
 }
-# A pointer made by hand, as the first one is: point <commit> [<the pointer deployed in full>].
+# point <commit> [<the pointer deployed in full>]
 point() {
   PREVIOUS_RELEASE="${2:-}" "$RELEASE" "$1" "$URL" "$SERVER_VALUES" >"$work/pointed.yaml"
   blob=$(git hash-object -w "$work/pointed.yaml")
@@ -154,9 +137,7 @@ point() {
 }
 tip() { git rev-parse --verify --quiet refs/heads/deploy || echo none; }
 pointed() { git show refs/heads/deploy:release.yaml | sed -n 's/^  ref: {commit: "\(.*\)"}$/\1/p'; }
-# Runs the script in the clone at a minute it may move in, the site answering with $site_version; the arguments are the
-# environment of the run. Leaves the exit code in $status and the output in $work/output. An ANY_MINUTE of the caller's
-# does not reach it.
+# Leaves $status and $work/output; the caller's ANY_MINUTE does not reach it.
 move() {
   status=0
   : >"$calls"
@@ -177,14 +158,13 @@ done
 base=$(commit_change reporting/build.gradle.kts ledger-service/build.gradle.kts gateway/build.gradle.kts \
   generator/build.gradle.kts control/build.gradle.kts infra/helm/ledger-lab/values.yaml "$SERVER_VALUES")
 git clone -q "$bank" "$clone"
-# The minute a push reaches the repository at, the one in MINUTE_FILE, or "-" without it.
 pushed_at="$work/pushed-at"
 cat >.git/hooks/pre-receive <<EOF
 #!/bin/sh
 if [ -n "\${MINUTE_FILE:-}" ] && [ -f "\$MINUTE_FILE" ]; then cat "\$MINUTE_FILE"; else echo -; fi >"$pushed_at"
 EOF
 chmod +x .git/hooks/pre-receive
-# After the clone: the script has to bring the tags itself, the versions are counted from them.
+# The script has to bring the tags itself.
 git tag v1.0.0 "$base"
 docs=$(commit_change README.md)
 gateway=$(commit_change gateway/First.java)
@@ -209,9 +189,7 @@ stays "a site that does not answer leaves the pointer where it is"
 move SITE_ANSWER='{"turnstileSiteKey": null}'
 stays "a site that answers without a version leaves the pointer where it is"
 check "the site is asked for its version at /api/site" "$(grep -c "^curl .* $SITE/api/site\$" "$calls")" 1
-# Runs the script with the clock at the minute given, the arguments after it its environment; leaves in $result its exit
-# code, the commit pointed at, the minute the push reached the repository at and the number of sleeps; puts the pointer
-# back.
+# Leaves "<exit> <commit pointed at> <push minute> <sleeps>" in $result and puts the pointer back.
 move_at() {
   minute="$1"
   shift
@@ -248,7 +226,7 @@ check "an answer GitHub does not give fails the run and leaves the pointer" \
 move
 check "once the site runs the pointer's version, the pointer moves" "$status $(pointed)" "0 $gateway"
 git update-ref refs/heads/deploy "$before"
-# A merge commit's message, as GitHub returns it: its line breaks are \n inside the JSON strings.
+# GitHub returns line breaks as \n inside the JSON strings.
 message='"Merge pull request #1 from owner/branch\n\nFirst line\\\\n of the body\\c"'
 printf '%s\n' "{\"total_count\": 1, \"workflow_runs\": [{\"id\": 900, \"status\": \"completed\",
   \"conclusion\": \"success\", \"run_started_at\": \"2026-11-26T10:00:00Z\",
@@ -408,8 +386,7 @@ check "a merge whose ReadyToDeploy passed gets the pointer" "$status $(pointed)"
 git show refs/heads/deploy:release.yaml >"$work/merge.yaml"
 chain_done
 
-# This commit's module-tag.sh and release.sh differ from the ones the run is started from, and the commit after it
-# changes them again.
+# This commit's scripts differ from the running ones, and the next commit changes them again.
 sed -i 's/^TAG_LENGTH=12$/TAG_LENGTH=10/' infra/ci/module-tag.sh
 sed -i 's/^RELEASE_TIMEOUT=10m$/RELEASE_TIMEOUT=11m/' infra/flux/release.sh
 git add -A

@@ -1,13 +1,6 @@
 #!/bin/sh
-# Checks the server's deploy scripts without a cluster, on a scratch server.env of placeholders and a kubectl that
-# answers as the cluster. flux-values.sh: the Secret holds the cluster's passwords from db-passwords, a new one for a
-# role missing there, the keys, operator, host and image repository, but not the load profile of
-# infra/server/values.yaml, no image tag and no version; Alertmanager mails the deploys to DEPLOY_MAIL_TO from the
-# domain through Mailjet; each of the six components renders with infra/server/values.yaml and the Secret, as Flux
-# gives them; a missing setting, a missing db-passwords, a kubectl that fails and a placeholder password are refused,
-# and a second run gives the same Secret. deploy.sh, with a helm that answers as the cluster too: it refuses a cluster
-# whose bank Flux deploys, or one it cannot ask, before any helm, passes a cluster without Flux's resource types, and
-# gives Alertmanager the same mail.
+# Checks flux-values.sh and deploy.sh without a cluster, on a scratch server.env of placeholders and stub
+# kubectl and helm that answer as the cluster.
 # Needs helm and python3.
 set -eu
 
@@ -22,7 +15,6 @@ MAIL_TO=deploy@example.invalid
 OPERATOR_MAIL=operator@example.invalid
 MAILJET_SMTP=in-v3.mailjet.com:587
 REAL_HELM=$(command -v helm)
-# Only the scratch server.env sets them.
 unset SERVER DOMAIN TURNSTILE_SITE_KEY TURNSTILE_SECRET MAILJET_API_KEY MAILJET_API_SECRET OPERATOR_NAME \
   OPERATOR_ADDRESS OPERATOR_EMAIL DEPLOY_MAIL_TO NAMESPACE
 failures=0
@@ -55,7 +47,6 @@ write_config() {
   done
 }
 
-# A YAML file as JSON, read by helm as values.
 mkdir -p "$work/json/templates"
 printf 'apiVersion: v2\nname: json\nversion: 0.1.0\n' >"$work/json/Chart.yaml"
 echo '{{ toJson .Values }}' >"$work/json/templates/json.yaml"
@@ -78,8 +69,7 @@ else:
 ' "$2"
 }
 
-# A cluster of stubs. FLUX says what it answers about HelmReleases; CLUSTER_DB_PASSWORDS names the file of its db-passwords as
-# kubectl prints it, or is absent or unreachable.
+# FLUX: the answer about HelmReleases; CLUSTER_DB_PASSWORDS: its db-passwords file, or absent or unreachable.
 tools="$work/tools"
 calls="$work/calls"
 mkdir -p "$tools"
@@ -137,7 +127,7 @@ EOF
 chmod +x "$tools"/*
 touch "$work/kubeconfig"
 
-# db-passwords as kubectl prints it: db_passwords <file> <role>=<password> ...
+# db_passwords <file> <role>=<password> ...
 db_passwords() {
   file="$1"
   shift
@@ -152,7 +142,6 @@ cluster_pairs=""
 for role in $roles; do cluster_pairs="$cluster_pairs $role=cluster-$role-password"; done
 # shellcheck disable=SC2046,SC2086
 db_passwords "$work/db-passwords.json" $cluster_pairs
-# Runs flux-values.sh against the stub kubectl and the real helm; the rest of the line is the environment of the run.
 kube_tools="$work/kube-tools"
 mkdir -p "$kube_tools"
 ln -s "$tools/kubectl" "$kube_tools/kubectl"
@@ -163,7 +152,7 @@ flux_values() {
 
 config="$work/config"
 write_config "$config"
-# The laptop's passwords file, which deploy.sh reads and flux-values.sh does not.
+# deploy.sh reads it, flux-values.sh does not.
 printf 'passwords:\n  ledger: laptop-ledger-password\n' >"$config/values-server.yaml"
 export CONFIG_DIR="$config"
 secret="$work/secret.yaml"

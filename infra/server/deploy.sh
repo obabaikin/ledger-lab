@@ -1,8 +1,7 @@
 #!/bin/sh
 # Deploys a release's images from GHCR to the server through the SSH tunnel: cert-manager, then the chart.
-# Usage: infra/server/deploy.sh <release tag> [--contract] [helm args]. Without --contract the release changes logic only
-# and deploys at any time; with it the release changes a contract between services and deploys only within a declared
-# maintenance window (infra/server/maintenance.sh).
+# Usage: infra/server/deploy.sh <release tag> [--contract] [helm args]. --contract (a change between services)
+# deploys only within a declared maintenance window (infra/server/maintenance.sh).
 # The first deploy on a new domain: add --set ingress.tls.issuer=letsencrypt-staging, then deploy again without it.
 set -eu
 
@@ -25,7 +24,6 @@ if ! echo "$RELEASE" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-
   exit 2
 fi
 shift
-# A local tag that never reached GitHub has no images; a pushed one is what CI built from.
 if ! git -C "$ROOT" ls-remote --exit-code --tags origin "refs/tags/$RELEASE" >/dev/null; then
   echo "$RELEASE is not on GitHub: git tag -a $RELEASE <sha> && git push origin $RELEASE, then wait for CI" >&2
   exit 1
@@ -39,7 +37,6 @@ require_domain
 require_settings
 require_cluster
 
-# mktemp -d makes it its owner's only; it holds the keys.
 WORK=$(mktemp -d)
 KEYS="$WORK/keys.yaml"
 trap 'rm -rf "$WORK"' EXIT
@@ -90,7 +87,6 @@ fi
 ensure_passwords "$CHART/values.yaml" "$PASSWORDS"
 write_keys "$KEYS"
 
-# Anonymously, as the server's kubelet pulls them.
 for module in $MODULES; do
   path="${IMAGE_REPOSITORY#ghcr.io/}/$module"
   token=$(curl -sf "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
@@ -121,7 +117,7 @@ helm upgrade --install ledger-lab "$CHART" --namespace "$NAMESPACE" --create-nam
 kubectl --namespace "$NAMESPACE" get pods
 echo "control: https://$DOMAIN"
 
-# Updates install without a reboot (apt-unattended-upgrades.conf), so a new kernel waits for one by hand.
+# Updates install without a reboot, so a new kernel waits for one by hand.
 if [ -n "${SERVER:-}" ] && ssh -o BatchMode=yes "root@$SERVER" test -f /var/run/reboot-required; then
   echo "the server needs a reboot to finish its updates; in a maintenance window: ssh root@$SERVER systemctl reboot" >&2
 fi

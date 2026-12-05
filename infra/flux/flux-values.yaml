@@ -1,8 +1,5 @@
-# Values of the fluxcd-community/flux2 chart (version in infra/flux/install.sh). Only the controllers a deploy needs:
-# the source of the chart and the pointer, the Kustomization that applies the pointer, the HelmReleases, the events
-# that mail the outcome. Images are tagged by the module's hash in the pointer, so image automation stays off.
-# Memory: 1.25 x the peak measured on k3d over seven chains of the bank's chart in five hours (kustomize 76 MiB,
-# helm 54, source 48, notification 43).
+# Values of the fluxcd-community/flux2 chart (version in infra/flux/install.sh): only the controllers a deploy needs.
+# Memory: 1.25 x the peak measured on k3d.
 sourceController:
   resources:
     requests: {cpu: 50m, memory: 64Mi}

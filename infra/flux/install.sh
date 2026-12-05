@@ -1,11 +1,9 @@
 #!/bin/sh
-# Flux in the cluster and the one thing it watches: the deploy pointer, a branch holding release.yaml (release.sh).
-# What it reports of the releases goes to the chart's Alertmanager (notifications.sh), and the chart's Prometheus may
-# read Flux's pods, where it finds helm-controller's metrics, and the chart's kube-state-metrics the Jobs of the window.
+# Installs Flux watching the deploy branch (release.sh), its notifications and the rights the chart's Prometheus and
+# kube-state-metrics need in Flux's namespace.
 # Usage: infra/flux/install.sh <git URL of the repository with the deploy branch>; safe to run again.
-# The pointer is applied only in the deploy window (window.sh); WINDOW=off leaves it applied at any time and removes
-# the window's jobs.
-# FLUX_INSTALL_TIMEOUT: how long Flux's own pods may take to start; a node that has none of their images needs more.
+# WINDOW=off applies the pointer at any time instead of in the window (window.sh).
+# FLUX_INSTALL_TIMEOUT: a node without Flux's images needs more.
 # Needs kubectl and helm on PATH, pointed at the cluster.
 set -eu
 
@@ -17,10 +15,8 @@ FLUX_CHART_VERSION=2.20.0
 POINTER_BRANCH=deploy
 POINTER_INTERVAL=1m
 NAMESPACE="${NAMESPACE:-ledger-lab}"
-# The chart's ServiceAccount of Prometheus.
 PROMETHEUS_ACCOUNT=prometheus
 METRICS_READER=prometheus-pods
-# The chart's ServiceAccount of kube-state-metrics.
 STATE_ACCOUNT=kube-state-metrics
 STATE_READER=kube-state-metrics
 WINDOW_OFF=off
@@ -34,7 +30,7 @@ fi
 url="$1"
 
 helm repo add fluxcd-community "$FLUX_CHART_REPOSITORY" --force-update >/dev/null
-# --no-hooks: the chart's pre-install check runs a pod without a memory limit, and the chart offers none to set.
+# --no-hooks: the pre-install check runs a pod without a memory limit, and the chart offers none to set.
 helm upgrade --install flux "$FLUX_CHART" --version "$FLUX_CHART_VERSION" --namespace "$FLUX_NAMESPACE" \
   --create-namespace --no-hooks -f "$HERE/flux-values.yaml" --wait --timeout "$FLUX_INSTALL_TIMEOUT"
 
@@ -59,10 +55,9 @@ spec:
   interval: $POINTER_INTERVAL
   sourceRef: {kind: GitRepository, name: $POINTER_BRANCH}
   path: ./
-  # A release left out of the pointer by mistake must not uninstall a service with its data; removing one is done by hand.
+  # A release left out of the pointer by mistake must not uninstall a service with its data.
   prune: false
 ---
-# A Role in Flux's namespace, not a ClusterRole of the chart: Prometheus reads the pods of this namespace only.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -87,8 +82,7 @@ subjects:
     name: $PROMETHEUS_ACCOUNT
     namespace: $NAMESPACE
 ---
-# The chart's kube-state-metrics reads the deploy window's Jobs here. It asks for every kind it reads in every
-# namespace it is given, so for the HelmReleases too, of which this namespace has none.
+# kube-state-metrics asks for every kind it reads in every namespace, so for HelmReleases too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -121,7 +115,6 @@ NAMESPACE="$NAMESPACE" "$HERE/notifications.sh" | kubectl apply -f -
 
 if [ "$WINDOW" = "$WINDOW_OFF" ]; then
   NAMESPACE="$NAMESPACE" "$HERE/window.sh" | kubectl delete --ignore-not-found -f - >/dev/null
-  # The window may have been closed when its jobs went.
   kubectl --namespace "$FLUX_NAMESPACE" patch kustomization "$POINTER_BRANCH" --type merge -p '{"spec":{"suspend":false}}' >/dev/null
 else
   NAMESPACE="$NAMESPACE" "$HERE/window.sh" | kubectl apply -f -

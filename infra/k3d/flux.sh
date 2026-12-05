@@ -1,15 +1,10 @@
 #!/bin/sh
-# Deploys a commit to the k3d cluster the way the server is deployed: Flux follows a deploy branch whose release.yaml
-# names the commit (infra/flux/release.sh). The branch and the commit live in a bare repository under build/, served to
-# the cluster over HTTP (infra/k3d/git-http.py), so the working repository and its remote are left as they are.
-# The pointer is written by the commit's own release.sh and module-tag.sh, as infra/ci/move-pointer.sh writes it: the
-# commit's images are tagged by its own module-tag.sh (infra/k3d/images.sh), whatever this tree's says.
-# Usage: infra/k3d/flux.sh [<commit>] [<values file in the repository> ...]; the commit defaults to HEAD. Returns once
-# the pointer moved; WAIT=1 also waits until the last release of the chain is ready on the new revision. ONLY_IMAGES=1
-# stops once the commit's images are in the node and moves nothing.
-# The deploy window is off, so the pointer is applied at once; WINDOW=on keeps it (schedules: infra/flux/window.sh).
-# Which services get the release check is decided against the pointer the cluster runs in full: the one holding the
-# version control reports (infra/flux/deployed-release.sh). While control does not answer, no service is checked.
+# Deploys a commit to k3d the way the server is deployed: Flux follows a deploy branch in a bare repository under
+# build/, served over HTTP (infra/k3d/git-http.py); the pointer is written by the commit's own scripts.
+# Usage: infra/k3d/flux.sh [<commit>] [<values file in the repository> ...]; the commit defaults to HEAD. WAIT=1 waits
+# for the chain's last release; ONLY_IMAGES=1 loads the images and moves nothing.
+# The deploy window is off; WINDOW=on keeps it (infra/flux/window.sh).
+# Release checks are decided against the pointer control reports (infra/flux/deployed-release.sh).
 # Needs docker, k3d, kubectl, helm, git, curl and python3 on PATH.
 set -eu
 
@@ -28,7 +23,6 @@ LAST_RELEASE=control
 CONTROL_PORT="${CONTROL_PORT:-8083}"
 SITE_TIMEOUT_SECONDS=5
 CHAIN_TIMEOUT_SECONDS="${CHAIN_TIMEOUT_SECONDS:-3600}"
-# The name k3d gives the host inside the cluster.
 HOST_IN_CLUSTER=host.k3d.internal
 MODULE_TAG=infra/ci/module-tag.sh
 RELEASE=infra/flux/release.sh
@@ -47,7 +41,7 @@ if helm status ledger-lab --namespace "$NAMESPACE" >/dev/null 2>&1; then
   exit 1
 fi
 
-# The images of the commit, built from a checkout of it: the working tree may hold changes the commit has not.
+# Built from a checkout: the working tree may hold changes the commit has not.
 tree="$TREES/$commit"
 git -C "$ROOT" worktree remove --force "$tree" 2>/dev/null || true
 git -C "$ROOT" worktree add -q --detach "$tree" "$commit"
@@ -62,14 +56,12 @@ bare="$GIT_BASE/$REPOSITORY"
 if [ ! -d "$bare" ]; then
   git init -q --bare "$bare"
 fi
-# Flux clones the default branch to find a commit named without one, as on GitHub.
+# Flux clones the default branch to find a commit named without one.
 git -C "$bare" symbolic-ref HEAD refs/heads/main
 git -C "$ROOT" push -q -f "$bare" "$commit:refs/heads/main"
 
-# The pointer: one commit on the deploy branch with release.yaml alone, made without a checkout.
 release=$(mktemp)
 previous=$(mktemp)
-# The commit's scripts, laid out as in the repository: they call each other by relative paths.
 own=$(mktemp -d)
 trap 'rm -rf "$release" "$previous" "$own"' EXIT
 git -C "$ROOT" archive "$commit" -- "$MODULE_TAG" "$RELEASE" | tar -x -C "$own"
@@ -96,7 +88,7 @@ pointer=$(GIT_AUTHOR_NAME=k3d GIT_AUTHOR_EMAIL=k3d@localhost GIT_COMMITTER_NAME=
   git -C "$bare" commit-tree "$tree_object" ${parent:+-p "$parent"} -m "deploy $commit")
 git -C "$bare" update-ref "refs/heads/$POINTER_BRANCH" "$pointer"
 
-# Served on the k3d network's gateway only: that is the host as the cluster sees it.
+# The k3d network's gateway is the host as the cluster sees it.
 gateway=$(docker network inspect "k3d-$CLUSTER" -f '{{(index .IPAM.Config 0).Gateway}}')
 if [ ! -f "$SERVER_PID" ] || ! kill -0 "$(cat "$SERVER_PID")" 2>/dev/null; then
   setsid python3 "$ROOT/infra/k3d/git-http.py" "$GIT_BASE" "$gateway" "$GIT_PORT" >>"$GIT_BASE/server.log" 2>&1 &
@@ -110,9 +102,7 @@ kubectl --namespace "$FLUX_NAMESPACE" annotate --overwrite gitrepository "$POINT
 echo "pointer at $commit"
 
 if [ "${WAIT:-0}" = 1 ]; then
-  # The last release reports the commit's version once the whole chain before it is done.
   version=$(git -C "$ROOT" describe --tags --match 'v[0-9]*' --long --always "$commit")
-  # Flux names a chart built from a commit <version>+<12 characters of the commit>.<n>.
   revision="+${commit%"${commit#????????????}"}."
   deadline=$(($(date +%s) + CHAIN_TIMEOUT_SECONDS))
   until kubectl --namespace "$NAMESPACE" get "helmrelease/$LAST_RELEASE" \

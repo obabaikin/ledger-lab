@@ -1,6 +1,5 @@
 #!/bin/sh
-# Checks changed.sh on a scratch repository: a module, common, the chart, the server's values file or the script that
-# writes the deploy pointer is something to deploy, docs or another file of the server alone are not.
+# Checks changed.sh on a scratch repository: what is and is not something to deploy.
 set -eu
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/changed.sh"

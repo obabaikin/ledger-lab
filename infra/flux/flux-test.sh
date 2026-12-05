@@ -1,20 +1,6 @@
 #!/bin/sh
-# Checks release.sh, deployed-release.sh and window.sh by their output: every release waits for the one before it in
-# the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
-# given differs from the pointer deployed in full, the platform, with its test, when the chart or a values file does,
-# that pointer is found by the version control reports, also when a tag or the version is
-# digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
-# pointer's Kustomization, listing Kustomizations and reading the bank's HelmReleases, the opening one only once the
-# last period that is over has finished closing, reconciled or failed, and every release is at rest, a failed and
-# rolled back one too, and failing when it cannot read the periods or the releases, fail when the Kustomization is not left as they were to leave it,
-# do not both start after a time without the node, and end, the opening one without waiting for a reconciliation,
-# before the job of the other kind is due; and notifications.sh: every event of the releases, the good ends too, goes
-# to the chart's Alertmanager, which takes the chain's last release for a deploy's end and keeps a failure until its
-# rollback has ended; and install.sh, with a helm and a kubectl that only write down what they get: the chart's
-# Prometheus may read the pods of Flux's namespace and its kube-state-metrics the Jobs and HelmReleases there, and
-# nothing else; and infra/k3d/flux.sh, in a repository of its own beside scripts and tools that only write down their
-# calls: a commit's pointer is written by that commit's own scripts, over a bank deployed in full with the pointer that
-# bank runs to compare with, and ONLY_IMAGES=1 moves nothing.
+# Checks release.sh, deployed-release.sh, window.sh, notifications.sh, install.sh and infra/k3d/flux.sh by their
+# output, with stub helm, kubectl, flux and git remotes that only write down their calls.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -32,7 +18,6 @@ check() {
     failures=$((failures + 1))
   fi
 }
-# The one object of a manifest that has this name.
 object_of() { awk -v name="$2" '/^---$/ { on = 0 } $0 == "  name: " name { on = 1 } on' "$1"; }
 checked() {
   for service in platform $SERVICES; do
@@ -83,7 +68,6 @@ sed '/^    services: {ledger: /d' "$first" >"$before"
 PREVIOUS_RELEASE="$before" "$HERE/release.sh" HEAD "$URL" >"$changed"
 check "a service the pointer before did not hold is not checked" "$(checked "$changed")" ""
 
-# Digits alone, and digits around an e: both a number to YAML when unquoted.
 for digits in 123456789012 012345670123 12345e678901; do
   sed "s/^    services: {gateway: {tag: \"[0-9a-f]*\"}}\$/    services: {gateway: {tag: \"$digits\"}}/" "$first" >"$before"
   PREVIOUS_RELEASE="$before" "$HERE/release.sh" HEAD "$URL" >"$changed"
@@ -96,7 +80,6 @@ else
   check "a pointer before that cannot be read is refused" refused refused
 fi
 
-# A bank of its own: commits that change chosen modules or the chart, and a deploy branch of pointers to them.
 bank="$work/bank"
 ALL_RELEASES="platform reporting ledger gateway generator control "
 git init -q "$bank"
@@ -146,7 +129,7 @@ else
   check "a version no pointer holds gives no deployed pointer" none none
 fi
 
-# A commit without a tag before it has its abbreviated hash as its version; one of digits alone is found by trying.
+# An untagged commit's version is its abbreviated hash; one of digits alone is found by trying.
 DIGITS_TRIES=5000
 numbered=""
 try=0
@@ -232,15 +215,13 @@ check "the first closing run, started late and retried, has ended before the sec
 check "both jobs keep their retries within the job's life" \
   "$(grep -A1 '^      backoffLimit: 2$' "$window" | grep -c '^      activeDeadlineSeconds: [0-9]*$')" 2
 
-# A job's script, run with a flux that changes nothing and a kubectl that answers with the state given.
 tools="$work/tools"
 mkdir -p "$tools"
 cat >"$tools/flux" <<'EOF'
 #!/bin/sh
 echo "$@" >>"$CALLS"
 EOF
-# The releases are RELEASES at the first read of a run and RELEASES_LATER, when given, at the reads after it; the
-# reads after the first end with RELEASES_LATER_EXIT, when given, else as the first with RELEASES_EXIT.
+# RELEASES answers the first read, RELEASES_LATER (and RELEASES_LATER_EXIT) the reads after it.
 cat >"$tools/kubectl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
@@ -256,21 +237,19 @@ esac
 printf '%s' "$SUSPEND_STATE"
 exit "$KUBECTL_EXIT"
 EOF
-# Answers as control's list of periods with PERIODS, or fails when WGET_EXIT is not 0.
 cat >"$tools/wget" <<'EOF'
 #!/bin/sh
 echo "wget $*" >>"$CALLS"
 [ "${WGET_EXIT:-0}" -eq 0 ] || exit "$WGET_EXIT"
 printf '%s' "$PERIODS"
 EOF
-# Writes down the pause and returns at once.
 cat >"$tools/sleep" <<'EOF'
 #!/bin/sh
 echo "sleep $*" >>"$CALLS"
 EOF
 chmod +x "$tools/flux" "$tools/kubectl" "$tools/wget" "$tools/sleep"
 export READS="$work/reads"
-# The bank's releases as the opening job reads them: name;generation;observedGeneration;Ready;reason;Reconciling.
+# name;generation;observedGeneration;Ready;reason;Reconciling
 at_rest() { for name in platform reporting ledger gateway generator control; do printf '%s;2;2;True;UpgradeSucceeded;\\n' "$name"; done; }
 AT_REST=$(at_rest)
 export RELEASES="$AT_REST"
@@ -303,7 +282,7 @@ check "the jobs change the pause, then read the state, of the pointer alone" \
   "--namespace flux-system get kustomization deploy -o jsonpath={.spec.suspend};\
 --namespace flux-system patch kustomization deploy --type merge --patch {\"spec\":{\"suspend\":false}};\
 suspend kustomization deploy --namespace flux-system;"
-# The opening job's run: <ended or failed> <opened if it removed the pause, else closed> <its last line>.
+# <ended or failed> <opened or closed> <last line>
 opening() {
   : >"$work/calls"
   result=$(job_ends deploy-window-open false)
@@ -342,8 +321,7 @@ check "a release busy at the first read is read again after a pause of its own" 
   "$(RELEASES="$UPGRADING_LEDGER" opening >/dev/null
     grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls"), $(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
   "2, 1"
-# The hourly reconciliation helm-controller makes of a release with nothing new, as of control at 17:20:04 on
-# 2026-12-01: Reconciling True well under a second, the generations equal.
+# helm-controller's hourly look at an unchanged release: Reconciling True under a second.
 CONTROL_IN_SYNC_CHECK=$(echo "$AT_REST" | sed 's/^control;.*/control;2;2;True;UpgradeSucceeded;True\\n/')
 check "a release in its hourly reconciliation with nothing new, at rest at the next read, does not close the window" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$AT_REST" opening)" "$opened"
@@ -379,8 +357,7 @@ check "while a release waits for one before it that is at work, the window stays
 check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
   "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
-# As helm-controller left them on k3d after reporting's upgrade failed and was rolled back, the pointer having changed
-# the spec of all six: the releases that wait keep their observedGeneration below their generation.
+# As left on k3d after a failed, rolled-back upgrade: waiting releases keep observedGeneration below generation.
 ROLLED_BACK='platform;9;9;True;UpgradeSucceeded;
 reporting;9;9;False;RollbackSucceeded;
 ledger;9;8;False;DependencyNotReady;True
@@ -421,7 +398,6 @@ check "the schedules can be moved" \
 notifications="$work/notifications.yaml"
 "$HERE/notifications.sh" >"$notifications"
 CHART_VALUES="$HERE/../helm/ledger-lab/values.yaml"
-# A value of the chart's alertmanager block, by its key.
 alertmanager_value() { sed -n '/^alertmanager:$/,/^[a-z]/p' "$CHART_VALUES" | sed -n "s/^ *$1: //p"; }
 check "what Flux reports goes to the chart's Alertmanager, in the bank's namespace, on the chart's port" \
   "$(object_of "$notifications" deploy-mail | grep -E '^  (type|address):' | sed 's/^ *//' | tr '\n' ' ')" \
@@ -465,7 +441,6 @@ check "install.sh waits 5 minutes for Flux's pods" "$(flux_timeout)" 5m
 PATH="$installer:$PATH" APPLIED="$work/applied-again.yaml" HELM_CALLS="$helm_calls" FLUX_INSTALL_TIMEOUT=15m \
   "$HERE/install.sh" "$URL" >/dev/null
 check "a node without Flux's images is given the time the caller names" "$(flux_timeout)" 15m
-# The object of a kind and a name in what install.sh applied, on one line.
 applied_of() {
   awk -v kind="$1" -v name="$2" '/^---$/ { if (on && named) print line; on = 0; named = 0; line = ""; next }
     $0 == "kind: " kind { on = 1 } $0 == "  name: " name { named = 1 }
@@ -525,12 +500,10 @@ recorder cluster "$k3d_repo/infra/k3d/cluster.sh"
 recorder images "$k3d_repo/infra/k3d/images.sh"
 recorder install "$k3d_repo/infra/flux/install.sh"
 : >"$k3d_repo/infra/k3d/git-http.py"
-# No release ledger-lab of infra/k3d/up.sh, a network with a gateway, and nothing else answers.
 printf '#!/bin/sh\nexit 1\n' >"$k3d_repo/bin/helm"
 printf '#!/bin/sh\necho 192.0.2.1\n' >"$k3d_repo/bin/docker"
 printf '#!/bin/sh\nexit 0\n' >"$k3d_repo/bin/kubectl"
 chmod +x "$k3d_repo/bin/helm" "$k3d_repo/bin/docker" "$k3d_repo/bin/kubectl"
-# A commit's rule for its tags and its pointer, which names the rule that wrote it and the pointer it was compared with.
 rules_of_commit() {
   printf '#!/bin/sh\necho "%s"\n' "$1-tag" >"$k3d_repo/infra/ci/module-tag.sh"
   # shellcheck disable=SC2016
@@ -552,7 +525,6 @@ rules_of_commit tree
 k3d_git add -A
 k3d_git commit -q -m tree
 k3d_tree=$(k3d_git rev-parse HEAD)
-# Left uncommitted: the working tree's rules are no commit's.
 rules_of_commit working-tree
 flux_sh() { (cd "$work" && PATH="$k3d_repo/bin:$PATH" CALLS="$k3d_calls" "$k3d_repo/infra/k3d/flux.sh" "$@" 2>&1); }
 k3d_pointer() { git -C "$k3d_bare" show deploy:release.yaml 2>/dev/null || echo "no pointer"; }
@@ -570,7 +542,6 @@ refused=$(flux_sh "$before_flux") || status=$?
 check "a commit from before the pointer's scripts is refused, and the pointer stays" \
   "$status, $(echo "$refused" | grep -c 'lacks infra/ci/module-tag.sh'), $(k3d_pointer)" \
   "2, 1, pointer by base for $k3d_base, tagged base-tag"
-# The bank runs the base in full: control answers with its version, and the pointer that holds it is found.
 # shellcheck disable=SC2016
 printf '#!/bin/sh\necho "curl $*" >>"$CALLS"\necho %s\n' "'{\"version\": \"v-base\"}'" >"$k3d_repo/bin/curl"
 # shellcheck disable=SC2016

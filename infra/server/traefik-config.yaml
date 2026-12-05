@@ -1,5 +1,4 @@
-# k3s applies this to its bundled Traefik. The rate limit counts requests per client address; with the default
-# Cluster policy the load balancer replaces that address with the node's own.
+# k3s applies this to its Traefik. The rate limit needs the client address, which Cluster policy would replace.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -10,8 +9,7 @@ spec:
     service:
       spec:
         externalTrafficPolicy: Local
-    # Statuses and times for operation, nothing about the visitor: no client address or User-Agent, and no path,
-    # query or Referer, which carry invite tokens and session ids.
+    # No client address, User-Agent, path, query or Referer: they carry invite tokens and session ids.
     logs:
       access:
         enabled: true

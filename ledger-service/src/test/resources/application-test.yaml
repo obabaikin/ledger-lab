@@ -22,7 +22,6 @@ ledger:
   pool:
     opening-balance-cents: 1000000
     hot-accounts: 2
-    # The tests move the pool themselves.
     tick-interval: 24h
 logging:
   level:

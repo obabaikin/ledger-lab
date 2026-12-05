@@ -3,7 +3,7 @@ kind: CustomResourceStateMetrics
 spec:
   resources:
     - groupVersionKind: {group: helm.toolkit.fluxcd.io, version: v2, kind: HelmRelease}
-      # No prefix: the metric's name is the one the rules read.
+      # No prefix: the rules read the plain name.
       metricNamePrefix: ""
       labelsFromPath:
         namespace: [metadata, namespace]
@@ -30,8 +30,7 @@ kind: ServiceAccount
 metadata:
   name: {{ $name }}
 ---
-# In this namespace the releases and their Jobs. The same rights in Flux's namespace, for the window's Jobs, come with
-# Flux (infra/flux/install.sh): it asks for every kind it reads in every namespace it is given.
+# Flux's namespace gets the same rights from infra/flux/install.sh.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -57,7 +56,7 @@ subjects:
     name: {{ $name }}
     namespace: {{ .Release.Namespace }}
 ---
-# It finds the HelmRelease's kind by watching the cluster's CustomResourceDefinitions, which have no namespace.
+# It finds HelmRelease through the CRDs, which have no namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -116,7 +115,6 @@ spec:
           args:
             - --port={{ $kubeState.port }}
             - --telemetry-port={{ $kubeState.telemetryPort }}
-            # Of its own kinds the Jobs alone; the HelmRelease is added by the file.
             - --resources=jobs
             - --namespaces={{ .Release.Namespace }},{{ .Values.flux.namespace }}
             - --custom-resource-state-config-file={{ $configPath }}/{{ $configFile }}

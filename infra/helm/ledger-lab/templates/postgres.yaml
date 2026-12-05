@@ -88,9 +88,7 @@ spec:
         resources:
           requests: {storage: {{ .Values.postgres.storage }}}
 ---
-# Created again only when its spec or the monitor's password change, as create-topics: the init script above runs only
-# on an empty volume, so a role added later is created here, on the database that already exists. The extension lands
-# in public, closed to the services' roles; the exporter's role may only see into it.
+# The init script runs only on an empty volume, so a role added later is created here.
 {{ include "ledger-lab.setupJob" (dict "name" "monitor-role" "spec" (include "ledger-lab.monitorRoleSpec" .) "inputs" .Values.passwords.monitor) }}
 {{- end }}
 {{- define "ledger-lab.monitorRoleSpec" -}}
@@ -101,7 +99,6 @@ template:
     automountServiceAccountToken: false
     securityContext:
       runAsNonRoot: true
-      # The postgres user of the Alpine image.
       runAsUser: 70
       seccompProfile: {type: RuntimeDefault}
     containers:

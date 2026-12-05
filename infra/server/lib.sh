@@ -14,8 +14,7 @@ TUNNEL_SOCKET="${TUNNEL_SOCKET:-$CONFIG_DIR/tunnel.sock}"
 IMAGE_REPOSITORY=ghcr.io/obabaikin/ledger-lab
 PASSWORDS="$CONFIG_DIR/values-server.yaml"
 PLACEHOLDER_PASSWORD=change-me
-# Mailed invites and the imprint (ADR 0017), the mails of deploys (ADR 0024); the values stay in server.env, outside
-# the repository.
+# Invites (ADR 0017) and deploy mails (ADR 0024); the values stay in server.env.
 REQUIRED_SETTINGS="TURNSTILE_SITE_KEY TURNSTILE_SECRET MAILJET_API_KEY MAILJET_API_SECRET OPERATOR_NAME OPERATOR_ADDRESS OPERATOR_EMAIL DEPLOY_MAIL_TO"
 MAILJET_SMTP=in-v3.mailjet.com:587
 
@@ -44,7 +43,6 @@ require_domain() {
   fi
 }
 
-# The notice control holds a maintenance window to, in hours, as the deployed chart set it.
 maintenance_notice_hours() {
   notice=$(kubectl --namespace "$NAMESPACE" get deployment control \
     -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CONTROL_MAINTENANCE_NOTICE")].value}') || return 1
@@ -67,7 +65,6 @@ require_settings() {
 
 yaml_string() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
-# The values from server.env: the invites' keys and operator, and where Alertmanager mails the deploys.
 write_keys() {
   cat >"$1" <<EOF
 invites:
@@ -93,8 +90,7 @@ psql_admin() {
   kubectl --namespace "$NAMESPACE" exec -i postgres-0 -- psql -v ON_ERROR_STOP=1 -q -U admin -d ledgerlab "$@"
 }
 
-# Gives every role under passwords: in the chart's values a random password in the local file, keeping those it has:
-# a role added to the chart later gets one too, instead of the chart's placeholder.
+# A role added to the chart later gets a random password too, instead of the placeholder.
 ensure_passwords() {
   chart_values="$1"
   passwords_file="$2"
@@ -106,7 +102,7 @@ ensure_passwords() {
       echo "passwords:" >"$passwords_file"
       echo "generated $passwords_file: keep a copy, the database roles are created with these passwords" >&2
     fi
-    # A file edited by hand may end without a newline, and the next role would join its last line.
+    # A file edited by hand may end without a newline.
     [ -z "$(tail -c1 "$passwords_file")" ] || echo >>"$passwords_file"
     for role in $roles; do
       if ! grep -q "^  $role: " "$passwords_file"; then

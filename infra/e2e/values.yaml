@@ -1,6 +1,4 @@
-# The end-to-end test's bank (infra/e2e/scenario.py, .github/workflows/e2e.yml): periods of 5 minutes, so a run of half
-# an hour gets several verdicts, and a smaller bank. infra/e2e/install-base.sh gives it to the cluster as the Secret the
-# releases read their values from, so the commit installed first and the one deployed over it run the same bank.
+# The end-to-end bank: 5-minute periods for several verdicts per run; install-base.sh puts it in the Secret.
 periodMinutes: 5
 closing:
   settleDelay: 2m

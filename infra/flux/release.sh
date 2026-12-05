@@ -1,27 +1,21 @@
 #!/bin/sh
-# The deploy pointer's content for a commit: the chart's source at that commit and one HelmRelease per part of the bank,
-# each waiting for the one before it, so a deploy replaces one service at a time in a fixed order (ADR 0024).
-# Usage: infra/flux/release.sh <commit> <git URL of the repository> [<values file> ...]; values files are paths in the
-# repository at that commit, applied after the chart's own. Prints release.yaml.
-# PREVIOUS_RELEASE names the release.yaml of the last pointer whose whole chain was deployed (deployed-release.sh finds
-# it), not of the pointer before: after a rollback the services below the failed one still run what that one left them.
-# A service whose image tag differs from the one there gets the release check (the chart's
-# templates/release-check.yaml); one that keeps its tag, or has none there, gets none and does not wait for it. A chart
-# or a values file given that differs from the one at that pointer's commit can replace any pod, so then the platform
-# and every service are checked; so they are when that commit is not in this repository and they cannot be compared.
-# Without PREVIOUS_RELEASE, as on a first install, nothing is checked.
+# Prints the deploy pointer (release.yaml) for a commit: one HelmRelease per part of the bank, each
+# waiting for the one before (ADR 0024).
+# Usage: infra/flux/release.sh <commit> <git URL of the repository> [<values file in the repository> ...]
+# PREVIOUS_RELEASE: release.yaml of the last fully deployed pointer (deployed-release.sh), not the one before.
+# A service with a new tag gets the release check; a changed chart or values file checks the platform and every
+# service, as can a commit not in this repository; none without PREVIOUS_RELEASE.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAMESPACE="${NAMESPACE:-ledger-lab}"
 CHART=infra/helm/ledger-lab
-# The order of a deploy: what the services share, then each service after the ones it calls or that read its output.
+# Shared parts first, then each service after the ones it calls or that read its output.
 CHAIN="platform reporting ledger gateway generator control"
-# service:module, as services.<service>.module in the chart's values
 MODULES="ledger:ledger-service gateway:gateway generator:generator control:control reporting:reporting"
-# Each release in the cluster's own Secret: passwords and keys never reach git.
+# Passwords and keys stay in the cluster's Secret, never in git.
 SECRET_VALUES=ledger-lab-values
-# Above the chart's setupWaitSeconds (a setup Job's wait for Kafka or Postgres) and a service's start under load.
+# Above the chart's setupWaitSeconds and a service's start under load.
 RELEASE_TIMEOUT=10m
 SOURCE_INTERVAL=1h
 PREVIOUS_RELEASE="${PREVIOUS_RELEASE:-}"
@@ -42,8 +36,7 @@ if [ -n "$PREVIOUS_RELEASE" ] && [ ! -r "$PREVIOUS_RELEASE" ]; then
 fi
 version=$(git describe --tags --match 'v[0-9]*' --long --always "$commit")
 
-# The lines that carry the chart's commit and a service's tag: written below, read back from the deployed pointer.
-# A commit, a tag or a version may be digits alone, which YAML without the quotes reads as a number.
+# Quoted: a commit, tag or version of digits alone is a number to YAML.
 commit_line() { echo "  ref: {commit: \"$1\"}"; }
 tag_line() { echo "    services: {$1: {tag: \"$2\"}}"; }
 previous_tag() {
@@ -98,8 +91,7 @@ spec:
   releaseName: $component
   interval: $SOURCE_INTERVAL
   timeout: $RELEASE_TIMEOUT
-  # A release that fails, by its pods or by its test, goes back to its last revision and stays failed, so the releases
-  # after it do not start.
+  # A failed release rolls back and stays failed, so the ones after it do not start.
   upgrade:
     remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
   driftDetection: {mode: enabled}
@@ -115,7 +107,6 @@ EOF
     spec:
       chart: $CHART
       sourceRef: {kind: GitRepository, name: ledger-lab}
-      # The chart's version stays 0.1.0; a new commit is a new chart.
       reconcileStrategy: Revision
       valuesFiles:
         - $CHART/values.yaml

@@ -1,5 +1,4 @@
-# The server's values over the chart's defaults. They reach the server through the deploy pointer's valuesFiles (Flux)
-# and through deploy.sh (a fresh install); passwords and the host come from deploy.sh or the Secret ledger-lab-values.
+# The server's values over the chart's defaults, via the pointer's valuesFiles and deploy.sh.
 image:
   repository: ghcr.io/obabaikin/ledger-lab
 
@@ -14,13 +13,11 @@ ingress:
 certManager:
   enabled: true
 
-# The bank around the clock follows the day; k3d and the tests keep the chart's constant base.
 load:
   profile:
     enabled: true
 
-# A restarted gateway refused nothing from 5,000 warm-up rounds on and refused at 4,000 (measured on the server,
-# docs/results/2026-10-23-server-baseline.md); one step of 1,000 above that.
+# A restarted gateway refused nothing from 5,000 warm-up rounds on (docs/results/2026-10-23-server-baseline.md).
 services:
   gateway:
     env:

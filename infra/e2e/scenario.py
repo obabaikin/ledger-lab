@@ -53,7 +53,6 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FLUX = ROOT / "infra" / "k3d" / "flux.sh"
-# As infra/flux/release.sh names the chart, the chain and the releases with a service's image.
 CHART = "infra/helm/ledger-lab"
 CHAIN = ("platform", "reporting", "ledger", "gateway", "generator", "control")
 MODULES = {"ledger": "ledger-service", "gateway": "gateway", "generator": "generator", "control": "control",
@@ -65,53 +64,41 @@ GATEWAY = "gateway"
 LEDGER = "ledger"
 CRASHED_LEDGER_POD = "ledger-0"
 NAME_LABEL = "app.kubernetes.io/name"
-# The name label of the chart's release check Jobs (templates/release-check.yaml): a deploy starts them for the releases
-# it changes, so their pods are not pods the deploy should have kept.
+# Release check Jobs: a deploy starts them, so their pods are not pods it should have kept.
 RELEASE_CHECK = "release-check"
 
-# The chart's release check: the scenario asks Prometheus its questions before it moves the pointer.
 sys.path.insert(0, str(ROOT / CHART / "files"))
 import release_check  # noqa: E402
 
-# As the chart names them (templates/postgres.yaml).
 POSTGRES_POD = "postgres-0"
 POSTGRES_ADMIN = "admin"
 POSTGRES_DATABASE = "ledgerlab"
-# The ledger's own books (AccountRepository): every balance plus the credits not yet applied, and the opening total,
-# read in one snapshot.
+# AccountRepository's books: balances plus unapplied credits, and the opening total, in one snapshot.
 MONEY_SQL = ("SELECT coalesce(sum(balance_cents), 0) + (SELECT coalesce(sum(amount_cents), 0) FROM ledger.deferred_credits),"
              " coalesce(sum(opening_balance_cents), 0) FROM ledger.accounts")
 MUTATE_ENV = "E2E_MUTATE_SUM"
 
-# Prometheus as the chart's helper ledger-lab.prometheusUrl names it, reached through the API server.
 PROMETHEUS_SERVICE = "prometheus:9090"
 ACCEPTED_QUERY = 'sum(increase(gateway_transfers_total{{outcome="accepted"}}[{r}s]))'
-# The bank is at its steady speed when it accepted nearly all the generator sends at it.
 STEADY_LOAD_SHARE = 0.9
 STEADY_TIMEOUT_SECONDS = 900
-# The moment, in seconds of the epoch, by which every wait of a run gives up, whatever its own limit: CI sets it
-# (.github/workflows/e2e.yml) so that the report with the reason is printed before the job is cut.
+# Every wait gives up by this epoch second, so CI (.github/workflows/e2e.yml) still prints the report.
 DEADLINE_ENV = "E2E_DEADLINE"
 
-# Flux's HelmRelease: kind, conditions, the phase of a passed test hook, the chart version of a commit.
 HELM_RELEASES = "helmreleases.helm.toolkit.fluxcd.io"
 FLUX_NAMESPACE = "flux-system"
 READY = "Ready"
 STATUS_TRUE = "True"
-# The conditions with which a release has stopped the chain: (type, status).
 STOPPED = (("Stalled", "True"), ("Remediated", "True"), ("TestSuccess", "False"))
 HOOK_SUCCEEDED = "Succeeded"
 REVISION_COMMIT_LENGTH = 12
-# Twice the longest chain measured on k3d (19 minutes with all five release checks); a release that fails stops the
-# wait at once.
+# Twice the longest chain measured on k3d (19 minutes).
 CHAIN_TIMEOUT_SECONDS = 2400
 ONLY_IMAGES_ENV = "ONLY_IMAGES"
-# A flux.sh that outlives its end by this long is killed.
 FLUX_KILL_AFTER_SECONDS = 10
 IMAGES_SOURCE_ENV = "IMAGES_SOURCE"
 IMAGES_ANY = "any"
 
-# As control's API returns them (PeriodState, Verdict, PeriodNote).
 FINAL_STATES = frozenset(("RECONCILED", "FAILED"))
 STATE_RECONCILED = "RECONCILED"
 VERDICT_BALANCED = "BALANCED"
@@ -119,13 +106,11 @@ DISCREPANCY_NOTES = frozenset(("REPORTING_UNAVAILABLE", "PROJECTION_BEHIND_BOOKS
 LEARNED_BY_ASKING = "learnedByAsking"
 BASE_GENERATOR_NOTE = "not judged: the base generator reconciled it and counts a transfer learned by asking twice (357)"
 PERIODS_LIMIT = 100
-# The least share of the generator's steady speed a checked period must have accepted over its time inside the scenario:
-# well below the speed, as a killed gateway and the deploy take traffic away, yet a bank without load fails.
+# Well below the speed: a killed gateway and the deploy take traffic away, yet a bank without load fails.
 MIN_LOAD_SHARE = 0.25
 
 READY_TIMEOUT_SECONDS = 300
 TERMINATING_TIMEOUT_SECONDS = 120
-# A pod the deploy disturbed may still restart or be replaced after the chain has ended.
 LATE_SNAPSHOT_SECONDS = 30
 POLL_SECONDS = 5
 VERDICT_POLL_SECONDS = 15
@@ -138,7 +123,6 @@ DURATION = re.compile(r"^(\d+)(ms|s|m|h|d)$")
 MODE_SKIP = "skip"
 MODE_TRANSITION = "transition"
 MODE_INSTALL = "install"
-# As infra/ci/changed.sh exits.
 CHANGED_SOMETHING = 0
 CHANGED_NOTHING = 3
 PUSH_EVENT = "push"
@@ -173,15 +157,13 @@ def duration_seconds(text):
 
 
 def crossed_starts(start, end, period_seconds):
-    # The bank cuts periods at multiples of their length.
     first = int(start // period_seconds) * period_seconds
     return list(range(first, math.ceil(end), period_seconds))
 
 
 def waited_starts(started, ended, period_seconds):
     starts = crossed_starts(started, ended, period_seconds)
-    # The period after the last one crossed: its reconciliation resolves the transfers that one left unknown to the
-    # clients.
+    # Its reconciliation resolves the transfers the last one left unknown to the clients.
     return starts + [starts[-1] + period_seconds]
 
 
@@ -274,7 +256,7 @@ def load_check(details, tps, started, ended):
     period = details["period"]
     start, end = epoch(period["start"]), epoch(period["end"])
     inside = max(0.0, min(end, ended) - max(start, started))
-    # More than nothing however short the time inside: a bank without traffic balances too.
+    # A bank without traffic balances too.
     least = max(1, math.floor(MIN_LOAD_SHARE * tps * inside))
     accepted = client_numbers(details)[0]
     return Check(f"period {clock(start)}-{clock(end)} under load", accepted is not None and accepted >= least,
@@ -298,8 +280,7 @@ def check_window(values):
 
 
 def steady_window(running, chart):
-    # The release checks of the deploy look back as the commit's chart tells them, whatever the bank runs with now; a
-    # bank from before the release check names no window.
+    # The commit's chart tells the release checks their window, whatever the bank runs now.
     windows = [window for window in (check_window(running), check_window(chart)) if window is not None]
     if not windows:
         raise ScenarioError("neither the bank's values nor the commit's chart name a release check's window")
@@ -326,16 +307,13 @@ def uid_check(before, after, what):
 def choose_mode(event, changed, base_has_flux):
     if changed not in (CHANGED_SOMETHING, CHANGED_NOTHING):
         raise ValueError(f"changed.sh failed: exit {changed}")
-    # The deploy pointer passes such a commit without asking for its run; any other event still replaces control for
-    # its version.
     if changed == CHANGED_NOTHING and event == PUSH_EVENT:
         return MODE_SKIP
-    # Over a parent from before Flux there is no step from one pointer to the next to test.
     return MODE_TRANSITION if base_has_flux else MODE_INSTALL
 
 
 def require_mode(mode, base):
-    # A run that lost its base on the way would pass as an install: no step between two commits, no release check.
+    # A run that lost its base would pass as an install.
     if mode == MODE_TRANSITION and not base:
         raise ScenarioError(f"mode {MODE_TRANSITION} needs --base, the commit the bank runs")
     if mode == MODE_INSTALL and base:
@@ -350,7 +328,6 @@ def condition(release, kind):
 
 
 def latest(release):
-    # Flux lists the newest revision first.
     history = (release.get("status") or {}).get("history") or []
     return history[0] if history else {}
 
@@ -360,8 +337,7 @@ def named(releases):
 
 
 def on_commit(release, commit):
-    # Flux names a chart built from a commit <version>+<12 characters of it>.<n>, and a release with a test is ready
-    # once the test has passed.
+    # Flux names such a chart <version>+<12 chars of the commit>.<n>.
     state = condition(release, READY)
     mark = f"+{commit[:REVISION_COMMIT_LENGTH]}."
     return mark in latest(release).get("chartVersion", "") and state is not None and state.get("status") == STATUS_TRUE
@@ -373,7 +349,6 @@ def reached(releases, commit):
 
 
 def chain_failure(releases, since):
-    # A condition from before the pointer moved is left from an earlier deploy.
     by_name = named(releases)
     for name in CHAIN:
         for kind, status in STOPPED:
@@ -502,9 +477,7 @@ def chart_changed(base, commit, root=ROOT):
 
 
 def module_tags(commit, root=ROOT):
-    # By the commit's own rule, as its images were tagged (infra/k3d/images.sh, CI's images job) and its pointer
-    # written: the rule may differ between the base and the commit. Laid out as in the repository, as infra/k3d/flux.sh
-    # and infra/ci/move-pointer.sh run it.
+    # By the commit's own tagging rule, which may differ between base and commit.
     with tempfile.TemporaryDirectory() as temp:
         archive, own = Path(temp) / "rule.tar", Path(temp) / "own"
         own.mkdir()
@@ -515,7 +488,6 @@ def module_tags(commit, root=ROOT):
 
 
 def chart_values(commit, root=ROOT):
-    # Helm reads the YAML: a chart of one template that prints the values it has.
     with tempfile.TemporaryDirectory() as probe:
         (Path(probe) / "templates").mkdir()
         (Path(probe) / "Chart.yaml").write_text("apiVersion: v2\nname: values\nversion: 0.0.0\n", encoding="utf-8")
@@ -619,8 +591,7 @@ class Scenario:
     def wait(self, what, reached_it, timeout):
         deadline, limit = self.until(time.time() + timeout, f"within {timeout}s")
         while True:
-            # The API server of a node whose pods are being replaced or killed may refuse a read: only the deadline
-            # ends the wait.
+            # A node under chaos may refuse a read: only the deadline ends the wait.
             try:
                 if reached_it():
                     return
@@ -646,20 +617,18 @@ class Scenario:
         self.base = self.commit_of(self.args.base) if self.args.base else None
         self.commit = self.commit_of(self.args.commit)
         self.window = steady_window(values, chart_values(self.commit))
-        # As infra/flux/release.sh writes the version into the pointer.
         self.version = self.git("describe", "--tags", "--match", "v[0-9]*", "--long", "--always", self.commit)
         self.mutate = os.environ.get(MUTATE_ENV) == "1"
 
     def run(self):
         self.artifacts.mkdir(parents=True, exist_ok=True)
-        # Any failure, expected or not, still ends in the report and the collected state.
         try:
             self.stage("setup", self.setup)
             if self.mutate:
                 say(f"{MUTATE_ENV}=1: the money is expected one cent higher, so this run must fail")
             if self.base:
                 self.stage("the bank runs the base", self.on_base)
-                # Before the bank is watched for its steady state: a build takes the processor from it.
+                # A build takes the processor from the bank.
                 self.stage("the commit's images", lambda: self.flux("images", {ONLY_IMAGES_ENV: "1"}))
             self.stage("wait for a steady bank", self.steady)
             self.started = time.time()
@@ -692,7 +661,6 @@ class Scenario:
         return steady_state(broken, accepted, self.tps, self.window)
 
     def steady(self):
-        # A release check started before this returns would count what the bank's start left behind.
         deadline, limit = self.until(time.time() + STEADY_TIMEOUT_SECONDS, f"within {STEADY_TIMEOUT_SECONDS}s")
         told = None
         while True:
@@ -713,8 +681,7 @@ class Scenario:
             left = math.ceil(self.run_ends - time.time())
             if left <= 0:
                 raise ScenarioError(f"flux.sh ({name}): not started, the run's time ran out ({DEADLINE_ENV})")
-            # timeout puts flux.sh and all it starts (the build, the waits) into a process group of their own and ends
-            # the whole group: a child left alive would keep the pipe read below open.
+            # timeout kills flux.sh's whole process group: a live child would keep the pipe below open.
             argv = ["timeout", f"--kill-after={FLUX_KILL_AFTER_SECONDS}", str(left)] + argv
         environment = dict(os.environ, CLUSTER=self.args.cluster, NAMESPACE=self.args.namespace, **env)
         with open(self.artifacts / f"flux-{name}.log", "w", encoding="utf-8") as log, \
@@ -734,7 +701,6 @@ class Scenario:
         deadline, limit = self.until(time.time() + CHAIN_TIMEOUT_SECONDS, f"within {CHAIN_TIMEOUT_SECONDS}s")
         told = done = None
         while True:
-            # As in wait: a read the API server refused is not the chain's failure.
             try:
                 releases = self.k.releases()
                 failed_read = ""
@@ -768,7 +734,6 @@ class Scenario:
     def deploy(self):
         before = self.settled_pods()
         since = math.floor(time.time())
-        # The images are in the node since the stage before, so the registry is not asked again under the watch.
         self.flux("pointer", {IMAGES_SOURCE_ENV: IMAGES_ANY})
         releases = self.chain(since)
         updated = self.updated

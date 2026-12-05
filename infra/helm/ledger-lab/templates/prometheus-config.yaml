@@ -5,7 +5,7 @@ metadata:
   name: prometheus
 data:
   prometheus.yml: |
-    # Control reads the pods and the ledger's duplicates from here (ADR 0015): job is the service, instance the pod.
+    # Control reads job (service) and instance (pod) from here (ADR 0015).
     global:
       scrape_interval: 1s
       scrape_timeout: 800ms
@@ -31,8 +31,7 @@ data:
             target_label: job
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: instance
-          # Control lists the project's own services by this label (the bank, the generator, control); the exporters and
-          # cert-manager are not among them.
+          # Control lists the project's own services by this label.
           - target_label: lab_service
             replacement: "true"
       - job_name: exporters
@@ -53,7 +52,7 @@ data:
             target_label: job
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: instance
-      # The memory the kernel compares with a container's limit, which the JVM's own metrics do not show.
+      # The memory the kernel compares with the limit, which JVM metrics do not show.
       - job_name: kubelet
         scrape_interval: {{ .Values.exporters.scrapeInterval }}
         scrape_timeout: {{ .Values.exporters.scrapeTimeout }}
@@ -69,8 +68,7 @@ data:
           - source_labels: [__name__]
             regex: container_memory_working_set_bytes
             action: keep
-      # Whether a deploy is running, for the alert on one that runs late: Flux has no metric of a release's state.
-      # The right to read the pods there comes with Flux (infra/flux/install.sh), not with this chart.
+      # Flux has no metric of a release's state; the right to read its pods comes from infra/flux/install.sh.
       - job_name: flux
         scrape_interval: {{ .Values.exporters.scrapeInterval }}
         scrape_timeout: {{ .Values.exporters.scrapeTimeout }}
@@ -126,7 +124,6 @@ data:
           - alert: ContainerMemoryNearLimit
             expr: max by (namespace, pod, container) (container_memory_working_set_bytes{namespace={{ $.Release.Namespace | quote }}, container={{ $container | quote }}}) > {{ $memory.limitShare }} * {{ include "ledger-lab.bytes" $limit }}
             for: {{ $.Values.alerts.heldFor }}
-            # Tells the rules of one name apart.
             labels:
               container: {{ $container }}
             annotations:
@@ -144,9 +141,7 @@ data:
             for: {{ .Values.alerts.heldFor }}
             annotations:
               summary: "Prometheus does not get helm-controller's busy workers: a deploy that runs late would not be alerted"
-          # Flux leaves such a release as it is and the releases after it wait: nothing goes on until someone acts. A
-          # release that was rolled back is stalled too, with its rollback said (Remediated); that one is mailed by
-          # Flux's events and runs its old version.
+          # A stalled release waits for a hand; a rolled-back one (Remediated) is mailed by Flux's events instead.
           - alert: DeployStalled
             expr: max by (namespace, name, reason) ({{ $condition }}, type="Stalled"}) == 1 unless on (namespace, name) {{ $condition }}, type="Remediated"} == 1
             for: {{ .Values.alerts.heldFor }}

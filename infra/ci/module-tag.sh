@@ -1,8 +1,6 @@
 #!/bin/sh
-# The image tag of a module: a hash of what its image is built from. A release that leaves a module's files as they were
-# gives it the tag it had, so its pods are not replaced.
-# Usage: infra/ci/module-tag.sh <module> [<commit> | --worktree]; the default is HEAD, --worktree hashes the files as they
-# are now, committed or not (git's ignored files left out).
+# A module's image tag: a hash of what its image is built from, so unchanged files keep their pods.
+# Usage: infra/ci/module-tag.sh <module> [<commit> | --worktree]; --worktree hashes the files as they are now.
 set -eu
 
 TAG_LENGTH=12

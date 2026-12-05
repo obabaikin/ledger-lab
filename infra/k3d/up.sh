@@ -1,6 +1,5 @@
 #!/bin/sh
-# Local Kubernetes for development: a k3d cluster the size of the target node, the five service images of the working
-# tree, the chart as one release (infra/k3d/flux.sh deploys a commit through Flux instead, as the server does).
+# Local k3d cluster the size of the target node with the working tree's images and the chart as one release.
 # Needs docker, k3d, kubectl and helm on PATH (versions in README). Safe to run again: rebuilds and upgrades.
 set -eu
 
@@ -15,16 +14,14 @@ if kubectl --namespace "$NAMESPACE" get helmreleases.helm.toolkit.fluxcd.io -o n
   exit 1
 fi
 
-# Each image is tagged with the hash of its module's files as they are now; one the node has already is not built again,
-# and a service whose tag stays keeps its pods.
+# Tagged by the module's files, so an unchanged service keeps its pods.
 tags=""
 for pair in $(CLUSTER="$CLUSTER" "$ROOT/infra/k3d/images.sh"); do
   tags="$tags --set services.${pair%%=*}.tag=${pair#*=}"
 done
 
 VERSION="$(git -C "$ROOT" describe --tags --match 'v[0-9]*' --long --always --dirty=+changes)"
-# The values set on the cluster before (shorter periods, a smaller bank) stay unless this run sets them again: the
-# services refuse to start beside partitions cut for another period length.
+# Values set before stay unless set again: services refuse partitions cut for another period length.
 previous=""
 if helm status "$RELEASE" --namespace "$NAMESPACE" >/dev/null 2>&1; then
   values=$(mktemp)

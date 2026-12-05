@@ -18,44 +18,32 @@ EXIT_FAILED = 1
 
 DEFAULT_SETTLE_SECONDS = 120
 
-# What JUDGED_SINCE names as the window's start. A service is judged from the start of its own upgrade, when Helm
-# rendered UPGRADE_STARTED_AT, so an outage an earlier release of the chain left behind is not counted against it. The
-# platform is judged from the moment it was ready, when its check starts: the outage of a restart of the database is
-# a planned one, and what fails the platform is a bank that does not come back after it.
+# A service's window starts at its own upgrade, so an outage an earlier release left is not counted against it; the
+# platform's starts once it is ready, as its database restart is planned and only a bank that stays down fails it.
 SINCE_UPGRADE = "upgrade"
 SINCE_READY = "ready"
 
 PROMETHEUS_TIMEOUT_SECONDS = 10
 QUERY_PATH = "/api/v1/query"
 
-# The gateway's latency bucket at its 3 s threshold (gateway.latency.slo-thresholds), as Micrometer spells it.
 SLOW_BUCKET = "3.0"
 ALL_BUCKET = "+Inf"
 REFUSED = 'sum(increase(gateway_transfers_total{{outcome="refused"}}[{r}s]))'
-# A stopping gateway's 503 is no answer to its client either, as the availability counts it (docs/guides/slo.md). The
-# gateway counts it while it shuts down, after its last scrape, so the count is its client's: the generator's answers
-# of that kind (Load.RESPONSES_METRIC, ResponseKind.STOPPING), retries included.
+# A stopping gateway's 503 counts against availability (docs/guides/slo.md) after its last scrape: read the client's.
 REFUSED_AS_STOPPING = 'sum(increase(generator_responses_total{{job="generator", kind="stopping"}}[{r}s]))'
 
-# Each must stay at exactly 0 in the window. Every series here is registered when its service starts, so it exists at
-# 0 before anything happens; an empty answer therefore means the metric is not scraped, never that the count is zero.
-# A sum with an empty side is empty as well.
+# Every series is registered at start, so an empty answer means not scraped, never zero.
 GUARANTEES = (
     (">3s", 'sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + ALL_BUCKET + '"}}[{r}s]))'
             ' - sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + SLOW_BUCKET + '"}}[{r}s]))', 0),
     ("503", REFUSED + " + " + REFUSED_AS_STOPPING, 0),
     ("pool timeouts", 'sum(increase(hikaricp_connections_timeout_total{{job="gateway"}}[{r}s]))', 0),
 )
-# Control's count of chaos presses (ChaosService.METRIC), registered at its start, so the same empty-answer rule
-# applies.
 CHAOS_SERIES = 'control_chaos_events_total{job="control"}'
-# Control's gauge (LoadAbovePromise.METRIC): 1 from the start of a load above the promised speed to the end of its
-# aftermath, else 0, and NaN while control cannot read its pulses. The speed and the aftermath are control's alone, the
-# ones its availability is judged by.
+# NaN while control cannot read its pulses.
 LOAD_SERIES = 'control_load_above_promise{job="control"}'
 
-# The postgres exporter's start time of the database (its postmaster collector), named on the platform's line. It
-# judges nothing, so an empty answer only says it is not scraped.
+# Named on the platform's line only; it judges nothing, so an empty answer just means it is not scraped.
 DATABASE_START_SERIES = 'pg_postmaster_start_time_seconds{job="postgres-exporter"}'
 DATABASE_START_QUERY = f"max({DATABASE_START_SERIES})"
 
