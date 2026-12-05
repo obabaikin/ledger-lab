@@ -12,6 +12,10 @@ the upgrade's start, from which a service's window begins.
 {{- fail "files/release_check.py is empty or missing: the release check would not run" }}
 {{- end }}
 {{- $settle := include "ledger-lab.whole" (list "releaseCheck.settleSeconds" .Values.releaseCheck.settleSeconds true) }}
+{{- $catchUp := include "ledger-lab.whole" (list "releaseCheck.platformCatchUpSeconds" .Values.releaseCheck.platformCatchUpSeconds true) }}
+{{- if ge (int64 $catchUp) (int64 $settle) }}
+{{- fail "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" }}
+{{- end }}
 {{- $aftermath := include "ledger-lab.whole" (list "chaosAftermathSeconds" .Values.chaosAftermathSeconds true) }}
 {{- $upgradeStarted := now | unixEpoch }}
 {{- range $name := prepend (keys .Values.services | sortAlpha) "platform" }}
@@ -60,6 +64,7 @@ spec:
             - {name: UPGRADE_STARTED_AT, value: {{ $upgradeStarted | quote }}}
             {{- if $platform }}
             - {name: JUDGED_SINCE, value: ready}
+            - {name: CATCH_UP_SECONDS, value: {{ $catchUp | quote }}}
             {{- else }}
             - {name: JUDGED_SINCE, value: upgrade}
             - {name: ROLLOUT_SECONDS, value: {{ include "ledger-lab.whole" (list (printf "services.%s.rolloutSeconds" $name) (index $root.Values.services $name).rolloutSeconds false) | quote }}}

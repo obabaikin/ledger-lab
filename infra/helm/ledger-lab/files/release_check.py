@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The release check after an upgrade: did the guarantee hold under load while a service's new version rolled out and
-settled, or, after the platform's (Postgres, Kafka), from the moment the platform was ready until it settled, so the
+settled, or, after the platform's (Postgres, Kafka), from shortly after the platform was ready until it settled, so the
 bank came back. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos or of a load
 above the promised one) or 1 (broken, or not checked)."""
 
@@ -138,11 +138,13 @@ def judged_window(env, upgrade_started, settle, sleep, clock):
         window = max(1, min(rollout + settle, math.ceil(at - upgrade_started)))
         return at, window, f"in the last {window} s"
     if since == SINCE_READY:
+        catch_up = whole_seconds(env, "CATCH_UP_SECONDS")
         ready = clock()
         sleep(settle)
         at = clock()
-        window = max(1, math.ceil(at - ready))
-        return at, window, f"in the last {window} s since it was ready"
+        # Transfers that waited out the restart record their latency or time out once it is back.
+        window = max(1, math.ceil(at - ready - catch_up))
+        return at, window, f"in the last {window} s, from {catch_up} s after it was ready"
     raise NotChecked(f"JUDGED_SINCE is neither {SINCE_UPGRADE} nor {SINCE_READY}: {since}")
 
 

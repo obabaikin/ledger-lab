@@ -17,7 +17,8 @@ initMemory: 64Mi
 setupWaitSeconds: 300
 
 # templates/release-check.yaml: after an upgrade, no slow, refused or timed-out transfer, read from Prometheus,
-# from a service's upgrade start (or the platform's ready time) until settleSeconds after.
+# from a service's upgrade start (or platformCatchUpSeconds after the platform was ready) until settleSeconds after its
+# start (or ready time).
 releaseCheck:
   # infra/flux/release.sh turns it on for the services (or the platform and all, on a chart change) changed since the
   # last full deploy.
@@ -26,6 +27,7 @@ releaseCheck:
   memory: 64Mi
   runAsUser: 65534
   settleSeconds: 120
+  platformCatchUpSeconds: 30
 
 # The bank's clock (ADR 0021). A changed length needs empty databases and the setup Jobs deleted.
 periodMinutes: 60

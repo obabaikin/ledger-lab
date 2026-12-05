@@ -19,6 +19,9 @@ import release_check  # noqa: E402
 
 ROLLOUT = 47
 SETTLE = 120
+CATCH_UP = 30
+JUDGED = SETTLE - CATCH_UP
+PLATFORM_WORDS = f"in the last {JUDGED} s, from {CATCH_UP} s after it was ready"
 AFTERMATH = 60
 CHAOS_FRAGMENT = "control_chaos_events_total"
 LOAD_FRAGMENT = "control_load_above_promise"
@@ -114,7 +117,7 @@ def run_platform(prometheus, **overrides):
     times = iter((NOW - SETTLE, NOW))
     slept = []
     values = env(SERVICE="platform", JUDGED_SINCE="ready", ROLLOUT_SECONDS=None,
-                 UPGRADE_STARTED_AT=str(PLATFORM_UPGRADE_STARTED), **overrides)
+                 UPGRADE_STARTED_AT=str(PLATFORM_UPGRADE_STARTED), CATCH_UP_SECONDS=str(CATCH_UP), **overrides)
     line, code = release_check.check(values, fetch=prometheus, sleep=slept.append, clock=lambda: next(times))
     return line, code, slept
 
@@ -295,28 +298,34 @@ class PlatformTest(unittest.TestCase):
         line, code, _ = run_platform(Prometheus(refused_at=(NOW - SETTLE - 2, NOW - SETTLE - 40),
                                                 database_started=started))
         self.assertEqual(code, release_check.EXIT_KEPT)
-        self.assertEqual(line, f"platform: guarantee kept in the last {SETTLE} s since it was ready; postgres started"
-                               f" at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}")
+        self.assertEqual(line, f"platform: guarantee kept in the last {JUDGED} s, from {CATCH_UP} s after it was ready;"
+                               f" postgres started at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}")
 
     def test_a_bank_that_did_not_recover_fails_the_platform(self):
-        line, code, _ = run_platform(Prometheus(refused_at=(NOW - SETTLE + 1, NOW - 10), pool_timeouts=7,
+        line, code, _ = run_platform(Prometheus(refused_at=(NOW - JUDGED + 1, NOW - 10), pool_timeouts=7,
                                                 database_started=PLATFORM_UPGRADE_STARTED + 30))
         self.assertEqual(code, release_check.EXIT_FAILED)
-        self.assertTrue(line.startswith(f"platform: guarantee broken in the last {SETTLE} s since it was ready:"
-                                        f" 503 2, pool timeouts 7; postgres started at "), line)
+        self.assertTrue(line.startswith(f"platform: guarantee broken in the last {JUDGED} s, from {CATCH_UP} s after it"
+                                        f" was ready: 503 2, pool timeouts 7; postgres started at "), line)
+
+    def test_a_breach_in_the_catch_up_after_ready_is_not_counted_and_one_after_it_is(self):
+        for at, expected in ((NOW - SETTLE + 1, release_check.EXIT_KEPT),
+                             (NOW - JUDGED + 1, release_check.EXIT_FAILED)):
+            with self.subTest(after_ready=at - NOW + SETTLE):
+                _, code, _ = run_platform(Prometheus(refused_at=(at,)))
+                self.assertEqual(code, expected)
 
     def test_the_platform_needs_no_rollout_length_and_waits_the_settle_time(self):
         line, code, slept = run_platform(Prometheus())
-        self.assertEqual((line, code, slept),
-                         (f"platform: guarantee kept in the last {SETTLE} s since it was ready", 0, [SETTLE]))
+        self.assertEqual((line, code, slept), (f"platform: guarantee kept {PLATFORM_WORDS}", 0, [SETTLE]))
 
     def test_a_database_start_before_the_platforms_upgrade_is_not_named(self):
         line, _, _ = run_platform(Prometheus(database_started=PLATFORM_UPGRADE_STARTED - 1))
         self.assertNotIn("postgres started", line)
 
     def test_no_answer_about_the_database_start_judges_the_platform_and_says_so(self):
-        for refused, expected in ((0, f"platform: guarantee kept in the last {SETTLE} s since it was ready"),
-                                  (5, f"platform: guarantee broken in the last {SETTLE} s since it was ready: 503 5")):
+        for refused, expected in ((0, f"platform: guarantee kept {PLATFORM_WORDS}"),
+                                  (5, f"platform: guarantee broken {PLATFORM_WORDS}: 503 5")):
             with self.subTest(refused=refused):
                 prometheus = Prometheus(refused=refused)
                 prometheus.answers[DATABASE_START_FRAGMENT] = EMPTY
@@ -341,7 +350,7 @@ class PlatformTest(unittest.TestCase):
         prometheus = Prometheus()
         run_platform(prometheus)
         chaos = [query for query in prometheus.sent if CHAOS_FRAGMENT in query]
-        self.assertEqual(re.findall(r"\[(\d+)s\]", chaos[0]), [str(SETTLE + AFTERMATH)])
+        self.assertEqual(re.findall(r"\[(\d+)s\]", chaos[0]), [str(JUDGED + AFTERMATH)])
 
 
 class NotCheckedTest(unittest.TestCase):

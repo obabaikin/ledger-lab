@@ -50,8 +50,9 @@ renders the check with the release), at most those 2 minutes plus the replacemen
 - Own window (decided 2026-12-05): a fixed window looking back 210-240 s made reporting count the Postgres restart of
   the `platform` release before it as its own and stopped the chain. A release that brings the database down itself
   fails its check.
-- `platform` (Postgres, Kafka) is checked when the chart or a values file changed: from its readiness until 2 minutes
-  after, the same three counts at 0, so the bank came back; its line names when Postgres started.
+- `platform` (Postgres, Kafka) is checked when the chart or a values file changed: from 30 s after its readiness
+  (transfers held by the restart finish by then) until 2 minutes after, the same three counts at 0, so the bank came
+  back; its line names when Postgres started.
 - Only changed services are checked; `platform` and all services when the chart or the server's values file changed.
 - Exempt as in the service levels ([SLO guide](../guides/slo.md)), passing as "not checked": a page crash until 60 s
   after it, load above 1300 TPS until 30 s after it.

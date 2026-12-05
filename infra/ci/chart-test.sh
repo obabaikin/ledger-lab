@@ -154,6 +154,13 @@ check "the platform told to check carries its own check only, as its helm test" 
 check "the platform is judged from the moment it was ready, with no rollout of a service" \
   "$(checked --set component=platform --show-only templates/release-check.yaml |
     grep -E '\{name: (JUDGED_SINCE|ROLLOUT_SECONDS),' | sed 's/^ *//')" '- {name: JUDGED_SINCE, value: ready}'
+check "the platform's window starts releaseCheck.platformCatchUpSeconds after it was ready, a service's has none" \
+  "$(checked --set component=platform --set releaseCheck.platformCatchUpSeconds=20 |
+    grep -F '{name: CATCH_UP_SECONDS,' | sed 's/^ *//');$(check_env CATCH_UP_SECONDS)" \
+  '- {name: CATCH_UP_SECONDS, value: "20"};'
+refuses "a catch-up not below the settle time" \
+  "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" \
+  --set component=platform --set releaseCheck.enabled=true --set releaseCheck.platformCatchUpSeconds=120
 check "a service is judged from the start of its own upgrade" "$(check_env JUDGED_SINCE)" \
   '- {name: JUDGED_SINCE, value: upgrade}'
 upgrade_from=$(date +%s)
@@ -166,8 +173,8 @@ check "the checks of the six components are the whole chart's" "$(union --set re
 check "the check looks back over its service's rollout" \
   "$(check_env ROLLOUT_SECONDS --set services.gateway.rolloutSeconds=75 --set services.ledger.rolloutSeconds=200)" \
   '- {name: ROLLOUT_SECONDS, value: "75"}'
-check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=30)" \
-  '- {name: SETTLE_SECONDS, value: "30"}'
+check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=45)" \
+  '- {name: SETTLE_SECONDS, value: "45"}'
 check "the check's chaos aftermath is chaosAftermathSeconds" \
   "$(check_env CHAOS_AFTERMATH_SECONDS --set chaosAftermathSeconds=45)" \
   '- {name: CHAOS_AFTERMATH_SECONDS, value: "45"}'
