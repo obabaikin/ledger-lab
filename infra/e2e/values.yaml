@@ -13,3 +13,5 @@ accounts:
   count: 10000
 load:
   baseTps: 300
+releaseCheck:
+  settleSeconds: 30
