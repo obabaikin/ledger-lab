@@ -48,10 +48,7 @@ public class SecondStatsRepository {
         }
     }
 
-    /**
-     * In the transaction that wrote the transfers' rows, so the numbers change with them or not at all. Seconds and
-     * reasons go in one order in every batch: the consumers add to the same seconds at once.
-     */
+    /** Seconds and reasons go in one order in every batch: the consumers add to the same seconds at once. */
     public void add(List<StatsChange> changes) {
         if (changes.isEmpty()) {
             return;

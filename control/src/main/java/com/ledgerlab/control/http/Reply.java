@@ -2,7 +2,6 @@ package com.ledgerlab.control.http;
 
 import org.jspecify.annotations.Nullable;
 
-/** What a service did with a call: the caller decides which codes are final for it. */
 public sealed interface Reply<T> {
 
     int SERVER_ERROR = 500;
@@ -21,11 +20,9 @@ public sealed interface Reply<T> {
     record NotConnected<T>() implements Reply<T> {
     }
 
-    /** A 2xx this client cannot read, e.g. from a newer service: it took effect, but tells nothing. */
     record Unreadable<T>() implements Reply<T> {
     }
 
-    /** 5xx, no answer or an answer this client cannot read: the call is repeated on a later tick, within the phase's deadline. */
     default boolean isTransient() {
         return switch (this) {
             case NoAnswer<T> noAnswer -> true;

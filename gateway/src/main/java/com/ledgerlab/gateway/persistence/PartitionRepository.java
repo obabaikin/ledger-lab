@@ -10,10 +10,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/**
- * Partitions of the transfers are named after the start of their period, in UTC. The statements are built as text:
- * DDL takes no parameters, and every part comes from this class and the clock, never from a request.
- */
+/** Statements are built as text: DDL takes no parameters, and every part comes from this class and the clock. */
 @Repository
 public class PartitionRepository {
 
@@ -30,12 +27,10 @@ public class PartitionRepository {
         this.jdbc = jdbc;
     }
 
-    /** Held until the transaction ends: one instance changes the partitions at a time. */
     public void lockMaintenance() {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))").param("name", MAINTENANCE_LOCK).query(rs -> { });
     }
 
-    /** Starts of the periods that have a partition; the default partition is not among them. */
     public List<Instant> periodStarts() {
         return jdbc.sql(
             """
@@ -55,7 +50,6 @@ public class PartitionRepository {
             .toList();
     }
 
-    /** Names of the partitions whose bounds, as Postgres keeps them, are not one period of this length. */
     public List<String> partitionsNotOf(Duration length) {
         return jdbc.sql(
             """
@@ -77,10 +71,7 @@ public class PartitionRepository {
             .list();
     }
 
-    /**
-     * Both take the strongest lock on the table: they wait for every transaction that uses it, and all that come after
-     * wait behind them. So they give up after the timeout, and the next maintenance tries again.
-     */
+    /** Both take the table's strongest lock and queue everyone behind them, so they give up after the timeout. */
     public void create(Period period, Duration lockTimeout) {
         limitLockWait(lockTimeout);
         jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"

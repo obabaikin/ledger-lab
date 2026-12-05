@@ -9,7 +9,6 @@ public record TransferResponse(
     UUID transferId,
     TransferStatus status,
     @Nullable RejectReason rejectReason,
-    // The bank's clock: it places the transfer in a period.
     Instant acceptedAt
 ) {
     public static final String REJECT_REASON_FIELD = "rejectReason";

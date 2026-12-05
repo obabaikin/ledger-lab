@@ -12,11 +12,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/**
- * Accepting transfers holds one advisory lock shared, closing a period takes it exclusively for a moment (ADR 0009):
- * once the close has had it, every transfer stamped before that moment is committed or gone. The locks live in memory
- * and are released at commit or rollback.
- */
 @Repository
 public class PeriodRepository {
 

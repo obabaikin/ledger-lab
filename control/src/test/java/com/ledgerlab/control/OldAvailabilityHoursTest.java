@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 
-/** The migration that counts the requests of the hours summed up before requests were counted, from their own sums. */
 class OldAvailabilityHoursTest extends IntegrationTest {
 
     private static final String MIGRATION = "db/migration/V16__availability_old_hours.sql";
@@ -31,7 +30,6 @@ class OldAvailabilityHoursTest extends IntegrationTest {
         return clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(hours));
     }
 
-    /** As the version before requests were counted summed it up: no request counts. */
     private void oldHour(Instant hour, long total, long errors, long busy, int plannedMinutes, int outsideMinutes) {
         jdbc.sql(
             """

@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** The check of a period must notice corruption that keeps the totals intact. */
 class PeriodCheckTest extends IntegrationTest {
 
     @Autowired LedgerService ledger;

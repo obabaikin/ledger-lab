@@ -25,7 +25,7 @@ import java.util.concurrent.Future;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-/** The bank's numbers of this moment, read every tick; each part is the last one read and keeps it while its source cannot be read. */
+/** Each part keeps its last read while its source cannot be read. */
 @Component
 public class BankLive {
 
@@ -33,7 +33,6 @@ public class BankLive {
     private static final String JOB = "job";
     private static final double UP_VALUE = 1.0;
 
-    /** {@link #stats} holds the periods not reconciled yet, by their start; {@link #clients} may be from an earlier read than the last. */
     public record Snapshot(
         @Nullable LoadStatus clients,
         boolean clientsAnswered,

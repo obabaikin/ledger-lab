@@ -110,10 +110,7 @@ abstract class IntegrationTest {
         ReflectionTestUtils.setField(conductor, "settling", null);
     }
 
-    /**
-     * Runs {@code press} while another transaction holds the advisory lock {@code name}, as a press still calling out would.
-     * A press that waits for the lock fails the test after {@code patience} instead of hanging it: the lock is let go then.
-     */
+    /** Fails after {@code patience} instead of hanging when the press waits for the lock. */
     protected <T> T whileLockHeld(String name, Duration patience, Callable<T> press) throws Exception {
         try (var holder = dataSource.getConnection(); var presses = Executors.newVirtualThreadPerTaskExecutor()) {
             holder.setAutoCommit(false);

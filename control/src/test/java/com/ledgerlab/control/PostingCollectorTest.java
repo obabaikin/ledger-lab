@@ -52,7 +52,6 @@ class PostingCollectorTest extends IntegrationTest {
             .update();
     }
 
-    /** One value per minute, at the instant a minute after its start, as a range query at a step of a minute answers. */
     private void monitoring(String query, Map<Instant, String> valueByMinute) {
         var values = new ArrayList<List<Object>>();
         valueByMinute.forEach((minute, value) -> values.add(List.of(minute.plus(MINUTE).getEpochSecond(), value)));
@@ -66,7 +65,6 @@ class PostingCollectorTest extends IntegrationTest {
         monitoring(WITHIN_5S, Map.of(minute, within5s));
     }
 
-    /** Each series is a pod and the start times it told, every value at its own instant two seconds apart. */
     private void starts(List<Map<String, Object>> series) {
         prometheus.answerQuery("GET", PrometheusApi.QUERY_RANGE_PATH, "query=" + STARTS, 200,
             mapOf("status", "success", "data", mapOf("resultType", "matrix", "result", series)));

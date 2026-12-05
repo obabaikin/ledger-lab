@@ -2,11 +2,8 @@ package com.ledgerlab.generator.gateway;
 
 import java.util.Locale;
 
-/** How one request to the bank ended, as the client saw it. */
 public enum ResponseKind {
-    /** 2xx: the bank has the transfer. */
     ACCEPTED(true, false),
-    /** 4xx: the bank answered that the request is wrong. */
     INVALID(true, false),
     /** 503 busy: an answer, the transfer was not taken. */
     BUSY(true, false),
@@ -19,7 +16,6 @@ public enum ResponseKind {
     NO_RESPONSE(true, true),
     /** The client itself failed to send; says nothing about the bank. */
     SEND_ERROR(false, false),
-    /** Cut short by the generator's own stop. */
     CANCELLED(false, false);
 
     private final boolean aboutTheBank;
@@ -30,7 +26,6 @@ public enum ResponseKind {
         this.error = error;
     }
 
-    /** Whether the request counts when the bank's availability is measured. */
     public boolean isAboutTheBank() {
         return aboutTheBank;
     }

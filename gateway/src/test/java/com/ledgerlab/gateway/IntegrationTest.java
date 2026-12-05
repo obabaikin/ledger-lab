@@ -30,10 +30,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * One bank for all tests of a context: each test starts with no transfers, keys or closed periods, and puts the
- * transfers of a period it closes into the last ended one.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import({TestcontainersConfiguration.class, IntegrationTest.Topics.class})
 @ActiveProfiles("test")
@@ -161,13 +157,11 @@ abstract class IntegrationTest {
         publishResult(transferId, outcome, null);
     }
 
-    /** As the ledger answers: the event repeats the time the gateway accepted the transfer. */
     protected void publishResult(UUID transferId, TransferOutcome outcome, @Nullable RejectReason reason) throws Exception {
         var event = new TransferResultEvent(transferId, outcome, reason, Instant.now(), storedAcceptedAt(transferId));
         kafka.send(props.resultsTopic(), event.partitionKey(), objectMapper.writeValueAsString(event)).get();
     }
 
-    /** A result event as a newer ledger might write it, with values this gateway may not know. */
     protected void publishRawResult(UUID transferId, String json) throws Exception {
         kafka.send(props.resultsTopic(), transferId.toString(), json).get();
     }

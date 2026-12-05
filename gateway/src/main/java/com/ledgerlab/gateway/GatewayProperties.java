@@ -23,17 +23,13 @@ public record GatewayProperties(
     Periods periods,
     Latency latency
 ) {
-    /** The time from acceptance to result is counted in buckets with a bound at each of {@link #sloThresholds}. */
     public record Latency(List<Duration> sloThresholds) {
         public Latency {
             sloThresholds = List.copyOf(sloThresholds);
         }
     }
 
-    /**
-     * Up to {@link #rounds} rounds of the submission path. The gateway takes traffic after at most {@link #duration}; the rounds go
-     * on behind it for at most {@link #maxDuration}, and only then does it report itself warm.
-     */
+    /** Takes traffic after {@link #duration}; the rounds go on behind it up to {@link #maxDuration} before it reports warm. */
     public record WarmUp(int rounds, Duration duration, Duration maxDuration) {
     }
 
@@ -41,11 +37,9 @@ public record GatewayProperties(
     public record Inflight(int maxConcurrent) {
     }
 
-    /** At most {@link #maxConcurrent} submissions insert at once; one more waits up to {@link #waitLimit}, then is refused. */
     public record Admission(int maxConcurrent, @Name("wait") Duration waitLimit) {
     }
 
-    /** Each of {@link #writers} commits up to {@link #batchSize} submissions per transaction; a request waits up to {@link #answerTimeout}. */
     public record Accept(int batchSize, int writers, Duration answerTimeout) {
     }
 
@@ -59,10 +53,7 @@ public record GatewayProperties(
     public record Consumer(Duration retryBackoff) {
     }
 
-    /**
-     * Transfers are held for {@link #retention} after their period ended, and a repeated key gets the first answer for as
-     * long (ADR 0022). Keys older than that are deleted every {@link #keyCleanupInterval}, {@link #keyCleanupBatch} per statement.
-     */
+    /** A repeated key gets the first answer for as long as transfers are held (ADR 0022). */
     public record Periods(
         Duration length,
         Duration retention,

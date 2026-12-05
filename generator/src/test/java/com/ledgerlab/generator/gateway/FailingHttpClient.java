@@ -15,7 +15,6 @@ import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 
-/** An HTTP client whose every send fails the way the test says. */
 final class FailingHttpClient extends HttpClient {
 
     private final Supplier<IOException> failure;

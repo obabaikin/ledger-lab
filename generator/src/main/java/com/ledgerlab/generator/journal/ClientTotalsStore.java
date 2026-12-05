@@ -16,7 +16,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class ClientTotalsStore {
 
-    /** Reads missed in a row before the totals are no longer shown as now. */
     static final int STALE_AFTER_READS = 3;
 
     private static final String READ =
@@ -57,7 +56,6 @@ public class ClientTotalsStore {
     private final Duration staleAfter;
     private final boolean othersSentBefore;
     private volatile @Nullable Read last = null;
-    /** Touched by the scheduler's reads only, one at a time. */
     private long failedReadsInARow = 0L;
 
     private record Read(ClientTotals totals, Instant at) {
@@ -72,7 +70,6 @@ public class ClientTotalsStore {
         this.othersSentBefore = read(jdbc).sent() > 0;
     }
 
-    /** Whether clients sent before this generator started: its own counts then fall short of the totals. */
     public boolean othersSentBefore() {
         return othersSentBefore;
     }

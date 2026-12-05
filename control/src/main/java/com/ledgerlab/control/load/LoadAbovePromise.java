@@ -7,18 +7,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/**
- * Tells monitoring whether the bank is under a pulse outside the bounds it promises, by the speed and the aftermath the
- * availability is judged by. Read from the pulses kept, not from the press: a control that restarted meanwhile still
- * tells it, and a scrape never waits for the database.
- */
+/** Read from the pulses kept: a restarted control still tells it, and a scrape never waits for the database. */
 @Component
 public class LoadAbovePromise {
 
-    /**
-     * Read by the release check (infra/helm/ledger-lab/files/release_check.py), which leaves a window with it at 1
-     * unchecked and does not take a window with an unknown second in it for one within the promise.
-     */
+    /** Read by release_check.py: a window with it at 1 or unknown is not judged within the promise. */
     public static final String METRIC = "control.load.above.promise";
 
     private static final double ABOVE = 1;

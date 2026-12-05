@@ -12,7 +12,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Each spec kept in the repository must be exactly what the running gateway serves for its group. */
 class OpenApiSpecTest extends IntegrationTest {
 
     private static final String SERVERS = "servers";
@@ -61,7 +60,6 @@ class OpenApiSpecTest extends IntegrationTest {
         }
     }
 
-    /** The server URL carries the test's random port; it is not part of the contract. */
     private JsonNode normalized(JsonNode spec) {
         var copy = (ObjectNode) spec.deepCopy();
         copy.remove(SERVERS);

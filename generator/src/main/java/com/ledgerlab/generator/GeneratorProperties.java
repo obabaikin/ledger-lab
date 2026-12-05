@@ -15,7 +15,6 @@ public record GeneratorProperties(
     Duration requestTimeout,
     // Attempts per transfer, the first one included; past that the outcome stays unknown (ADR 0006).
     int maxAttempts,
-    // Pause before the second attempt; it doubles for each further one, with jitter.
     Duration retryBackoff,
     // Requests open at once; a transfer due beyond that is skipped and counted, not queued.
     int maxInFlight,
@@ -29,11 +28,7 @@ public record GeneratorProperties(
     Minutes minutes,
     ProfileProperties profile
 ) {
-    /**
-     * The base load: {@link #tps} new transfers a second all the time, or, with the {@link #profile} on, the profile's
-     * value at the moment. A pulse may raise that to {@link #maxPulseTps} for at most {@link #maxPulse}.
-     * {@link #waitShare} of the clients wait up to {@link #waitTimeout} for the final status.
-     */
+    /** With the {@link #profile} on, the base load follows it instead of {@link #tps}. */
     public record Load(
         boolean enabled,
         int tps,
@@ -41,17 +36,12 @@ public record GeneratorProperties(
         Duration maxPulse,
         double waitShare,
         Duration waitTimeout,
-        // How long the answers counted by minute are kept for whoever measures availability.
         Duration minutesRetention,
         BaseProfile profile
     ) {
     }
 
-    /**
-     * A day of the base load in {@link #timeZone}: {@link #nightTps} from {@link #nightStart} to {@link #nightEnd}; after that a random
-     * walk of {@link #steps} every {@link #stepMinutes} between {@link #dayMinTps} and {@link #dayMaxTps}, back at the night's value when
-     * the night starts. {@link #seed} with the date fixes the walk of each day.
-     */
+    /** {@link #seed} with the date fixes each day's random walk. */
     public record BaseProfile(
         boolean enabled,
         long seed,
@@ -104,11 +94,9 @@ public record GeneratorProperties(
     public record Accounts(int count, int blocked, int hot) {
     }
 
-    /** One writer commits up to {@link #batchSize} rows at once, {@link #flushInterval} after the first of them came. */
     public record Journal(int batchSize, Duration flushInterval) {
     }
 
-    /** The journal is cut by the bank's periods and held for {@link #retention} after a period ended (ADR 0022). */
     public record Periods(
         Duration length, Duration retention, Duration partitionsAhead, Duration maintenanceInterval, Duration lockTimeout, int unpartitionedDeleteBatch
     ) {
@@ -120,16 +108,11 @@ public record GeneratorProperties(
         }
     }
 
-    /** The clients' totals are read every {@link #readInterval} and their increments folded every {@link #rollupInterval}. */
     public record Totals(Duration readInterval, Duration rollupInterval) {
     }
 
-    /**
-     * One instance sends at a time. {@link #owner} names this instance in the lease, which lasts {@link #duration}; the holder
-     * renews it every {@link #renewEvery}, the others try to take it every {@link #acquireEvery}. The holder sends only until
-     * {@link #sendWindow} after it sent its last successful renewal: shorter than the lease, so a holder cut off from the
-     * database is silent before another may take over.
-     */
+    // The holder sends only until sendWindow after its last successful renewal: shorter than the lease, so a holder
+    // cut off from the database is silent before another may take over.
     public record Lease(String owner, Duration duration, Duration renewEvery, Duration acquireEvery, Duration sendWindow) {
         public Lease {
             if (owner.isBlank()) {
@@ -144,10 +127,7 @@ public record GeneratorProperties(
         }
     }
 
-    /**
-     * The answers counted by minute are added to the database every {@link #flushInterval}; a minute is given out
-     * {@link #settle} after its end, longer than a flush, so the last counts of a pod that stopped in it are in.
-     */
+    /** {@link #settle} is longer than a flush, so the last counts of a pod that stopped in the minute are in. */
     public record Minutes(Duration flushInterval, Duration settle) {
         public Minutes {
             if (settle.compareTo(flushInterval) <= 0) {
@@ -156,10 +136,6 @@ public record GeneratorProperties(
         }
     }
 
-    /**
-     * A report lists at most {@link #exampleLimit} transfers per kind of break; {@link #resolveConcurrency} unknown transfers are asked about at once.
-     * {@link #workMem} is Postgres's work_mem for the comparison's hash joins.
-     */
     public record Reconciliation(Duration statementTimeout, DataSize workMem, int exampleLimit, int resolveConcurrency) {
         /** Postgres refuses less, and only when the first reconciliation runs, an hour after the start. */
         public static final DataSize MIN_WORK_MEM = DataSize.ofKilobytes(64);

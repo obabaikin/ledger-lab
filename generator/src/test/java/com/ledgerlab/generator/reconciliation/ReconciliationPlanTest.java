@@ -22,11 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.util.unit.DataSize;
 
-/**
- * The comparison's counting queries are planned the way the comparison sets them up: each side read once and joined
- * through a hash, never a subquery or an index probe per row, so their time does not depend on the planner's view of
- * the cache.
- */
+/** Each side read once and joined through a hash, so the time does not depend on the planner's view of the cache. */
 class ReconciliationPlanTest extends IntegrationTest {
 
     private static final int TRANSFERS = 1_000;

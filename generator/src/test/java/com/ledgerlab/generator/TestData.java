@@ -28,7 +28,6 @@ public final class TestData {
     private TestData() {
     }
 
-    /** The generator's settings for a test, each with a default a test may change. */
     public static final class Settings {
         private final String url;
         private int maxAttempts = 3;

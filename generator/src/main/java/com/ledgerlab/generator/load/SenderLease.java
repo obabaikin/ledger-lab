@@ -10,10 +10,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/**
- * Lets one instance of the generator send at a time, so two pods during a deploy do not double the load. The lease is a
- * row in Postgres; whether this instance may send is decided in memory, by {@link #granted()}, without the database.
- */
+/** Two pods during a deploy must not double the load; {@link #granted()} decides in memory, without the database. */
 @Component
 public final class SenderLease implements SendPermission, SmartLifecycle {
 
@@ -34,17 +31,14 @@ public final class SenderLease implements SendPermission, SmartLifecycle {
     private final GeneratorProperties.Lease props;
     private final boolean enabled;
 
-    /**
-     * Held over a statement on the lease, so a release cannot be overtaken by a renewal still on its way. The renewer is
-     * not interrupted: a virtual thread interrupted in a socket read closes the connection under the pool.
-     */
+    // Held over a statement, so a release cannot be overtaken by a renewal on its way. The renewer is not interrupted:
+    // a virtual thread interrupted in a socket read closes the connection under the pool.
     private final Object statements = new Object();
     /** Guards the pair below: a renewal that answers after a stop must not grant sending again. */
     private final Object state = new Object();
     private boolean mayRenew = false;
     private volatile long sendUntilNanos = 0L;
     private volatile boolean held = false;
-    /** Touched under {@link #statements} only. */
     private boolean failing = false;
 
     public SenderLease(JdbcClient jdbc, GeneratorProperties props, MeterRegistry registry) {

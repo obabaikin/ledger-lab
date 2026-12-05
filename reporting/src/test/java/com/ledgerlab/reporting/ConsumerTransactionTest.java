@@ -12,7 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import tools.jackson.databind.ObjectMapper;
 
-/** A transfer's row and the numbers of its second are written together or not at all: a batch read again adds once. */
 class ConsumerTransactionTest extends IntegrationTest {
 
     private static final String REFUSE_NUMBERS = "ALTER TABLE second_stats ADD CONSTRAINT refuse_numbers CHECK (false) NOT VALID";

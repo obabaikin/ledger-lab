@@ -1,6 +1,5 @@
 package com.ledgerlab.control.generator;
 
-/** Control's model of the generator's internal API, checked against generator/openapi.json. */
 public final class GeneratorApi {
 
     public static final String LOAD_PATH = "/internal/load";

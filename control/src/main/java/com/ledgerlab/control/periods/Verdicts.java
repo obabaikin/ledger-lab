@@ -43,7 +43,6 @@ public final class Verdicts {
             ledger.rejectionsByReason());
     }
 
-    /** For a drained period: control asks for the ledger's check and the clients' reconciliation only once the books are final. */
     public static PeriodReport verdictOf(
         long entryCount,
         PeriodSummary gateway,

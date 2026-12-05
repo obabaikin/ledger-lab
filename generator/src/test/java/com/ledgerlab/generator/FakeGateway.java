@@ -35,12 +35,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * Minimal stand-in for the gateway's public API (gateway/openapi.json): submissions with an optional first-attempt
- * failure, a refusal, a slow answer, a slow answer to repeats of an id, a ledger rejection for waited requests, and a
- * 200 with a body as a newer gateway might send it; a transfer's status; and a period's statement, which lists every
- * transfer accepted in the period, as the ledger has settled them, in pages of {@link Options#statementPage}.
- */
+/** Stand-in for the gateway's public API (gateway/openapi.json), with the failures the tests need. */
 public final class FakeGateway implements AutoCloseable {
 
     // A test opens hundreds of connections at once; the system's default queue drops some, and the client gives up on them.
@@ -52,27 +47,22 @@ public final class FakeGateway implements AutoCloseable {
     public static final class Options {
         private boolean failFirstAttempt = false;
         private Integer refuseWith = null;
-        /** The first attempts of every transfer are refused as busy, as an overloaded gateway does. */
         private int busyAttempts = 0;
-        /** The first attempts of every transfer are refused as stopping, as an instance shutting down does. */
         private int stoppingAttempts = 0;
         private int retryAfterSeconds = 0;
         private Duration responseDelay = Duration.ZERO;
         private RejectReason rejectReason = null;
         private Duration repeatDelay = Duration.ZERO;
         private Function<SubmitTransferRequest, String> rawAnswer = null;
-        /** Runs when a submission has arrived, before it is answered. */
         private Consumer<SubmitTransferRequest> onArrival = request -> { };
         private Duration periodLength = Duration.ofHours(1);
         private boolean periodClosed = true;
         private int statementPage = 1_000;
         /** Status code to fail the given statement request with (numbered from 1), or null to serve it. */
         private IntFunction<Integer> statementFailure = request -> null;
-        /** Served with 200 instead of the statement, as a broken gateway might. */
         private String rawStatement = null;
         /** Changes a statement page (by the number of its request, from 1) before it is served, as a broken gateway might. */
         private BiFunction<Integer, Statement, Statement> tamperStatement = (request, statement) -> statement;
-        /** Status code to answer every question about a transfer with, or null to answer it. */
         private Integer transferFailure = null;
 
         public Options failFirstAttempt() {
@@ -165,7 +155,6 @@ public final class FakeGateway implements AutoCloseable {
         }
     }
 
-    /** A transfer the bank has. */
     record Accepted(StatementLine line, Instant acceptedAt) {
     }
 
@@ -208,7 +197,6 @@ public final class FakeGateway implements AutoCloseable {
         return attemptsById.values().stream().map(AtomicInteger::get).toList();
     }
 
-    /** A bank that has seen nothing, behaving as the options say; for a gateway shared by the tests of a class. */
     public void reset(Options behaviour) {
         options = behaviour;
         attemptsById.clear();
@@ -218,7 +206,6 @@ public final class FakeGateway implements AutoCloseable {
         transferQuestions.set(0);
     }
 
-    /** Puts a transfer into the bank as if it had been accepted then. */
     public void accept(UUID transferId, int from, int to, long amountCents, TransferStatus status, RejectReason reason, Instant acceptedAt) {
         accepted.put(transferId, new Accepted(new StatementLine(transferId, from, to, amountCents, status, reason), acceptedAt));
     }
@@ -359,7 +346,6 @@ public final class FakeGateway implements AutoCloseable {
         server.stop(0);
     }
 
-    /** Shaped as gateway/openapi.json's TransferResponse, though the generator reads fewer fields. */
     static String bankAnswer(UUID transferId, TransferStatus status, RejectReason reason, Instant acceptedAt) {
         var answer = new HashMap<String, Object>();
         answer.put("transferId", transferId);

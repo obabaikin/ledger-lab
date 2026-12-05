@@ -49,7 +49,6 @@ class ResponseMinutesTest {
         minutes.flush();
     }
 
-    /** The moment a minute that started then is given out. */
     private static Instant settled(Instant minute) {
         return minute.plusSeconds(60).plus(SETTLE);
     }

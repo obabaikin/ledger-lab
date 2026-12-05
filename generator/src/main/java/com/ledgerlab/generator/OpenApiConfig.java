@@ -8,7 +8,6 @@ import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** The internal API control calls; a copy is kept in generator/openapi.json and checked against the running app. */
 @Configuration
 public class OpenApiConfig {
 

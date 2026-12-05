@@ -21,7 +21,6 @@ public class PeriodCheckStarter {
         this.checker = checker;
     }
 
-    /** Asking again is harmless: a check that is running or kept is not started a second time. */
     public void start(Period period) {
         if (!running.add(period.start())) {
             return;

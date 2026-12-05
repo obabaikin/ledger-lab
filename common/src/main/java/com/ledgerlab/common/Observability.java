@@ -6,7 +6,6 @@ public final class Observability {
     private Observability() {
     }
 
-    /** Percentiles published for every latency timer, so dashboards can compare services. */
     public static double[] latencyPercentiles() {
         return LATENCY_PERCENTILES.clone();
     }

@@ -25,7 +25,6 @@ final class StubService implements AutoCloseable {
     volatile int status = 200;
     volatile Duration delay = Duration.ZERO;
 
-    /** {@link #headers} by lowercased name; {@link #params} form-decoded, empty without a query string. */
     record Call(String method, String path, String body, Map<String, String> headers, Map<String, String> params) {
     }
 
@@ -107,10 +106,7 @@ final class StubService implements AutoCloseable {
         answers.put(method + " " + path, new Answer(status, text, delay));
     }
 
-    /**
-     * An answer to one query string only, e.g. one PromQL query; {@code query} is the whole query string, form-decoded as
-     * Prometheus reads it. A range query is matched by its PromQL alone, {@code query=<PromQL>}, whatever its range.
-     */
+    /** A range query is matched by its PromQL alone, {@code query=<PromQL>}, whatever its range. */
     void answerQuery(String method, String path, String query, int status, Object body) {
         answer(method, path + "?" + query, status, body);
     }

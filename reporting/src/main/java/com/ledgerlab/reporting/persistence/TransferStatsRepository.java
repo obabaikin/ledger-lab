@@ -8,12 +8,8 @@ import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/**
- * Each write returns only the rows it changed, so the caller adds a transfer to the numbers once however often its
- * events are delivered. Whichever event comes first creates the row; the other completes it. A row made by a command
- * has an amount and no outcome, one made by a result has an outcome and no amount: that tells a created row from a
- * completed one.
- */
+// Each write returns only the rows it changed, so a transfer is added to the numbers once however often delivered.
+// A row made by a command has an amount and no outcome, one made by a result the reverse.
 @Repository
 public class TransferStatsRepository {
 
@@ -92,11 +88,8 @@ public class TransferStatsRepository {
             .list();
     }
 
-    /**
-     * Commands and results of the same transfers can be written by different instances at once; taking row locks
-     * in one order keeps them from deadlocking. One statement also cannot write a row twice, and a redelivered
-     * message can bring the same transfer twice in one batch.
-     */
+    // Commands and results of the same transfers may be written by several instances at once: one lock order. One
+    // statement also cannot write a row twice, and a redelivery can bring a transfer twice in one batch.
     private static <T> Collection<T> lockOrdered(List<T> rows, Function<T, TransferKey> key) {
         var ordered = new TreeMap<TransferKey, T>();
         rows.forEach(row -> ordered.putIfAbsent(key.apply(row), row));

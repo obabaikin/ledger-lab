@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
-/** The ledger's view of one period: clients' transfers by outcome, counted on request, and the kept check. */
 public record PeriodReconciliation(
     Instant periodStart,
     long postedTransfers,

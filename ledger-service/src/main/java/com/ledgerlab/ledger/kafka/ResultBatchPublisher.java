@@ -16,10 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * One batch per transaction: claim rows with SKIP LOCKED, send, mark published.
- * A crash between send and mark re-sends the batch (at-least-once); consumers are idempotent.
- */
+/** A crash between send and mark re-sends the batch (at-least-once); consumers are idempotent. */
 @Component
 public class ResultBatchPublisher {
 

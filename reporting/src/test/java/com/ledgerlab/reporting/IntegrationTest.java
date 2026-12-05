@@ -22,7 +22,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** One bank for all tests of a context: each test starts with no transfers and no numbers. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
@@ -74,7 +73,6 @@ abstract class IntegrationTest {
             result.processedAt());
     }
 
-    /** As the consumer stores a batch of commands: the rows and the numbers in one transaction. */
     protected void store(TransferCommand... commands) {
         var rows = Arrays.stream(commands).map(IntegrationTest::row).toList();
         tx.executeWithoutResult(status -> seconds.add(transfers.writeAccepted(rows)));

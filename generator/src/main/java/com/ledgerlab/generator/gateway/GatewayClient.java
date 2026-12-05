@@ -103,7 +103,6 @@ public class GatewayClient {
         throw unexpected(code, what);
     }
 
-    /** The transfer as the bank has it now, or null if the bank does not have it. */
     public @Nullable TransferResponse transfer(UUID transferId) {
         var what = "transfer " + transferId;
         var response = get(GatewayApi.transferPath(transferId), what);
@@ -268,10 +267,7 @@ public class GatewayClient {
         return ResponseKind.SERVER_ERROR;
     }
 
-    /**
-     * The HTTP client hands on anything thrown while it sends as an IOException around it. An I/O failure may pass on a
-     * retry; an error in the client itself will not, and the request may have left before it.
-     */
+    /** An I/O failure may pass on a retry; an error in the client itself will not, and the request may have left. */
     private static boolean isSendError(IOException e) {
         var cause = e.getCause();
         return cause != null && !(cause instanceof IOException);

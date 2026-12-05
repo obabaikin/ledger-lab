@@ -22,10 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/**
- * The one writer of the client journal: rows gather for a moment and go in one transaction, intents and outcomes
- * together. A client waits for its intent to be committed; an outcome is handed over and not waited for.
- */
+/** A client waits for its intent to be committed; an outcome is handed over and not waited for. */
 @Component
 public class JournalWriter implements ClientJournal, SmartLifecycle {
 
@@ -35,11 +32,8 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
 
     private static final String INSERT_INTENT =
         "INSERT INTO intents (sent_at, transfer_id, from_account, to_account, amount_cents) VALUES (?, ?, ?, ?, ?)";
-    /**
-     * The first outcome stands: one written again, or after the bank was asked, adds nothing. One statement over arrays,
-     * not a batch: with reWriteBatchedInserts the driver does not tell which rows of a batch went in, and the totals
-     * count only those.
-     */
+    // One statement over arrays, not a batch: with reWriteBatchedInserts the driver does not tell which rows of a
+    // batch went in, and the totals count only those.
     static final String INSERT_OUTCOMES =
         """
         INSERT INTO outcomes (sent_at, transfer_id, outcome, bank_status, reject_reason, accepted_at)
@@ -57,9 +51,7 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
     private final LinkedBlockingQueue<Row> queue = new LinkedBlockingQueue<>();
     private volatile @Nullable Thread writer = null;
     private volatile boolean accepting = false;
-    /** Read and written by the writer's thread only. */
     private long failedInARow = 0L;
-    /** Refusals of the batches that could not be written, carried into the next batch; the writer's thread only. */
     private long refusalsCarried = 0L;
 
     sealed interface Row {
@@ -124,7 +116,6 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
         queue.add(new Refusal());
     }
 
-    /** Written at once, for the caller that asked the bank about unknown transfers and goes on only when they are stored. */
     public void writeNow(List<Outcome> outcomes) {
         tx.executeWithoutResult(status -> TotalsDelta.of(0, insertOutcomes(outcomes), 0).insert(jdbc));
     }
@@ -219,7 +210,6 @@ public class JournalWriter implements ClientJournal, SmartLifecycle {
         writer = Thread.ofVirtual().name("journal-writer").start(this::write);
     }
 
-    /** Everything handed over before the stop is written first. */
     @Override
     public synchronized void stop() {
         var writing = writer;

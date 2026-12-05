@@ -48,11 +48,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
-/**
- * The bank's clients, sending all the time (ADR 0021). A pacer launches the target number of transfers a second,
- * spread evenly; each is a virtual thread over a blocking HTTP call, so slow answers do not slow the pace. A transfer
- * is written to the client journal before its request leaves.
- */
+/** Each transfer is a virtual thread over a blocking call, so slow answers do not slow the pace (ADR 0021). */
 @Component
 public class Load implements SmartLifecycle {
 
@@ -69,7 +65,6 @@ public class Load implements SmartLifecycle {
     private static final SubmissionResult CUT_SHORT =
         new SubmissionResult(null, null, null, GatewayClient.FIRST_ATTEMPT, SubmissionOutcome.UNKNOWN, Duration.ZERO, 0);
     private static final Duration DRAIN_POLL = Duration.ofMillis(10);
-    /** Time for a request that has just timed out to finish its thread. */
     private static final Duration STOP_GRACE_MARGIN = Duration.ofSeconds(1);
     private static final double NANOS_PER_SECOND = TimeUnit.SECONDS.toNanos(1);
     /** Same percentiles as the bank's services publish, so dashboards can put them side by side. */
@@ -108,14 +103,12 @@ public class Load implements SmartLifecycle {
     private final LongAdder notJournaled = new LongAdder();
     private final AtomicLong open = new AtomicLong();
     private final Map<ResponseKind, Counter> responses = new EnumMap<>(ResponseKind.class);
-    /** How long a user waited for a final answer to one press, retries and their pauses included. */
     private final Map<SubmissionKind, Timer> submissionLatency = new EnumMap<>(SubmissionKind.class);
     /** One point per answered send; a histogram, so percentiles can be taken over any mix of tags. */
     private final Map<SendTimerKey, Timer> sendLatency = new HashMap<>();
 
     private volatile @Nullable Instant startedAt = null;
     private volatile boolean running = false;
-    /** Opens when the load stops, for a duplicate that waits for its moment. */
     private final CountDownLatch noLongerRunning = new CountDownLatch(1);
     private volatile @Nullable Thread pacer = null;
 
@@ -278,10 +271,7 @@ public class Load implements SmartLifecycle {
         }
     }
 
-    /**
-     * Raises the load to {@code tps} for {@code length} from now. Pulses do not add up: while several are in effect,
-     * the highest of them and the base sets the pace.
-     */
+    /** Pulses do not add up: the highest of them and the base sets the pace. */
     public void pulse(int tps, Duration length) {
         if (tps < 1 || tps > props.maxPulseTps()) {
             throw new InvalidPulseException("tps must be between 1 and " + props.maxPulseTps());
@@ -306,10 +296,7 @@ public class Load implements SmartLifecycle {
         return pulse == null ? base : Math.max(base, pulse.tps());
     }
 
-    /**
-     * Stops the clients: no new transfers, no retries. Requests already sent get {@link #stopGrace()} to receive
-     * their answer; whatever is left after that is cancelled and stays unknown.
-     */
+    /** Requests already sent get {@link #stopGrace()} for their answer; what is left then stays unknown. */
     @Override
     public void stop() {
         synchronized (this) {

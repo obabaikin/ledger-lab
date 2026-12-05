@@ -40,10 +40,7 @@ public class DeferredCreditRepository {
             .single();
     }
 
-    /**
-     * Not "rows after the last applied id": batches commit out of id order, so a row with a lower id can appear
-     * after a higher one was applied.
-     */
+    /** Not "after the last applied id": batches commit out of id order. */
     public List<AppliedCredit> takePending(int limit) {
         return jdbc.sql(
             """

@@ -35,11 +35,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 
-/**
- * There is one bank, so every test starts by emptying it and opens the accounts it needs. Its transfers are accepted
- * in the last period that has ended, the one a test can reconcile; the balances at that period's start are kept as
- * the snapshot the period's check compares with.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
@@ -101,7 +96,6 @@ abstract class IntegrationTest {
         return ledger.applyBatch(java.util.List.of(command)).getFirst();
     }
 
-    /** Accepted in the test's period, each at its own microsecond. */
     protected TransferCommand transfer(int from, int to, long amountCents) {
         return transferAt(period.start().plus(accepted.incrementAndGet(), ChronoUnit.MICROS), from, to, amountCents);
     }
@@ -122,7 +116,6 @@ abstract class IntegrationTest {
         return bankJdbc.sql("SELECT count(*) FROM deferred_credits").query(Long.class).single();
     }
 
-    /** Of the clients' accounts; the pool's is read with {@link #poolBalance()}. */
     protected Map<Integer, Long> balances() {
         return accountRepository.findAll().stream()
             .filter(account -> account.accountNo() >= Account.FIRST_CLIENT_ACCOUNT_NO)
@@ -139,7 +132,6 @@ abstract class IntegrationTest {
         return periodService.reconciliation(period.start());
     }
 
-    /** Makes the check of the test's period anew, whatever an earlier call in the test has kept. */
     protected PeriodCheck check() {
         return check(period);
     }

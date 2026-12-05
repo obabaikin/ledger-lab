@@ -41,9 +41,8 @@ public class LoadService {
     }
 
     /**
-     * The lock is held over the call to the generator; a press meanwhile is refused at once rather than holding a pooled
-     * connection while it waits, and told to ask again once that call is over, as this press's pulse is not known yet. A
-     * pulse the generator may have taken without saying so is kept: the next press waits for it as for any.
+     * The lock is held over the generator call; a press meanwhile is refused at once instead of holding a pooled
+     * connection. A pulse the generator may have taken without saying so is kept.
      */
     @Transactional(noRollbackFor = GeneratorDidNotAnswerException.class)
     public Pulse raise(UUID sessionId, @Nullable Integer tps, @Nullable Integer seconds) {
@@ -95,7 +94,6 @@ public class LoadService {
         return new Pulse(tps, pulse.until());
     }
 
-    /** 0 when a pulse may be started now; the same number a refused press sends as Retry-After. */
     @Transactional(readOnly = true)
     public long readyInSeconds() {
         var lastUntil = pulses.lastUntil();

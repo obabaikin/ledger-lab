@@ -46,11 +46,6 @@ public class TransferService {
         this.latency = TransferLatency.timer(registry, props.latency().sloThresholds());
     }
 
-    /**
-     * One transaction and one insert for many requests; each gets, in the same order, the outcome it would have had
-     * alone: its row, or {@link IdempotencyConflictException}. The responses go out after the commit, before Kafka is
-     * involved.
-     */
     @Transactional
     public List<AcceptOutcome> acceptAll(List<TransferRequest> requests) {
         periods.lockAccepting();
@@ -115,18 +110,13 @@ public class TransferService {
         return existing;
     }
 
-    /**
-     * The only writer of results, one transaction per poll; a waiting client reads the committed row, so a final
-     * status it has seen is never followed by an older one. Latency uses database timestamps only, because JVM and
-     * database clocks may drift apart.
-     */
+    /** Latency uses database timestamps only: JVM and database clocks may drift apart. */
     @Transactional
     public void recordResults(List<LedgerResult> results) {
         transfers.applyResults(results).forEach(applied -> latency.record(
             Duration.between(applied.acceptedAt(), Objects.requireNonNull(applied.resultedAt(), "resultedAt of an applied result"))));
     }
 
-    /** By the key alone, as a client asks; a transfer older than the idempotency window is not found. */
     public @Nullable Transfer find(UUID transferId) {
         return transfers.find(transferId, keysSince());
     }

@@ -6,17 +6,10 @@ import java.util.Random;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Shapes the traffic like a retail bank: most payments go to a few merchants (hot accounts),
- * a small share is deliberately invalid so that rejections show up in the results.
- */
 public final class LoadProfile {
 
-    /**
-     * Amount that no account can cover, to provoke INSUFFICIENT_FUNDS: 10 000 000 EUR, above a 10 000 EUR opening
-     * balance plus what a merchant collects at 400 TPS in the hour before the pool takes it back (about 860 000 EUR),
-     * so it is never posted.
-     */
+    // Above a 10 000 EUR opening balance plus what a merchant collects at 400 TPS in the hour before the pool takes
+    // it back (about 860 000 EUR), so it is never posted.
     public static final long OVERSIZED_AMOUNT_CENTS = 1_000_000_000L;
     public static final double DEFAULT_HOT_SHARE = 0.3;
 
@@ -26,9 +19,7 @@ public final class LoadProfile {
     private static final double MAX_INVALID_SHARE = 0.5;
 
     private final int accountCount;
-    // The last blockedAccounts account numbers are blocked (ledger convention).
     private final int blockedAccounts;
-    // Account numbers 1..hotAccounts receive hotShare of all payments.
     private final int hotAccounts;
     private final double hotShare;
     private final Random random;

@@ -8,10 +8,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import org.springframework.stereotype.Component;
 
-/**
- * The event wakes a request before the recorder's commit shows in the row, so the request reads until it does.
- * It never writes the result itself: a second writer of the same row waited for the recorder's batch, and the batch for it.
- */
+// The event wakes a request before the recorder's commit shows, so it reads until it does. It never writes the
+// result: a second writer of the row waited for the recorder's batch, and the batch for it.
 @Component
 public class RecordedResultReader {
 
@@ -33,7 +31,6 @@ public class RecordedResultReader {
             .register(registry);
     }
 
-    /** The row once it is final, or as it stands after the last read or when {@code deadlineNanos} (of {@link System#nanoTime}) passes. */
     public Transfer readFinal(Transfer accepted, long deadlineNanos) throws InterruptedException {
         var key = TransferKey.of(accepted);
         var pause = firstPause;

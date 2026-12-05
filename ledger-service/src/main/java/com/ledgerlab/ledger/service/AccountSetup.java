@@ -6,7 +6,6 @@ public record AccountSetup(
     int blockedAccounts,
     long poolOpeningBalanceCents
 ) {
-    /** A transfer needs a sender and a different receiver. */
     public static final int MIN_ACCOUNTS = 2;
 
     public AccountSetup {

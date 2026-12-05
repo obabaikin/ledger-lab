@@ -16,10 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
-/**
- * The reconciliation of a period of a hundred thousand transfers, with statistics gathered before the period's journal
- * was written: as on a server where autoanalyze has not yet reached the hour's partitions.
- */
+/** Statistics gathered before the journal was written, as before autoanalyze reaches the hour's partitions. */
 class ReconciliationAtScaleTest extends IntegrationTest {
 
     private static final int TRANSFERS = 100_000;

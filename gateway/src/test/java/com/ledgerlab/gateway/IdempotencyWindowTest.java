@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
-/** A key is remembered for the idempotency window, which is as long as transfers are held (ADR 0022). */
 class IdempotencyWindowTest extends IntegrationTest {
 
     private static final Duration MARGIN = Duration.ofMinutes(1);

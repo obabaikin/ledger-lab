@@ -83,7 +83,6 @@ class PeriodConductorTest extends BankIntegrationTest {
         gateway.answer("GET", forPeriod(GatewayApi.SUMMARY_PATH, period), 200, summary(period, ACCEPTED, posted, REJECTED, REASONS));
     }
 
-    /** Every action from the close to the deadline, each when it is due. */
     private void tickUpToTheDeadline(Instant period) {
         conductor.tick(closingTimeOf(period));
         ticks(countTimeOf(period), deadlineOf(period), RETRY_WAIT);

@@ -20,10 +20,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 
-/**
- * Client reconciliations run in the background, one at a time: reading a period's statement takes longer than a
- * caller waits. Their state is kept in memory for as long as the journal holds the period.
- */
+/** In the background, one at a time: reading a period's statement takes longer than a caller waits. */
 @Component
 public class PeriodReconciliations implements DisposableBean {
 
@@ -46,7 +43,6 @@ public class PeriodReconciliations implements DisposableBean {
         this.registry = registry;
     }
 
-    /** Starts the reconciliation, also one that was done or failed before; one that is running is not started twice. */
     public PeriodReconciliation start(Instant periodStart) {
         var period = ended(periodStart);
         return byPeriod.compute(periodStart, (start, known) -> {
@@ -101,7 +97,6 @@ public class PeriodReconciliations implements DisposableBean {
         return new PeriodReconciliation(period.start(), ReconciliationState.FAILED, failure, null);
     }
 
-    /** The period, if it lies on the grid, has ended and the journal still holds it. */
     private Period ended(Instant periodStart) {
         var now = clock.instant();
         if (!Period.startsOnGrid(periodStart, periods.length())) {
@@ -117,10 +112,7 @@ public class PeriodReconciliations implements DisposableBean {
         return period;
     }
 
-    /**
-     * A period's statement may list a transfer sent in the period before, so a period counts as held only while the
-     * journal of the one before is: that one's partitions are dropped a period earlier than its own.
-     */
+    /** A statement may list a transfer of the period before, whose partitions are dropped a period earlier. */
     private boolean isExpired(Instant periodStart, Instant now) {
         return !periodStart.isAfter(now.minus(periods.retention()));
     }

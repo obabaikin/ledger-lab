@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChaosService {
 
     private static final long MILLIS_PER_SECOND = 1000L;
-    /** Read by the release check (infra/helm/ledger-lab/files/release_check.py), which leaves a window with chaos in it unchecked. */
+    /** Read by release_check.py, which leaves a window with chaos in it unchecked. */
     public static final String METRIC = "control.chaos.events";
 
     private static final Logger log = LoggerFactory.getLogger(ChaosService.class);
@@ -49,10 +49,7 @@ public class ChaosService {
         this.crashes = Counter.builder(METRIC).description("Chaos presses that sent a crash to the ledger").register(registry);
     }
 
-    /**
-     * The lock is held over the calls to the instances; a press meanwhile is refused at once rather than holding a pooled
-     * connection while it waits. It is told to ask again once those calls are over: this press's outcome is not known yet.
-     */
+    /** The lock is held over the calls; a press meanwhile is refused at once instead of holding a pooled connection. */
     @Transactional
     public ChaosEvent crash(UUID sessionId) throws InterruptedException, ExecutionException {
         var session = invites.findSession(sessionId);
@@ -86,7 +83,6 @@ public class ChaosService {
         return event;
     }
 
-    /** 0 when chaos may be used now; the same number a refused press sends as Retry-After. */
     @Transactional(readOnly = true)
     public long readyInSeconds() {
         return props.chaos().enabled() ? secondsUntilReady(events.lastAt(), clock.now()) : 0;

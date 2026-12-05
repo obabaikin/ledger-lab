@@ -7,12 +7,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestInstanceFactoryContext;
 import org.junit.jupiter.api.extension.TestInstancePreConstructCallback;
 
-/**
- * A test reads the current period (an hour in tests) more than once, and a new hour between two reads makes it read two
- * periods. Close to the hour's end the test starts after it instead; before its instance is made, as the instance
- * takes the time in its fields. The first test of a context also waits for the containers and the application to start
- * after its instance is made.
- */
+/** Near the hour's end a test starts after it: a new hour between two reads of the current period reads two periods. */
 public class AwayFromTheHoursEnd implements TestInstancePreConstructCallback {
 
     private static final Duration LONGEST_START_AND_TEST = Duration.ofMinutes(2);

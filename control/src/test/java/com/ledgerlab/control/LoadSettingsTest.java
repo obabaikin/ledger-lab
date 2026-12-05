@@ -18,7 +18,6 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
-/** Control binds its load settings at start; settings it cannot offer stop it there. */
 class LoadSettingsTest {
 
     private static Map<String, String> settings() {

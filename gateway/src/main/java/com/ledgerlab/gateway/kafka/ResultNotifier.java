@@ -4,11 +4,8 @@ import com.ledgerlab.gateway.service.ResultWaiters;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
-/**
- * Notification path: every instance sees every result so that the instance holding an open
- * request can answer it. Per-instance anonymous group that never commits offsets: nothing to
- * replay after a restart, and the broker drops the empty group instead of keeping it.
- */
+// Every instance sees every result, to answer its own open requests. An anonymous group that never commits
+// offsets: nothing to replay after a restart, and the broker drops the empty group.
 @Component
 public class ResultNotifier {
 

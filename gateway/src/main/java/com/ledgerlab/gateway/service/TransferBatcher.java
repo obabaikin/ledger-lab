@@ -25,10 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
-/**
- * Submissions wait in one queue; each writer takes what gathered while its last batch committed, so a lone request
- * goes at once and a busy gateway commits many per transaction. The admission limit bounds the queue.
- */
+/** Each writer takes what gathered while its last batch committed: a lone request goes at once. */
 @Component
 public class TransferBatcher {
 
@@ -104,7 +101,6 @@ public class TransferBatcher {
         }
     }
 
-    /** Returns after the commit, with the outcome a request of its own would have had. */
     public Transfer accept(TransferRequest request) throws InterruptedException {
         var pending = new Pending(request);
         queue.put(pending);
@@ -155,10 +151,8 @@ public class TransferBatcher {
         }
     }
 
-    /**
-     * A batch whose data the database refused is written again one by one, so that request fails alone. Any other
-     * failure (no connection, the database down) fails the whole batch: one by one would only multiply it.
-     */
+    // Refused data is written again one by one, so that request fails alone; any other failure fails the whole batch,
+    // as one by one would only multiply it.
     private void write(List<Pending> batch) {
         List<AcceptOutcome> outcomes;
         try {

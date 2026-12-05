@@ -33,15 +33,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * Runs the submission path before the gateway takes traffic: a cold JIT answered the first seconds after a deploy
- * with 503 busy. Every round is rolled back, so nothing reaches the transfers, the outbox or Kafka. The gateway takes
- * traffic after the short limit, so a deploy does not wait; {@link #WARM} reads 1 once the rounds are over.
- */
+/** A cold JIT answered the first seconds after a deploy with 503 busy. Every round is rolled back. */
 @Component
 public class TransferWarmUp implements ApplicationRunner {
 
-    /** 1 once the rounds are done or their limit passed. */
     public static final String WARM = "gateway.warm_up.complete";
     private static final int NOT_WARM = 0;
     private static final int WARM_VALUE = 1;

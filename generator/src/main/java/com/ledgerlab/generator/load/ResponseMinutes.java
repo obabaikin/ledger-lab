@@ -16,11 +16,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/**
- * The clients' view of the bank's availability, minute by minute. Counted in memory and added to the database every
- * {@code generator.minutes.flush-interval} and when the load stops, so a minute two instances shared holds both their
- * counts and a stop loses none. A minute without requests has no entry at all.
- */
+/** Added to the database in flushes, so a minute two instances shared holds both their counts. */
 @Component
 public class ResponseMinutes {
 
@@ -34,9 +30,7 @@ public class ResponseMinutes {
     private final MinuteStore store;
     private final Duration retention;
     private final Duration settle;
-    /** Counts not added to the store yet. */
     private final ConcurrentSkipListMap<Long, Counts> pending = new ConcurrentSkipListMap<>();
-    /** Touched in {@link #flush()} only, which runs one at a time. */
     private boolean failing = false;
     private long droppedBefore = Long.MIN_VALUE;
 
@@ -72,10 +66,7 @@ public class ResponseMinutes {
         flush();
     }
 
-    /**
-     * Adds what was counted since the last flush. A count is taken off only once the store has it: a failed write
-     * leaves it for the next flush.
-     */
+    /** A count is taken off only once the store has it: a failed write leaves it for the next flush. */
     public synchronized void flush() {
         var running = minuteOf(clock.instant());
         var taken = new ArrayList<Taken>();
@@ -121,10 +112,6 @@ public class ResponseMinutes {
         }
     }
 
-    /**
-     * Minutes that are over, oldest first. A minute is given out only {@code generator.minutes.settle} after its end,
-     * so the last counts of an instance that stopped in it are in.
-     */
     public List<MinuteResponses> completeAfter(@Nullable Instant after) {
         var now = clock.instant();
         var last = minuteOf(now.minus(settle).minus(MINUTE));

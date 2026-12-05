@@ -12,7 +12,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class InviteRequestService {
 
-    /** Tells mailed invites from the hand-made `look-` ones. */
     private static final String MAILED_TOKEN_PREFIX = "mail-";
     private static final long MILLIS_PER_SECOND = 1000L;
 

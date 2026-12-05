@@ -12,7 +12,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
-/** The periods' enums mirror the CHECK constraints on periods; this fails if one side gains a value the other lacks. */
 class SchemaEnumConsistencyTest extends IntegrationTest {
 
     private static final Instant PERIOD = Instant.parse("2026-11-10T11:00:00Z");

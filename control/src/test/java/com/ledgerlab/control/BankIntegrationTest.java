@@ -23,7 +23,6 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** The tests pass the conductor the time of each tick, so a period's hour takes them no time. */
 abstract class BankIntegrationTest extends IntegrationTest {
 
     protected static final Duration LENGTH = Duration.ofHours(1);
@@ -50,7 +49,6 @@ abstract class BankIntegrationTest extends IntegrationTest {
         return counter == null ? 0 : counter.count();
     }
 
-    /** The calls of this kind control made in this test, by every instance of it. */
     protected int calls(PeriodCall call) {
         return (int) (callCount(call) - callsBefore.getOrDefault(call, 0.0));
     }
@@ -75,14 +73,12 @@ abstract class BankIntegrationTest extends IntegrationTest {
         return endOf(period).plus(VERDICT_DEADLINE);
     }
 
-    /** A tick every {@code step} from {@code from} up to, not including, {@code to}. */
     protected void ticks(Instant from, Instant to, Duration step) {
         for (var at = from; at.isBefore(to); at = at.plus(step)) {
             conductor.tick(at);
         }
     }
 
-    /** The bank starts in the period: control opens the one its first tick falls in. */
     protected void bankStartedIn(Instant period) {
         conductor.tick(period.plusSeconds(600));
     }
@@ -105,7 +101,6 @@ abstract class BankIntegrationTest extends IntegrationTest {
         conductor.tick(askTimeOf(period));
     }
 
-    /** A new instance of control knows nothing of the period the one before it was settling. */
     protected void controlRestarts() {
         ReflectionTestUtils.setField(conductor, "settling", null);
     }

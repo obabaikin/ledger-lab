@@ -6,7 +6,6 @@ import com.ledgerlab.control.load.LoadRepository;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** The periods' reports and the hours' sums are kept for good; what they were made from is not. */
 @Component
 public class Cleanup {
 

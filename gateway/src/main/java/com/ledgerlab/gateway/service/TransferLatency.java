@@ -5,10 +5,7 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
 
-/**
- * A histogram rather than percentiles: buckets add up over the gateway's instances and over any minute, and a bucket at
- * each threshold counts the transfers within it exactly (docs/guides/slo.md).
- */
+/** A histogram rather than percentiles: buckets add up over instances and minutes (docs/guides/slo.md). */
 public final class TransferLatency {
 
     public static final String NAME = "gateway.transfer.latency";

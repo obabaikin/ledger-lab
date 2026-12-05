@@ -53,7 +53,6 @@ class PoolTest extends IntegrationTest {
         return props.round().dividedBy(ACCOUNTS);
     }
 
-    /** As if the round last moved, and the hot accounts were last swept, this long before {@code now}. */
     private void lastMoved(Instant now, Duration roundAgo, Duration sweepAgo) {
         jdbc.sql("UPDATE pool_state SET round_advanced_at = :round, hot_swept_at = :sweep")
             .param("round", Timestamp.from(now.minus(roundAgo)))

@@ -72,10 +72,7 @@ class LoadTest {
         return (long) registry.get(Load.RESPONSES_METRIC).tag(Load.KIND_TAG, kind.tag()).counter().count();
     }
 
-    /**
-     * Transfers by the number of their requests the bank saw. A stop cuts off the retry or the duplicate of a
-     * transfer that was between its two sends, so a test of two sends counts the transfers that got both.
-     */
+    /** A stop cuts off a transfer between its two sends, so a test of two sends counts those that got both. */
     private static long sentTimes(FakeGateway gateway, int times) {
         return gateway.attempts().stream().filter(attempts -> attempts == times).count();
     }

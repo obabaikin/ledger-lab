@@ -13,7 +13,6 @@ public record ReportingProperties(
     public record Consumer(Duration retryBackoff) {
     }
 
-    /** A period's numbers and the rows of its transfers are held for {@link #retention} after it ended (ADR 0022). */
     public record Periods(
         Duration length,
         Duration retention,

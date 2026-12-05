@@ -18,7 +18,6 @@ public class JournalRepository {
 
     public record IntentKey(Instant sentAt, UUID transferId) {
 
-        /** Before every intent sent in the period: no transfer has this id. */
         public static IntentKey before(Period sentIn) {
             return new IntentKey(sentIn.start(), new UUID(0L, 0L));
         }

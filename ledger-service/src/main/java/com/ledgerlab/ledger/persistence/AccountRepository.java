@@ -20,7 +20,6 @@ public class AccountRepository {
         this.jdbc = jdbc;
     }
 
-    /** Opens the accounts that do not exist yet; an existing one keeps its balance and status. */
     public int openMissing(int firstAccountNo, int lastAccountNo, int firstBlockedAccountNo, long openingBalanceCents) {
         return jdbc.sql(
             """
@@ -42,11 +41,8 @@ public class AccountRepository {
         return jdbc.sql("SELECT * FROM accounts ORDER BY account_no").query(Account.class).list();
     }
 
-    /**
-     * FOR NO KEY UPDATE, the lock an UPDATE of the balance takes anyway: journal and deferred-credit rows take KEY SHARE
-     * on the account through their foreign keys, and FOR UPDATE would wait for every open batch that credits it.
-     * One order for every caller, so a batch, the credit applier and the pool wait for each other instead of deadlocking.
-     */
+    // FOR NO KEY UPDATE: journal and credit rows take KEY SHARE through their foreign keys, which FOR UPDATE would
+    // wait for. One order for every caller, so batches, the applier and the pool wait instead of deadlocking.
     public List<Account> lockAll(Set<Integer> accountNos) {
         if (accountNos.isEmpty()) {
             return List.of();

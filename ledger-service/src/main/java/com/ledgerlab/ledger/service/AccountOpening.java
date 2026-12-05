@@ -9,10 +9,7 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.stereotype.Component;
 
-/**
- * The bank's accounts are opened once: every start adds the ones the configured count asks for and that are not there,
- * and never touches an existing one. Before the consumers start, so no transfer meets a bank without accounts.
- */
+/** Before the consumers start, so no transfer meets a bank without accounts. */
 @Component
 @DependsOnDatabaseInitialization
 public class AccountOpening implements InitializingBean {
@@ -37,7 +34,6 @@ public class AccountOpening implements InitializingBean {
         }
     }
 
-    /** Client accounts are numbered from 1; the last {@link AccountSetup#blockedAccounts} of them are blocked. */
     public int open(AccountSetup setup) {
         var firstBlocked = setup.accountCount() - setup.blockedAccounts() + 1;
         return accounts.openMissing(Account.POOL_ACCOUNT_NO, Account.POOL_ACCOUNT_NO, firstBlocked, setup.poolOpeningBalanceCents())

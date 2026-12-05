@@ -32,10 +32,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/**
- * Reconciles the bank's periods one at a time, oldest first: the ledger compares a period's balances with those of the
- * period before, and the clients settle what they did not know of the period before.
- */
+/** One period at a time, oldest first: each period's checks build on the period before. */
 @Service
 public class PeriodConductor {
 
@@ -53,10 +50,7 @@ public class PeriodConductor {
     private final ControlProperties.Periods props;
     private final ControlProperties.Reporting reportingProps;
     private final Map<PeriodCall, Counter> calls = new EnumMap<>(PeriodCall.class);
-    /**
-     * The period this instance of control is settling. One it finds half settled was left by an instance before it: its
-     * limits start again, as the time control was down says nothing about the bank.
-     */
+    /** A half-settled period left by an earlier instance starts its limits again: control's downtime says nothing about the bank. */
     private volatile @Nullable Instant settling;
 
     public PeriodConductor(
@@ -159,7 +153,6 @@ public class PeriodConductor {
         }
     }
 
-    /** Of all instances of control, one takes an action that is due; the action is due again after a wait unless it moves the period on. */
     private boolean tookNextAction(BankPeriod period, Instant now) {
         return periods.takeNextAction(period.start(), period.state(), now, retryAt(period, now)) == 1;
     }
@@ -199,10 +192,7 @@ public class PeriodConductor {
         }
     }
 
-    /**
-     * Each count reads the whole period in the gateway and the ledger, so it is made once the transfers are long written,
-     * and again only after a wait while the counts do not agree yet.
-     */
+    /** Each count reads the whole period, so it waits until the transfers are long written and repeats only after a wait. */
     private void count(BankPeriod period, Instant now) throws InterruptedException {
         var start = period.start();
         var pastDeadline = pastDeadline(period, now);
@@ -249,9 +239,8 @@ public class PeriodConductor {
         if (!Verdicts.reasonsSettled(bank) && !pastDeadline) {
             return;
         }
-        // The ledger's check is asked for only on books that are final: it is made once and kept, and a transfer booked
-        // after it would show as a difference of the next period.
-        // Past the deadline this instance asks at once; the next action stays in the future, so no other instance takes it meanwhile.
+        // Asked only on final books: the check is made once and kept. Past the deadline this instance asks at once;
+        // the next action stays in the future, so no other instance takes it meanwhile.
         var askAt = pastDeadline ? now.plus(props.retryWait()) : earlier(now.plus(props.checkWait()), deadlineOf(period));
         if (periods.markCounted(start, bank, inLedger, now, askAt) != 1) {
             return;
@@ -264,7 +253,6 @@ public class PeriodConductor {
         }
     }
 
-    /** Short reads only: the verdict rests on the counts kept, the bank's transfers are not counted again. */
     private void askWhetherChecked(BankPeriod period, Instant now) throws InterruptedException {
         var start = period.start();
         var bank = Objects.requireNonNull(period.gatewayCounts(), "the gateway's counts of a counted period");
@@ -333,7 +321,6 @@ public class PeriodConductor {
         return null;
     }
 
-    /** From the period's end; a period whose limits started again, after control was down or in a maintenance window, gets the whole span from then. */
     private Instant deadlineOf(BankPeriod period) {
         var closingStartedAt = Objects.requireNonNull(period.closingStartedAt(), "closingStartedAt of a period past OPEN");
         return closingStartedAt.minus(props.closeDelay()).plus(props.verdictDeadline());
