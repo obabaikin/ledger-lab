@@ -7,7 +7,8 @@
 # deploy against it, passing newer commits whose ReadyToDeploy has not passed, has not finished or is missing, a merge
 # counting as one commit; a commit the pointer was at before is not pointed at again; a commit's pointer is written by
 # that commit's own scripts and names the server's values file after the chart's, and a commit that changes that file
-# alone gets a pointer that checks every service; and the workflow starts the script when ReadyToDeploy finished on
+# alone gets a pointer that checks the platform and every service; and the workflow starts the script when
+# ReadyToDeploy finished on
 # main, twice an hour before the window and by hand, and gives it time for the wait.
 set -eu
 
@@ -437,8 +438,8 @@ passed "$served"
 move
 check "a commit that changes only infra/server/values.yaml has something to deploy: it gets the pointer" \
   "$status $(pointed)" "0 $served"
-check "and its pointer checks every service" \
-  "$(git show refs/heads/deploy:release.yaml | grep -c '^    releaseCheck: {enabled: true}$')" 5
+check "and its pointer checks the platform and every service" \
+  "$(git show refs/heads/deploy:release.yaml | grep -c '^    releaseCheck: {enabled: true}$')" 6
 chain_done
 before=$(tip)
 git rm -q infra/ci/changed.sh

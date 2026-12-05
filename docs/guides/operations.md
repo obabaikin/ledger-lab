@@ -142,10 +142,12 @@ The hour of a deploy (UTC):
 
 A chain replaces one service at a time and only the services whose image changed; control restarts every time, as it
 shows the version. A changed service is checked 2 minutes after its new pods are ready: no transfer over 3 s, no `503`
-and no pool timeout while it was replaced and since, or it is rolled back and the chain stops. The `503`s of a
-stopping gateway are counted by the generator's answers: a generator Prometheus does not read leaves the check
-`not checked`, and the service is rolled back. On k3d a chain with all five services checked took 13 to 19 minutes,
-with two about 7, with none 2 to 3.
+and no pool timeout since its own upgrade started, or it is rolled back and the chain stops. When the chart or the
+server's values changed, `platform` is checked too: the same counts from the moment it is ready until 2 minutes after,
+so a restart of Postgres or Kafka is not judged, only whether the bank came back; its line names when Postgres started.
+The `503`s of a stopping gateway are counted by the generator's answers: a generator Prometheus does not read leaves the
+check `not checked`, and the service is rolled back. On k3d a chain with all five services checked took 13 to 19
+minutes, with two about 7, with none 2 to 3.
 
 ### Installing Flux
 
@@ -278,11 +280,11 @@ A chain that has started is not stopped by this. The same two with `false` let d
 | `alert: DeployMetricMissing`, `alert: DeployStateMissing` | Prometheus lacks the metric a deploy alert reads, so that alert could not fire |
 | `alert: CertificateExpiresSoon` | the certificate expires within 14 days |
 
-A failed check's reason is not in the mail; the mail names the command, and the Job stays until the service's next
+A failed check's reason is not in the mail; the mail names the command, and the Job stays until the release's next
 check:
 
 ```bash
-kubectl -n ledger-lab logs job/release-check-<service>   # e.g. gateway: guarantee broken in the last 240 s: >3s 1946
+kubectl -n ledger-lab logs job/release-check-<release>   # e.g. gateway: guarantee broken in the last 240 s: >3s 1946
 ```
 
 ### When a deploy stops

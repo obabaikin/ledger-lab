@@ -7,9 +7,9 @@
 # it), not of the pointer before: after a rollback the services below the failed one still run what that one left them.
 # A service whose image tag differs from the one there gets the release check (the chart's
 # templates/release-check.yaml); one that keeps its tag, or has none there, gets none and does not wait for it. A chart
-# or a values file given that differs from the one at that pointer's commit can replace any pod, so then every service
-# is checked; so it is when that commit is not in this repository and they cannot be compared. Without
-# PREVIOUS_RELEASE, as on a first install, no service is checked.
+# or a values file given that differs from the one at that pointer's commit can replace any pod, so then the platform
+# and every service are checked; so they are when that commit is not in this repository and they cannot be compared.
+# Without PREVIOUS_RELEASE, as on a first install, nothing is checked.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -80,6 +80,13 @@ for component in $CHAIN; do
   for pair in $MODULES; do
     if [ "${pair%%:*}" = "$component" ]; then tag=$("$HERE/../ci/module-tag.sh" "${pair#*:}" "$commit"); fi
   done
+  checked=false
+  if [ "$component" = platform ]; then
+    checked="$chart_changed"
+  elif [ -n "$tag" ]; then
+    before=$(previous_tag "$component")
+    if [ "$chart_changed" = true ] || { [ -n "$before" ] && [ "$before" != "$tag" ]; }; then checked=true; fi
+  fi
   cat <<EOF
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -97,7 +104,7 @@ spec:
     remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
   driftDetection: {mode: enabled}
 EOF
-  if [ -n "$tag" ]; then
+  if [ -n "$tag" ] || [ "$checked" = true ]; then
     echo "  test: {enable: true}"
   fi
   if [ -n "$previous" ]; then
@@ -125,10 +132,9 @@ EOF
 EOF
   if [ -n "$tag" ]; then
     tag_line "$component" "$tag"
-    before=$(previous_tag "$component")
-    if [ "$chart_changed" = true ] || { [ -n "$before" ] && [ "$before" != "$tag" ]; }; then
-      echo "    releaseCheck: {enabled: true}"
-    fi
+  fi
+  if [ "$checked" = true ]; then
+    echo "    releaseCheck: {enabled: true}"
   fi
   previous="$component"
 done

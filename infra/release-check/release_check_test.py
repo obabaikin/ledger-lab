@@ -5,6 +5,7 @@ import re
 import socket
 import sys
 import threading
+import time
 import unittest
 import urllib.parse
 
@@ -45,7 +46,7 @@ class Prometheus:
     COUNTED = object()
 
     def __init__(self, inf=500, within=500, refused=0, stopping=0, pool_timeouts=0, chaos=0, load=0, load_unknown=False,
-                 database_started=NOW - A_DAY, absent=(), answers=None):
+                 database_started=NOW - A_DAY, refused_at=(), absent=(), answers=None):
         self.answers = answers or {
             'le="+Inf"': None, TRANSFERS_FRAGMENT: self.COUNTED, RESPONSES_FRAGMENT: self.COUNTED,
             "hikaricp_connections_timeout_total": vector(pool_timeouts), CHAOS_FRAGMENT: vector(chaos),
@@ -56,6 +57,7 @@ class Prometheus:
             TRANSFERS_FRAGMENT: ("outcome", {"accepted": ACCEPTED, "refused": refused, "stopping": 0}),
             RESPONSES_FRAGMENT: ("kind", {"accepted": ACCEPTED, "busy": refused, "stopping": stopping}),
         }
+        self.refused_at = refused_at
         self.absent = absent
         self.slow = vector(inf - within)
         self.sent = []
@@ -70,6 +72,9 @@ class Prometheus:
             operator, pattern = re.search(label + r'(=~|=)"([^"]*)"', term).groups()
             pattern = pattern if operator == "=~" else re.escape(pattern)
             total += sum(count for value, count in counts.items() if re.fullmatch(pattern, value))
+            if series == TRANSFERS_FRAGMENT and re.fullmatch(pattern, "refused"):
+                seconds = int(re.search(r"\[(\d+)s\]", term).group(1))
+                total += sum(1 for at in self.refused_at if NOW - seconds < at <= NOW)
         return vector(total)
 
     def __call__(self, url):
@@ -88,15 +93,29 @@ class Prometheus:
 
 
 def env(**overrides):
-    values = {"PROMETHEUS_URL": "http://prometheus:9090", "SERVICE": "gateway", "ROLLOUT_SECONDS": str(ROLLOUT),
+    values = {"PROMETHEUS_URL": "http://prometheus:9090", "SERVICE": "gateway", "JUDGED_SINCE": "upgrade",
+              "UPGRADE_STARTED_AT": str(int(NOW) - ROLLOUT - SETTLE), "ROLLOUT_SECONDS": str(ROLLOUT),
               "SETTLE_SECONDS": str(SETTLE), "CHAOS_AFTERMATH_SECONDS": str(AFTERMATH)}
     values.update(overrides)
-    return values
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def run(prometheus, **overrides):
     slept = []
     line, code = release_check.check(env(**overrides), fetch=prometheus, sleep=slept.append, clock=lambda: NOW)
+    return line, code, slept
+
+
+PLATFORM_UPGRADE_STARTED = int(NOW) - SETTLE - 90
+
+
+def run_platform(prometheus, **overrides):
+    """The platform's check: started the moment the platform was ready, it asks after the settle time, at NOW."""
+    times = iter((NOW - SETTLE, NOW))
+    slept = []
+    values = env(SERVICE="platform", JUDGED_SINCE="ready", ROLLOUT_SECONDS=None,
+                 UPGRADE_STARTED_AT=str(PLATFORM_UPGRADE_STARTED), **overrides)
+    line, code = release_check.check(values, fetch=prometheus, sleep=slept.append, clock=lambda: next(times))
     return line, code, slept
 
 
@@ -212,52 +231,117 @@ class LoadAbovePromiseTest(unittest.TestCase):
             self.assertNotIn(copied, text)
 
 
-class DatabaseRestartTest(unittest.TestCase):
-    WINDOW = ROLLOUT + SETTLE
+class UpgradeWindowTest(unittest.TestCase):
+    def test_a_service_is_judged_from_the_start_of_its_own_upgrade(self):
+        prometheus = Prometheus()
+        line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - 100))
+        self.assertEqual((line, code), ("gateway: guarantee kept in the last 100 s", 0))
+        self.assertTrue(all("[100s]" in query for query in prometheus.guarantee_queries()), prometheus.sent)
 
-    def test_a_database_restarted_in_the_window_is_not_checked_and_does_not_fail(self):
-        line, code, _ = run(Prometheus(within=474, pool_timeouts=11, database_started=NOW - 100))
+    def test_a_breach_before_the_upgrade_started_is_not_counted(self):
+        line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 101)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
+        self.assertEqual((line, code), ("gateway: guarantee kept in the last 100 s", 0))
+
+    def test_a_breach_inside_the_upgrade_is_counted(self):
+        line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 99)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
+        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: 503 1", 1))
+
+    def test_a_new_version_that_brings_the_database_down_in_its_own_window_fails(self):
+        line, code, _ = run(Prometheus(within=474, pool_timeouts=11, database_started=NOW - 60),
+                            UPGRADE_STARTED_AT=str(int(NOW) - 100))
+        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: >3s 26, pool timeouts 11", 1))
+
+    def test_a_service_does_not_ask_for_the_database_start(self):
+        prometheus = Prometheus(database_started=NOW - 60)
+        run(prometheus)
+        self.assertFalse([query for query in prometheus.sent if DATABASE_START_FRAGMENT in query])
+
+    def test_an_upgrade_that_started_longer_ago_than_a_rollout_and_the_settle_time_is_judged_over_those(self):
+        prometheus = Prometheus(refused_at=(NOW - ROLLOUT - SETTLE - 1,))
+        line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s", 0))
+
+    def test_a_fraction_of_a_second_since_the_start_is_judged_as_a_whole_one(self):
+        prometheus = Prometheus()
+        line, _ = release_check.check(env(UPGRADE_STARTED_AT=str(int(NOW) - 100)), fetch=prometheus,
+                                      sleep=lambda _: None, clock=lambda: NOW + 0.4)
+        self.assertEqual(line, "gateway: guarantee kept in the last 101 s")
+
+    def test_an_upgrade_start_after_the_checks_time_is_not_checked(self):
+        line, code, _ = run(Prometheus(), UPGRADE_STARTED_AT=str(int(NOW) + 5))
+        self.assertEqual(code, release_check.EXIT_FAILED)
+        self.assertIn(f"gateway: not checked: UPGRADE_STARTED_AT {int(NOW) + 5} is after the check's time", line)
+
+    def test_an_upgrade_start_that_is_missing_or_no_whole_number_is_not_checked(self):
+        for started, reason in ((None, "UPGRADE_STARTED_AT is not set"), ("", "UPGRADE_STARTED_AT is not set"),
+                                ("soon", "UPGRADE_STARTED_AT is not a whole number: soon")):
+            with self.subTest(started=started):
+                prometheus = Prometheus()
+                line, code, _ = run(prometheus, UPGRADE_STARTED_AT=started)
+                self.assertEqual((line, code), (f"gateway: not checked: {reason}", 1))
+                self.assertEqual(prometheus.sent, [])
+
+    def test_a_check_that_does_not_say_where_its_window_starts_is_not_checked(self):
+        for since in (None, "rollout"):
+            with self.subTest(since=since):
+                line, code, _ = run(Prometheus(), JUDGED_SINCE=since)
+                self.assertEqual((line, code), (f"gateway: not checked: JUDGED_SINCE is neither upgrade nor ready:"
+                                                f" {since}", 1))
+
+
+class PlatformTest(unittest.TestCase):
+    def test_a_bank_that_recovered_after_a_restart_of_the_database_keeps_it_and_the_start_is_named(self):
+        started = PLATFORM_UPGRADE_STARTED + 30
+        line, code, _ = run_platform(Prometheus(refused_at=(NOW - SETTLE - 2, NOW - SETTLE - 40),
+                                                database_started=started))
         self.assertEqual(code, release_check.EXIT_KEPT)
-        self.assertEqual(line, f"gateway: not checked (database restarted): postgres started 100 s ago, in the last"
-                               f" {self.WINDOW} s")
+        self.assertEqual(line, f"platform: guarantee kept in the last {SETTLE} s since it was ready; postgres started"
+                               f" at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}")
 
-    def test_a_database_started_at_the_windows_start_is_not_checked(self):
-        line, code, _ = run(Prometheus(refused=5, database_started=NOW - self.WINDOW))
-        self.assertEqual(code, release_check.EXIT_KEPT)
-        self.assertIn("not checked (database restarted)", line)
+    def test_a_bank_that_did_not_recover_fails_the_platform(self):
+        line, code, _ = run_platform(Prometheus(refused_at=(NOW - SETTLE + 1, NOW - 10), pool_timeouts=7,
+                                                database_started=PLATFORM_UPGRADE_STARTED + 30))
+        self.assertEqual(code, release_check.EXIT_FAILED)
+        self.assertTrue(line.startswith(f"platform: guarantee broken in the last {SETTLE} s since it was ready:"
+                                        f" 503 2, pool timeouts 7; postgres started at "), line)
 
-    def test_a_database_started_before_the_window_is_checked_as_before(self):
-        line, code, _ = run(Prometheus(refused=5, database_started=NOW - self.WINDOW - 1))
-        self.assertEqual((line, code), (f"gateway: guarantee broken in the last {self.WINDOW} s: 503 5", 1))
+    def test_the_platform_needs_no_rollout_length_and_waits_the_settle_time(self):
+        line, code, slept = run_platform(Prometheus())
+        self.assertEqual((line, code, slept),
+                         (f"platform: guarantee kept in the last {SETTLE} s since it was ready", 0, [SETTLE]))
 
-    def test_no_answer_about_the_database_start_judges_the_release_and_says_so(self):
-        for refused, expected in ((0, f"gateway: guarantee kept in the last {self.WINDOW} s"),
-                                  (5, f"gateway: guarantee broken in the last {self.WINDOW} s: 503 5")):
+    def test_a_database_start_before_the_platforms_upgrade_is_not_named(self):
+        line, _, _ = run_platform(Prometheus(database_started=PLATFORM_UPGRADE_STARTED - 1))
+        self.assertNotIn("postgres started", line)
+
+    def test_no_answer_about_the_database_start_judges_the_platform_and_says_so(self):
+        for refused, expected in ((0, f"platform: guarantee kept in the last {SETTLE} s since it was ready"),
+                                  (5, f"platform: guarantee broken in the last {SETTLE} s since it was ready: 503 5")):
             with self.subTest(refused=refused):
                 prometheus = Prometheus(refused=refused)
                 prometheus.answers[DATABASE_START_FRAGMENT] = EMPTY
-                line, code, _ = run(prometheus)
+                line, code, _ = run_platform(prometheus)
                 self.assertEqual(line, expected + "; the database's start time is not scraped")
                 self.assertEqual(code, release_check.EXIT_FAILED if refused else release_check.EXIT_KEPT)
 
-    def test_control_not_reading_its_pulses_while_the_database_restarted_does_not_fail_the_release(self):
-        line, code, _ = run(Prometheus(load_unknown=True, database_started=NOW - 30))
-        self.assertEqual(code, release_check.EXIT_KEPT)
-        self.assertIn("not checked (database restarted)", line)
-
-    def test_the_start_is_asked_of_the_postgres_exporter_over_the_window(self):
+    def test_the_start_is_asked_of_the_postgres_exporter(self):
         prometheus = Prometheus()
-        run(prometheus)
+        run_platform(prometheus)
         asked = [query for query in prometheus.sent if DATABASE_START_FRAGMENT in query]
-        self.assertEqual(asked, [f'max(max_over_time(pg_postmaster_start_time_seconds{{job="postgres-exporter"}}'
-                                 f'[{self.WINDOW}s]))'])
+        self.assertEqual(asked, ['max(pg_postmaster_start_time_seconds{job="postgres-exporter"})'])
 
     def test_a_malformed_answer_about_the_database_start_is_not_checked(self):
         prometheus = Prometheus()
         prometheus.answers[DATABASE_START_FRAGMENT] = {"status": "success", "data": {"result": [{"value": []}]}}
-        line, code, _ = run(prometheus)
+        line, code, _ = run_platform(prometheus)
         self.assertEqual(code, release_check.EXIT_FAILED)
-        self.assertIn("gateway: not checked: malformed answer", line)
+        self.assertIn("platform: not checked: malformed answer", line)
+
+    def test_chaos_before_the_platform_was_ready_is_asked_with_its_aftermath(self):
+        prometheus = Prometheus()
+        run_platform(prometheus)
+        chaos = [query for query in prometheus.sent if CHAOS_FRAGMENT in query]
+        self.assertEqual(re.findall(r"\[(\d+)s\]", chaos[0]), [str(SETTLE + AFTERMATH)])
 
 
 class NotCheckedTest(unittest.TestCase):
@@ -271,7 +355,8 @@ class NotCheckedTest(unittest.TestCase):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        line, code = release_check.check(env(PROMETHEUS_URL=f"http://127.0.0.1:{port}"), sleep=lambda _: None)
+        line, code = release_check.check(env(PROMETHEUS_URL=f"http://127.0.0.1:{port}"), sleep=lambda _: None,
+                                         clock=lambda: NOW)
         self.assertEqual(code, release_check.EXIT_FAILED)
         self.assertIn("not checked: Prometheus unreachable", line)
 
@@ -287,7 +372,7 @@ class NotCheckedTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             line, code = release_check.check(env(PROMETHEUS_URL=f"http://127.0.0.1:{server.server_port}"),
-                                             sleep=lambda _: None)
+                                             sleep=lambda _: None, clock=lambda: NOW)
         finally:
             server.shutdown()
             server.server_close()
@@ -347,7 +432,7 @@ class WindowTest(unittest.TestCase):
 
     def test_the_window_follows_the_rollout_length_not_a_fixed_one(self):
         prometheus = Prometheus()
-        run(prometheus, ROLLOUT_SECONDS="300", SETTLE_SECONDS="60")
+        run(prometheus, ROLLOUT_SECONDS="300", SETTLE_SECONDS="60", UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
         self.assertTrue(all("[360s]" in query for query in prometheus.guarantee_queries()), prometheus.sent)
 
     def test_it_waits_the_settle_time_before_asking(self):

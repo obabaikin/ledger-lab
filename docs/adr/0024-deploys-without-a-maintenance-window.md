@@ -88,24 +88,31 @@ account may get and patch that one Kustomization, list the Kustomizations of Flu
 HelmReleases of the bank's namespace. This gives the hour
 a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
 
-**The guarantee is checked per service; a failure rolls that service back.** Flux runs the release's test once its
+**The guarantee is checked per release; a failure rolls that release back.** Flux runs the release's test once its
 new pods are ready: a Job that waits 2 minutes, so the new version is judged under load, and then asks Prometheus about
-those 2 minutes and the time set for replacing the service's pods before them (90 or 120 s). Exactly 0 transfers over
-3 s, 0 refusals (the gateway's `503 busy`, and the `503` of a stopping gateway as its clients counted it) and 0 pool
-timeouts keep the guarantee. The check only asks Prometheus and prints one line; no answer or an empty one is "not
-checked" and fails.
+the time since that release's own upgrade started, at most those 2 minutes and the time set for replacing the service's
+pods (90 or 120 s). Exactly 0 transfers over 3 s, 0 refusals (the gateway's `503 busy`, and the `503` of a stopping
+gateway as its clients counted it) and 0 pool timeouts keep the guarantee. The check only asks Prometheus and prints
+one line; no answer or an empty one is "not checked" and fails.
 
-- Only a service whose tag differs from the last pointer deployed in full is checked, and every service when the chart
-  or a values file the pointer names (the server's) differs from that pointer's. A release without a check does not wait.
+- The window starts at the release's own upgrade (decided 2026-12-05), as Helm renders the check's Job with the release
+  and `helm test` runs it as stored: before, a fixed window looked back 210 to 240 s whatever the release did, and
+  reporting, upgraded in seconds after a `platform` release that restarted Postgres, counted that outage as its own
+  (`>3s 26, pool timeouts 11`), was rolled back and stopped the chain. A release that brings the database down itself
+  fails its check. An upgrade start missing or after the check's time is "not checked" and fails.
+- `platform` (Postgres, Kafka) is checked too when the chart or a values file given changed: from the moment it is
+  ready until 2 minutes after, the same three counts at 0, so the bank came back after a restart of the database or of
+  Kafka. The outage of the restart itself is not judged, as it counts against the error budget like any other
+  (decided 2026-11-30); a bank that does not come back rolls `platform` back. Its line names when Postgres started, if
+  it did during the upgrade, from the Postgres exporter's start time:
+  `platform: guarantee kept in the last 121 s since it was ready; postgres started at …`.
+- Only a service whose tag differs from the last pointer deployed in full is checked, and `platform` and every service
+  when the chart or a values file the pointer names (the server's) differs from that pointer's. A release without a
+  check does not wait.
 - The check leaves out what the service levels leave out ([SLO guide](../guides/slo.md)): a crash from the page until
   60 s after it, and a load raised above 1300 transfers per second until 30 s after its end. Such a check passes as
   "not checked". One difference: the service levels judge such a load after all if an instance restarted during it;
   the check does not look at restarts, since a rollout restarts instances itself.
-- A start of Postgres inside the window, as the Postgres exporter's start time shows it, also passes as "not checked
-  (database restarted)" (added 2026-12-05): a chart change that restarts Postgres in the `platform` release left the
-  next release's check, reporting's, counting the database's outage (`>3s 26, pool timeouts 11`), and the chain
-  stopped. No answer about the start time judges the service as before and says so on the line, so an exporter that is
-  down or a collector just turned on never stops a release by itself; it only loses the exemption.
 - A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
@@ -143,8 +150,9 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
   counts against availability but not in the check. On k3d over 6 hours and about 8 replacements of the gateway such
   answers came only in minutes with a node restart or a crash by the test. To revisit when the server is moved:
   whether an ordinary rollout there produces them.
-- **The platform has no check and no rollback by one.** What a change of it does to the transfers shows in the check
-  of reporting, the next release. Replacing Kafka or Postgres still stops the bank; this decision does not cover it.
+- **The platform's check does not judge its restart.** Replacing Kafka or Postgres still stops the bank for seconds;
+  the check only asks that the bank is back once `platform` is ready, and a chart change makes the chain about
+  2 minutes longer for it.
 - **The first seconds of a new pod.** A counter that a new pod first reports above zero is not seen by `increase()`,
   so a refusal before the pod's first scrape, a second, is missed.
 - **A new metric of the check comes one commit before the check reads it.** The check asks the control that is still

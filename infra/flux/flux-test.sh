@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks release.sh, deployed-release.sh and window.sh by their output: every release waits for the one before it in
 # the chain, rolls back on a failure and detects drift, a service is checked when its tag, the chart or a values file
-# given differs from the pointer deployed in full, that pointer is found by the version control reports, also when a tag or the version is
+# given differs from the pointer deployed in full, the platform, with its test, when the chart or a values file does,
+# that pointer is found by the version control reports, also when a tag or the version is
 # digits alone, and the window's jobs open and close it with a memory limit and no right beyond reading and patching the
 # pointer's Kustomization, listing Kustomizations and reading the bank's HelmReleases, the opening one only once the
 # last period that is over has finished closing, reconciled or failed, and every release is at rest, a failed and
@@ -34,7 +35,7 @@ check() {
 # The one object of a manifest that has this name.
 object_of() { awk -v name="$2" '/^---$/ { on = 0 } $0 == "  name: " name { on = 1 } on' "$1"; }
 checked() {
-  for service in $SERVICES; do
+  for service in platform $SERVICES; do
     if object_of "$1" "$service" | grep -q '^    releaseCheck: {enabled: true}$'; then printf '%s ' "$service"; fi
   done
 }
@@ -75,6 +76,8 @@ sed 's/^    services: {gateway: {tag: "[0-9a-f]*"}}$/    services: {gateway: {ta
 changed="$work/changed.yaml"
 PREVIOUS_RELEASE="$before" "$HERE/release.sh" HEAD "$URL" >"$changed"
 check "only the service whose tag changed is checked" "$(checked "$changed")" "gateway "
+check "a platform the chart did not change for runs no test" \
+  "$(object_of "$changed" platform | grep -c '^  test:' || true)" 0
 
 sed '/^    services: {ledger: /d' "$first" >"$before"
 PREVIOUS_RELEASE="$before" "$HERE/release.sh" HEAD "$URL" >"$changed"
@@ -95,7 +98,7 @@ fi
 
 # A bank of its own: commits that change chosen modules or the chart, and a deploy branch of pointers to them.
 bank="$work/bank"
-ALL_SERVICES="reporting ledger gateway generator control "
+ALL_RELEASES="platform reporting ledger gateway generator control "
 git init -q "$bank"
 cd "$bank"
 commit_change() {
@@ -166,24 +169,26 @@ fi
 
 charted=$(commit_change infra/helm/ledger-lab/values.yaml)
 PREVIOUS_RELEASE="$work/again.yaml" "$HERE/release.sh" "$charted" "$URL" >"$work/charted.yaml"
-check "a chart changed since the deployed pointer's commit has every service checked" \
-  "$(checked "$work/charted.yaml")" "$ALL_SERVICES"
+check "a chart changed since the deployed pointer's commit has the platform and every service checked" \
+  "$(checked "$work/charted.yaml")" "$ALL_RELEASES"
+check "a platform checked runs its test" \
+  "$(object_of "$work/charted.yaml" platform | grep -c '^  test: {enable: true}$')" 1
 elsewhere=$(commit_change README.md)
 PREVIOUS_RELEASE="$work/charted.yaml" "$HERE/release.sh" "$elsewhere" "$URL" >"$work/elsewhere.yaml"
 check "a commit that changes neither a tag nor the chart has no service checked" "$(checked "$work/elsewhere.yaml")" ""
 PREVIOUS_RELEASE="$work/again.yaml" "$HERE/release.sh" "$elsewhere" "$URL" >"$work/later.yaml"
 check "the chart is compared with the deployed pointer's commit, not with the commit before" \
-  "$(checked "$work/later.yaml")" "$ALL_SERVICES"
+  "$(checked "$work/later.yaml")" "$ALL_RELEASES"
 sed 's/^  ref: {commit: "[0-9a-f]*"}$/  ref: {commit: "0000000000000000000000000000000000000000"}/' "$work/charted.yaml" \
   >"$work/unknown.yaml"
 PREVIOUS_RELEASE="$work/unknown.yaml" "$HERE/release.sh" "$elsewhere" "$URL" >"$work/blind.yaml" 2>/dev/null
-check "a deployed pointer whose commit is not here has every service checked" "$(checked "$work/blind.yaml")" \
-  "$ALL_SERVICES"
+check "a deployed pointer whose commit is not here has the platform and every service checked" "$(checked "$work/blind.yaml")" \
+  "$ALL_RELEASES"
 SERVER_VALUES=infra/server/values.yaml
 served=$(commit_change "$SERVER_VALUES")
 PREVIOUS_RELEASE="$work/elsewhere.yaml" "$HERE/release.sh" "$served" "$URL" "$SERVER_VALUES" >"$work/served.yaml"
-check "a commit that changes only a values file given, as the server's, has its pointer check every service" \
-  "$(checked "$work/served.yaml")" "$ALL_SERVICES"
+check "a commit that changes only a values file given, as the server's, has its pointer check the platform and every service" \
+  "$(checked "$work/served.yaml")" "$ALL_RELEASES"
 quiet=$(commit_change README.md)
 PREVIOUS_RELEASE="$work/served.yaml" "$HERE/release.sh" "$quiet" "$URL" "$SERVER_VALUES" >"$work/quiet.yaml"
 check "a commit that changes neither a tag, the chart nor a values file given has no service checked" \

@@ -2,7 +2,8 @@
 # Checks the chart with helm template: the setup Jobs' names follow their spec only, the bank's numbers have upper
 # bounds, control's pulse options are the chart's load values, postgres checkpoints before it stops and has the values'
 # time to stop, its exporter reads its start time, the six components split the chart without a gap, and
-# only a release told so carries the release check, and the alerts: every container's memory against its own limit of
+# only a release told so carries the release check, a service's judged from its upgrade's start, the platform's from
+# its being ready, and the alerts: every container's memory against its own limit of
 # the values, the node's memory, a deploy that runs late, helm-controller's metric gone missing, where Alertmanager
 # mails what, and the subjects and texts of the mails; kube-state-metrics reads the Jobs and the HelmReleases of two
 # namespaces alone, a stalled release that was not rolled back is an alert mailed with the highest importance, a failed
@@ -119,9 +120,11 @@ check "control's first pulse is load.defaultPulseTps" "$(control_env DEFAULTTPS)
 check "the chart holds no symlink" "$(find "$CHART" -type l)" ""
 
 COMPONENTS="platform reporting ledger gateway generator control"
-# The documents of a render, one per line, in order, so that two renders compare as sets of objects.
+# The documents of a render, one per line, in order, so that two renders compare as sets of objects; the upgrade's
+# start a release check is given is the render's own time.
 documents() {
-  python3 -c 'import sys; [print(d.strip().replace("\n", "\\n")) for d in sys.stdin.read().split("\n---\n") if d.strip()]' | sort
+  sed 's/{name: UPGRADE_STARTED_AT, value: "[0-9]*"}/{name: UPGRADE_STARTED_AT}/' |
+    python3 -c 'import sys; [print(d.strip().replace("\n", "\\n")) for d in sys.stdin.read().split("\n---\n") if d.strip()]' | sort
 }
 union() {
   for component in $COMPONENTS; do render --set component="$component" "$@"; echo; done | documents
@@ -154,7 +157,20 @@ check "a release told to check carries the check of its own service only, as its
   "$(checked --set component=gateway --show-only templates/release-check.yaml |
     grep -E '^(kind|  name|    helm.sh/hook):' | paste -d' ' - - - | tr -s ' ' | sort | tr '\n' ';')" \
   "kind: ConfigMap name: release-check-gateway helm.sh/hook: test;kind: Job name: release-check-gateway helm.sh/hook: test;"
-check "the platform has no release check" "$(checked --set component=platform | grep -c 'name: release-check' || true)" 0
+check "the platform told to check carries its own check only, as its helm test" \
+  "$(checked --set component=platform | grep -E '^(kind|  name|    helm.sh/hook):' | grep -B1 -A1 'name: release-check' |
+    paste -d' ' - - - | tr -s ' ' | sort | tr '\n' ';')" \
+  "kind: ConfigMap name: release-check-platform helm.sh/hook: test;kind: Job name: release-check-platform helm.sh/hook: test;"
+check "the platform is judged from the moment it was ready, with no rollout of a service" \
+  "$(checked --set component=platform --show-only templates/release-check.yaml |
+    grep -E '\{name: (JUDGED_SINCE|ROLLOUT_SECONDS),' | sed 's/^ *//')" '- {name: JUDGED_SINCE, value: ready}'
+check "a service is judged from the start of its own upgrade" "$(check_env JUDGED_SINCE)" \
+  '- {name: JUDGED_SINCE, value: upgrade}'
+upgrade_from=$(date +%s)
+started=$(check_env UPGRADE_STARTED_AT | sed -n 's/^- {name: UPGRADE_STARTED_AT, value: "\([0-9]*\)"}$/\1/p')
+upgrade_to=$(date +%s)
+check "the check is given the upgrade's start, the time Helm renders the release at" \
+  "$([ -n "$started" ] && [ "$started" -ge "$upgrade_from" ] && [ "$started" -le "$upgrade_to" ] && echo within)" within
 check "the checks of the six components are the whole chart's" "$(union --set releaseCheck.enabled=true)" \
   "$(checked | documents)"
 check "the check looks back over its service's rollout" \
@@ -200,7 +216,7 @@ check "postgres checkpoints before it stops and has 120 s to stop" \
     postgres | grep -c '^      terminationGracePeriodSeconds: 120$')" "1;1"
 check "postgres' time to stop is postgres.terminationGraceSeconds" \
   "$(postgres --set postgres.terminationGraceSeconds=77 | grep -c '^      terminationGracePeriodSeconds: 77$')" 1
-check "the postgres exporter reads the database's start time, the release check's sign of a restart" \
+check "the postgres exporter reads the database's start time, which the platform's release check names" \
   "$(render --show-only templates/exporters.yaml | grep -c '^            - --collector.postmaster$')" 1
 
 MEBIBYTE=1048576

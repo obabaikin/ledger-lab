@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The release check after a service's upgrade: did the guarantee hold while the new version rolled out and settled
-under load. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos, of a load above
-the promised one or of a restart of the database) or 1 (broken, or not checked)."""
+"""The release check after an upgrade: did the guarantee hold under load while a service's new version rolled out and
+settled, or, after the platform's (Postgres, Kafka), from the moment the platform was ready until it settled, so the
+bank came back. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos or of a load
+above the promised one) or 1 (broken, or not checked)."""
 
 import json
 import math
@@ -16,6 +17,14 @@ EXIT_KEPT = 0
 EXIT_FAILED = 1
 
 DEFAULT_SETTLE_SECONDS = 120
+
+# What JUDGED_SINCE names as the window's start. A service is judged from the start of its own upgrade, when Helm
+# rendered UPGRADE_STARTED_AT, so an outage an earlier release of the chain left behind is not counted against it. The
+# platform is judged from the moment it was ready, when its check starts: the outage of a restart of the database is
+# a planned one, and what fails the platform is a bank that does not come back after it.
+SINCE_UPGRADE = "upgrade"
+SINCE_READY = "ready"
+
 PROMETHEUS_TIMEOUT_SECONDS = 10
 QUERY_PATH = "/api/v1/query"
 
@@ -45,15 +54,13 @@ CHAOS_SERIES = 'control_chaos_events_total{job="control"}'
 # ones its availability is judged by.
 LOAD_SERIES = 'control_load_above_promise{job="control"}'
 
-# The postgres exporter's start time of the database (its postmaster collector). Unlike the series above, an empty
-# answer is read as no restart seen, and the release is judged: the exporter is no service of the bank, and its being
-# down or its collector new must not stop a release; without the exemption a restart can only fail a release, never
-# pass one.
+# The postgres exporter's start time of the database (its postmaster collector), named on the platform's line. It
+# judges nothing, so an empty answer only says it is not scraped.
 DATABASE_START_SERIES = 'pg_postmaster_start_time_seconds{job="postgres-exporter"}'
+DATABASE_START_QUERY = f"max({DATABASE_START_SERIES})"
 
 LABEL_CHAOS = "not checked (chaos)"
 LABEL_LOAD = "not checked (load)"
-LABEL_DATABASE_RESTARTED = "not checked (database restarted)"
 LABEL_NOT_CHECKED = "not checked"
 NOTE_DATABASE_START_UNKNOWN = "the database's start time is not scraped"
 
@@ -69,10 +76,6 @@ def load_query(seconds):
 def load_known_query(seconds):
     """NaN when a sample of the window is NaN: max_over_time skips a NaN beside a number, sum_over_time does not."""
     return f"sum(sum_over_time({LOAD_SERIES}[{seconds}s]))"
-
-
-def database_start_query(seconds):
-    return f"max(max_over_time({DATABASE_START_SERIES}[{seconds}s]))"
 
 
 class NotChecked(Exception):
@@ -133,42 +136,69 @@ def whole_seconds(env, name, default=None):
     return seconds
 
 
+def judged_window(env, upgrade_started, settle, sleep, clock):
+    """Waits the settle time; returns (the time of the queries, the window's seconds before it, its words on the
+    line)."""
+    since = env.get("JUDGED_SINCE")
+    if since == SINCE_UPGRADE:
+        rollout = whole_seconds(env, "ROLLOUT_SECONDS")
+        sleep(settle)
+        at = clock()
+        if upgrade_started > at:
+            raise NotChecked(f"UPGRADE_STARTED_AT {upgrade_started} is after the check's time {at:.0f}")
+        # A rollout slower than its rolloutSeconds is judged over its last seconds, as long as a rollout may take.
+        window = max(1, min(rollout + settle, math.ceil(at - upgrade_started)))
+        return at, window, f"in the last {window} s"
+    if since == SINCE_READY:
+        ready = clock()
+        sleep(settle)
+        at = clock()
+        window = max(1, math.ceil(at - ready))
+        return at, window, f"in the last {window} s since it was ready"
+    raise NotChecked(f"JUDGED_SINCE is neither {SINCE_UPGRADE} nor {SINCE_READY}: {since}")
+
+
+def database_start_note(fetch, prometheus_url, at, upgrade_started):
+    started = query_value(fetch, prometheus_url, DATABASE_START_QUERY, at, empty_is_none=True)
+    if started is None:
+        return f"; {NOTE_DATABASE_START_UNKNOWN}"
+    if started < upgrade_started:
+        return ""
+    return f"; postgres started at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}"
+
+
 def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
     """Returns (line, exit code)."""
     service = env.get("SERVICE") or "service"
+    note = ""
     try:
         prometheus_url = env.get("PROMETHEUS_URL")
         if not prometheus_url:
             raise NotChecked("PROMETHEUS_URL is not set")
-        rollout = whole_seconds(env, "ROLLOUT_SECONDS")
         settle = whole_seconds(env, "SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS)
         aftermath = whole_seconds(env, "CHAOS_AFTERMATH_SECONDS")
-        window = max(1, rollout + settle)
+        upgrade_started = whole_seconds(env, "UPGRADE_STARTED_AT")
+        at, window, words = judged_window(env, upgrade_started, settle, sleep, clock)
         # A press shortly before the window still slows transfers inside it.
         chaos_window = window + aftermath
-        sleep(settle)
-        at = clock()
         if query_value(fetch, prometheus_url, chaos_query(chaos_window), at) > 0:
             return f"{service}: {LABEL_CHAOS}: chaos was started from the page in the last {chaos_window} s", EXIT_KEPT
         if query_value(fetch, prometheus_url, load_query(window), at) > 0:
             return (f"{service}: {LABEL_LOAD}: a load above the promised one was raised from the page in the last"
                     f" {window} s"), EXIT_KEPT
-        database_start = query_value(fetch, prometheus_url, database_start_query(window), at, empty_is_none=True)
-        if database_start is not None and at - database_start <= window:
-            return (f"{service}: {LABEL_DATABASE_RESTARTED}: postgres started {max(0, round(at - database_start))} s"
-                    f" ago, in the last {window} s"), EXIT_KEPT
         query_value(fetch, prometheus_url, load_known_query(window), at)
         broken = []
         for name, template, allowed in GUARANTEES:
             count = round(query_value(fetch, prometheus_url, template.format(r=window), at))
             if count > allowed:
                 broken.append(f"{name} {count}")
+        if env.get("JUDGED_SINCE") == SINCE_READY:
+            note = database_start_note(fetch, prometheus_url, at, upgrade_started)
     except NotChecked as e:
         return f"{service}: {LABEL_NOT_CHECKED}: {e}", EXIT_FAILED
-    note = f"; {NOTE_DATABASE_START_UNKNOWN}" if database_start is None else ""
     if broken:
-        return f"{service}: guarantee broken in the last {window} s: {', '.join(broken)}{note}", EXIT_FAILED
-    return f"{service}: guarantee kept in the last {window} s{note}", EXIT_KEPT
+        return f"{service}: guarantee broken {words}: {', '.join(broken)}{note}", EXIT_FAILED
+    return f"{service}: guarantee kept {words}{note}", EXIT_KEPT
 
 
 def main():

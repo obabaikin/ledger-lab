@@ -22,12 +22,13 @@ initMemory: 64Mi
 # their volumes are provisioned first.
 setupWaitSeconds: 300
 
-# The check after a service's upgrade (templates/release-check.yaml): no transfer slower than 3 s, none refused and no
-# pool timeout while the service was replaced and for settleSeconds after, read from Prometheus.
+# The check after an upgrade (templates/release-check.yaml): no transfer slower than 3 s, none refused and no pool
+# timeout, read from Prometheus, from the start of a service's upgrade until settleSeconds after its rollout, or from
+# the moment the platform was ready until settleSeconds after.
 releaseCheck:
   # infra/flux/release.sh turns it on for the services whose image tag differs from the one in the last pointer
-  # deployed in full, and for every service when the chart differs from that pointer's; a release without it does not
-  # wait.
+  # deployed in full, and for the platform and every service when the chart differs from that pointer's; a release
+  # without it does not wait.
   enabled: false
   image: python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   memory: 64Mi

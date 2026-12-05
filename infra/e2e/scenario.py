@@ -65,7 +65,7 @@ GATEWAY = "gateway"
 LEDGER = "ledger"
 CRASHED_LEDGER_POD = "ledger-0"
 NAME_LABEL = "app.kubernetes.io/name"
-# The name label of the chart's release check Jobs (templates/release-check.yaml): a deploy starts them for the services
+# The name label of the chart's release check Jobs (templates/release-check.yaml): a deploy starts them for the releases
 # it changes, so their pods are not pods the deploy should have kept.
 RELEASE_CHECK = "release-check"
 
@@ -425,13 +425,13 @@ def updated_services(before, after):
 
 
 def expected_checked(updated, chart_differs):
-    # As infra/flux/release.sh gives it: a changed chart can replace any pod.
-    return set(SERVICES) if chart_differs else set(updated)
+    # As infra/flux/release.sh gives it: a changed chart can replace any pod, the platform's too.
+    return set(CHAIN) if chart_differs else set(updated)
 
 
 def release_check_checks(releases, expected):
     by_name = named(releases)
-    assigned = {name for name in SERVICES
+    assigned = {name for name in CHAIN
                 if (((by_name.get(name, {}).get("spec") or {}).get("values") or {}).get("releaseCheck") or {}).get("enabled")}
     failed = {}
     for name in sorted(assigned):
@@ -439,7 +439,7 @@ def release_check_checks(releases, expected):
         phases = {hook: (state or {}).get("phase") for hook, state in hooks.items()}
         if not phases or any(phase != HOOK_SUCCEEDED for phase in phases.values()):
             failed[name] = phases or "no test ran"
-    return [Check("release check given to the services that changed", assigned == expected,
+    return [Check("release check given to the releases that changed", assigned == expected,
                   f"given to {sorted(assigned) or 'none'}, changed {sorted(expected) or 'none'}"),
             Check("release check passed", not failed,
                   f"failed {failed}" if failed else f"passed for {sorted(assigned) or 'none (none given)'}")]
