@@ -10,10 +10,7 @@ export function nextReadyAt(knownAt: number, serverSeconds: number, now: number)
   return serverAt > knownAt + SAME_DEADLINE_MS ? serverAt : knownAt
 }
 
-/**
- * Seconds to show while the server has not said ready, or while a refusal's Retry-After runs; null once neither holds.
- * The page's own count never says ready.
- */
+/** The page's own count never says ready. */
 export function waitShown(serverSeconds: number, knownAt: number, refusedUntil: number, now: number): number | null {
   const ceilSeconds = (at: number) => Math.max(1, Math.ceil((at - now) / MS_PER_SECOND))
   if (refusedUntil > now) return Math.max(ceilSeconds(refusedUntil), serverSeconds === 0 ? 0 : ceilSeconds(knownAt))

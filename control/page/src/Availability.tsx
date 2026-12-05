@@ -9,7 +9,6 @@ const AVAILABILITY_TARGET_DIGITS = 1
 const POSTING_TARGET_DIGITS = 0
 const BUDGET_DIGITS = 0
 const BUSY_DIGITS = 2
-/** Below half of the budget used a level is on track; above 90 % it is at risk. */
 const WARN_FROM = 0.5
 const BAD_ABOVE = 0.9
 const MS_PER_DAY = 86_400_000
@@ -46,10 +45,6 @@ export const postingLevel = (target: Target): Level => level(target.share, targe
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
-/**
- * One slot per day of the window, today the last. A bar's height is the day's share of the whole window's budget; the
- * dashed line is an even share, so a bar above it spent more than its day's part.
- */
 function DayBars(props: { days: Day[]; windowDays: number; budget: number; label: (date: string, count: string) => string; now: number; state: Health }) {
   const { days, windowDays, budget } = props
   const even = budget / windowDays

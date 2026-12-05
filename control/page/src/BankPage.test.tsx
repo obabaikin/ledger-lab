@@ -14,7 +14,6 @@ const STEP_MS = 1000
 const REQUESTED_PER_STEP = 100
 const READ_FROM = Date.parse('2026-11-11T10:30:00Z')
 
-/** Every answer is a new reading a second after the one before, with a hundred more transfers sent. */
 function bankThatMoves() {
   let readings = 0
   const state = { up: true }

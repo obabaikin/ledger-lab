@@ -8,7 +8,6 @@ import { renderAt } from './test/render'
 import { en } from './texts/en'
 
 const SHORT_SERIES = 'GET /api/bank/series?range=5m'
-/** The svg's width on screen equals its viewBox's, so a client x is a place in the drawing. */
 const DRAWN = { left: 0, top: 0, width: 340, height: 170, right: 340, bottom: 170, x: 0, y: 0, toJSON: () => ({}) }
 /** The middle of the plotted width: between the left axis (44) and the right margin (8). */
 const MIDDLE_X = 44 + (340 - 44 - 8) / 2

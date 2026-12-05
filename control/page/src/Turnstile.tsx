@@ -43,10 +43,7 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return loading
 }
 
-/**
- * The widget's answer is good for one request: [resetKey] changing renders a fresh one. It stays unseen until Cloudflare
- * needs the visitor to click.
- */
+/** The widget's answer is good for one request, so a changed [resetKey] renders a fresh one. */
 export function TurnstileWidget(props: {
   siteKey: string
   onToken: (token: string | null) => void

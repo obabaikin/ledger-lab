@@ -95,7 +95,6 @@ export function BankPage(props: {
     const asked = shownRange.current
     try {
       const view = await api.series(asked)
-      // An answer for the range shown before the visitor picked another is dropped.
       if (asked !== shownRange.current) return
       setSeries(view)
       setSeriesLost(false)

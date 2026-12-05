@@ -12,7 +12,6 @@ const LOAD_RUNNING = 'load-running'
 const LOAD_USED_RECENTLY = 'load-used-recently'
 const INVALID_LOAD = 'invalid-load'
 const GENERATOR_DID_NOT_ANSWER = 'generator-did-not-answer'
-/** Retry-After missing from a 429: the shortest wait the page can name. */
 const UNKNOWN_WAIT_SECONDS = 1
 
 function useNow() {
@@ -24,7 +23,6 @@ function useNow() {
   return now
 }
 
-/** A button's wait: the server's seconds from the session, and a refusal's Retry-After, after which the session is read again. */
 function useWait(serverSeconds: number, now: number, readAgain: () => void) {
   const [ready, setReady] = useState(() => {
     const at = Date.now()

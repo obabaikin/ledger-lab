@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { en } from './en'
 
-/** Pieces set into the middle of a line, after a number or another phrase: they stay lower case. */
 const FRAGMENTS = new Set([
   'hero.unit',
   'hero.after',
@@ -17,10 +16,8 @@ const FRAGMENTS = new Set([
   'footer.by',
 ])
 
-/** Not text for people: a link's address. */
 const NOT_TEXT = new Set(['privacy.generatorUrl'])
 
-/** Full sentences, which end with a full stop; any other text is a label and has none. A key ending in '.' covers its group. */
 const SENTENCES = [
   'hero.after',
   'hero.baseChangesIn',

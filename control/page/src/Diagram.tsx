@@ -9,7 +9,6 @@ export const REPOSITORY_URL = 'https://github.com/obabaikin/ledger-lab'
 const CODE_URL = `${REPOSITORY_URL}/tree/main/`
 
 export type DiagramNumbers = {
-  /** Since the bank started, whichever generator sent. */
   sent: number | null
   gaveUp: number | null
   accepted: number | null
@@ -79,7 +78,6 @@ type Layout = {
   bankZone: Place
   outsideZone: Place
   boxes: Record<keyof typeof NODES, Box>
-  /** In the order of FlowDots' rates. */
   wires: readonly (readonly [d: string, back: boolean])[]
   labels: Record<'api' | 'transfers' | 'results' | 'final', Place>
   arrows: { forward: string; back: string }
@@ -171,7 +169,6 @@ function Pods({ x, y, w, pods }: { x: number; y: number; w: number; pods: PodVie
   )
 }
 
-/** Without numbers (null) the diagram only shows the way a transfer takes, as for a visitor without an invite. */
 export function Diagram(props: {
   numbers: DiagramNumbers | null
   pods: PodView[] | null | undefined
