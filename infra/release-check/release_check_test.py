@@ -24,6 +24,8 @@ LOAD_FRAGMENT = "control_load_above_promise"
 LOAD_KNOWN_FRAGMENT = "sum_over_time(control_load_above_promise"
 TRANSFERS_FRAGMENT = "gateway_transfers_total"
 RESPONSES_FRAGMENT = "generator_responses_total"
+DATABASE_START_FRAGMENT = "pg_postmaster_start_time_seconds"
+A_DAY = 86_400
 ACCEPTED = 500
 NOW = 1_800_000_000.0
 SCRIPT = os.path.join(CHART_FILES, "release_check.py")
@@ -43,11 +45,12 @@ class Prometheus:
     COUNTED = object()
 
     def __init__(self, inf=500, within=500, refused=0, stopping=0, pool_timeouts=0, chaos=0, load=0, load_unknown=False,
-                 absent=(), answers=None):
+                 database_started=NOW - A_DAY, absent=(), answers=None):
         self.answers = answers or {
             'le="+Inf"': None, TRANSFERS_FRAGMENT: self.COUNTED, RESPONSES_FRAGMENT: self.COUNTED,
             "hikaricp_connections_timeout_total": vector(pool_timeouts), CHAOS_FRAGMENT: vector(chaos),
             LOAD_KNOWN_FRAGMENT: vector("NaN" if load_unknown else load), LOAD_FRAGMENT: vector(load),
+            DATABASE_START_FRAGMENT: vector(database_started),
         }
         self.counts = {
             TRANSFERS_FRAGMENT: ("outcome", {"accepted": ACCEPTED, "refused": refused, "stopping": 0}),
@@ -80,7 +83,8 @@ class Prometheus:
         raise AssertionError(f"unexpected query {query}")
 
     def guarantee_queries(self):
-        return [query for query in self.sent if CHAOS_FRAGMENT not in query and LOAD_FRAGMENT not in query]
+        return [query for query in self.sent
+                if not any(fragment in query for fragment in (CHAOS_FRAGMENT, LOAD_FRAGMENT, DATABASE_START_FRAGMENT))]
 
 
 def env(**overrides):
@@ -206,6 +210,54 @@ class LoadAbovePromiseTest(unittest.TestCase):
             text = source.read()
         for copied in ("1300", "LOAD_AFTERMATH", "GUARANTEED"):
             self.assertNotIn(copied, text)
+
+
+class DatabaseRestartTest(unittest.TestCase):
+    WINDOW = ROLLOUT + SETTLE
+
+    def test_a_database_restarted_in_the_window_is_not_checked_and_does_not_fail(self):
+        line, code, _ = run(Prometheus(within=474, pool_timeouts=11, database_started=NOW - 100))
+        self.assertEqual(code, release_check.EXIT_KEPT)
+        self.assertEqual(line, f"gateway: not checked (database restarted): postgres started 100 s ago, in the last"
+                               f" {self.WINDOW} s")
+
+    def test_a_database_started_at_the_windows_start_is_not_checked(self):
+        line, code, _ = run(Prometheus(refused=5, database_started=NOW - self.WINDOW))
+        self.assertEqual(code, release_check.EXIT_KEPT)
+        self.assertIn("not checked (database restarted)", line)
+
+    def test_a_database_started_before_the_window_is_checked_as_before(self):
+        line, code, _ = run(Prometheus(refused=5, database_started=NOW - self.WINDOW - 1))
+        self.assertEqual((line, code), (f"gateway: guarantee broken in the last {self.WINDOW} s: 503 5", 1))
+
+    def test_no_answer_about_the_database_start_judges_the_release_and_says_so(self):
+        for refused, expected in ((0, f"gateway: guarantee kept in the last {self.WINDOW} s"),
+                                  (5, f"gateway: guarantee broken in the last {self.WINDOW} s: 503 5")):
+            with self.subTest(refused=refused):
+                prometheus = Prometheus(refused=refused)
+                prometheus.answers[DATABASE_START_FRAGMENT] = EMPTY
+                line, code, _ = run(prometheus)
+                self.assertEqual(line, expected + "; the database's start time is not scraped")
+                self.assertEqual(code, release_check.EXIT_FAILED if refused else release_check.EXIT_KEPT)
+
+    def test_control_not_reading_its_pulses_while_the_database_restarted_does_not_fail_the_release(self):
+        line, code, _ = run(Prometheus(load_unknown=True, database_started=NOW - 30))
+        self.assertEqual(code, release_check.EXIT_KEPT)
+        self.assertIn("not checked (database restarted)", line)
+
+    def test_the_start_is_asked_of_the_postgres_exporter_over_the_window(self):
+        prometheus = Prometheus()
+        run(prometheus)
+        asked = [query for query in prometheus.sent if DATABASE_START_FRAGMENT in query]
+        self.assertEqual(asked, [f'max(max_over_time(pg_postmaster_start_time_seconds{{job="postgres-exporter"}}'
+                                 f'[{self.WINDOW}s]))'])
+
+    def test_a_malformed_answer_about_the_database_start_is_not_checked(self):
+        prometheus = Prometheus()
+        prometheus.answers[DATABASE_START_FRAGMENT] = {"status": "success", "data": {"result": [{"value": []}]}}
+        line, code, _ = run(prometheus)
+        self.assertEqual(code, release_check.EXIT_FAILED)
+        self.assertIn("gateway: not checked: malformed answer", line)
 
 
 class NotCheckedTest(unittest.TestCase):

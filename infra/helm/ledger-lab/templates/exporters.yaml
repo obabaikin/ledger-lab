@@ -74,6 +74,8 @@ spec:
           image: {{ $exporters.postgres.image }}
           args:
             - --web.listen-address=:{{ $exporters.postgres.port }}
+            # The database's start time, by which the release check tells a restart of postgres in its window.
+            - --collector.postmaster
             - --collector.stat_checkpointer
             - --collector.stat_statements
             - --collector.stat_statements.include_query

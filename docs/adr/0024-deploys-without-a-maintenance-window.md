@@ -101,6 +101,11 @@ checked" and fails.
   60 s after it, and a load raised above 1300 transfers per second until 30 s after its end. Such a check passes as
   "not checked". One difference: the service levels judge such a load after all if an instance restarted during it;
   the check does not look at restarts, since a rollout restarts instances itself.
+- A start of Postgres inside the window, as the Postgres exporter's start time shows it, also passes as "not checked
+  (database restarted)" (added 2026-12-05): a chart change that restarts Postgres in the `platform` release left the
+  next release's check, reporting's, counting the database's outage (`>3s 26, pool timeouts 11`), and the chain
+  stopped. No answer about the start time judges the service as before and says so on the line, so an exporter that is
+  down or a collector just turned on never stops a release by itself; it only loses the exemption.
 - A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
   stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
   gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new

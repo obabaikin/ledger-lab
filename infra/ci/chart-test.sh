@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the chart with helm template: the setup Jobs' names follow their spec only, the bank's numbers have upper
 # bounds, control's pulse options are the chart's load values, postgres checkpoints before it stops and has the values'
-# time to stop, the six components split the chart without a gap, and
+# time to stop, its exporter reads its start time, the six components split the chart without a gap, and
 # only a release told so carries the release check, and the alerts: every container's memory against its own limit of
 # the values, the node's memory, a deploy that runs late, helm-controller's metric gone missing, where Alertmanager
 # mails what, and the subjects and texts of the mails; kube-state-metrics reads the Jobs and the HelmReleases of two
@@ -200,6 +200,8 @@ check "postgres checkpoints before it stops and has 120 s to stop" \
     postgres | grep -c '^      terminationGracePeriodSeconds: 120$')" "1;1"
 check "postgres' time to stop is postgres.terminationGraceSeconds" \
   "$(postgres --set postgres.terminationGraceSeconds=77 | grep -c '^      terminationGracePeriodSeconds: 77$')" 1
+check "the postgres exporter reads the database's start time, the release check's sign of a restart" \
+  "$(render --show-only templates/exporters.yaml | grep -c '^            - --collector.postmaster$')" 1
 
 MEBIBYTE=1048576
 # Runs a tool in a directory: tool_run <tool> <the values' key of its image> <directory> <arguments>.
