@@ -130,7 +130,8 @@ kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). 
 
 - **The memory limits exceed the server while the gateway is replaced.** With the second gateway pod the limits of
   all pods, plus k3s and containerd as measured, come to about 0.3 GB above the node's memory, before the OS's own
-  processes ([the sum](../guides/operations.md#memory)). Limits are ceilings, not use, so this is watched instead of
+  processes; on 2026-12-05 this rose to about 0.7 GB when Postgres got 384 MiB more for its files' cache
+  ([the sum](../guides/operations.md#memory)). Limits are ceilings, not use, so this is watched instead of
   fixed: the alerts on the node's available memory and on a container near its limit. The first such alert or a kill
   by the kernel means finding the memory or a larger server.
 - **The check counts refusals, not every lost answer.** A request the client could not connect or got no answer to

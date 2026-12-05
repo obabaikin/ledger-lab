@@ -327,12 +327,13 @@ Limits in MiB while the gateway is replaced, the moment with the most:
 So the limits exceed the node by 672 MiB for the seconds of the gateway's swap, before the OS's own processes. With
 neither a second pod nor a check 1,010 MiB are left, and the limits exceed the node by 134 while the generator is
 replaced and checked. Postgres got 384 MiB more on 2026-12-05 for its files' cache, which sat at its limit while the
-hourly reads went to the disk; the room is measured: at the peak on the server from 2 to 5 December 8,475 of 11,960 MiB
-were in use and 3,449 free. The window's
-jobs (64 MiB) run for seconds. Measured use is far below the limits: on the server on 2026-12-01, Flux's four controllers took 26 to 41 MiB each
-(about 127 together), and at most in two days 26 to 68 (about 197: kustomize-controller 68, source-controller 58,
-helm-controller 45, notification-controller 26); kube-state-metrics took 23 MiB and Alertmanager 15 (working sets). `NodeMemoryLow` and `ContainerMemoryNearLimit`
-watch it; the first of them, or a kill by the kernel, means finding the memory or a larger server.
+hourly reads went to the disk; the room is measured: the node has 11,960 MiB (MemTotal), and from 2 to 5 December at
+most 8,475 MiB were in use and at least 3,449 free. The window's jobs (64 MiB) run for seconds. Measured use is far
+below the limits: on the server on 2026-12-01, Flux's four controllers took 26 to 41 MiB each (about 127 together), and
+at most in two days 26 to 68 (about 197: kustomize-controller 68, source-controller 58, helm-controller 45,
+notification-controller 26); kube-state-metrics took 23 MiB and Alertmanager 15 (working sets). `NodeMemoryLow` and
+`ContainerMemoryNearLimit` watch it; the first of them, or a kill by the kernel, means finding the memory or a larger
+server.
 
 ### Moving the server to Flux
 
