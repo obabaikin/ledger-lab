@@ -13,7 +13,6 @@ public record StatementCursor(Instant acceptedAt, UUID transferId) {
         return new StatementCursor(line.acceptedAt(), line.transferId());
     }
 
-    /** Fails with IllegalArgumentException for a text that is not a cursor this gateway gave out. */
     public static StatementCursor parse(String text) {
         var parts = text.split(SEPARATOR, -1);
         if (parts.length != 2) {

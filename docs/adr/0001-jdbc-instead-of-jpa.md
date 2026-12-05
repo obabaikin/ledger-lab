@@ -2,20 +2,11 @@
 
 Status: accepted · Date: 2026-10-07
 
-## Context
+**Context.** Four tables, a handful of statements, mostly row locks and arithmetic updates on hot
+rows; correctness depends on the exact SQL and the lock order.
 
-The ledger has four tables and a handful of statements, most of them row locks and
-arithmetic updates on hot rows. Correctness depends on the exact SQL that runs and the
-order in which rows are locked.
+**Decision.** Spring's `JdbcClient` with hand-written SQL; no entities, no ORM session.
 
-## Decision
-
-Use Spring's `JdbcClient` with hand-written SQL. No entity classes, no ORM session.
-
-## Consequences
-
-- Lock order, `FOR UPDATE`, and `UPDATE ... SET balance = balance - :amount` are explicit
-  and visible in code review.
-- No lazy loading, dirty checking or flush ordering to reason about under contention.
-- More boilerplate for mapping rows; acceptable for four tables.
-- Schema evolution goes through Flyway migrations, as it would with JPA.
+**Consequences.** Lock order, `FOR UPDATE` and `SET balance = balance - :amount` are visible in
+review; no lazy loading, dirty checking or flush ordering under contention. Row mapping is
+boilerplate, acceptable for four tables. Schema changes go through Flyway either way.

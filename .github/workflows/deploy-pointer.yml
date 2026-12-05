@@ -1,13 +1,12 @@
 name: deploy pointer
 
 on:
-  # ReadyToDeploy finished on main. ReadyToDeploy is the last job of e2e.yml, so that workflow completes when it does.
+  # ReadyToDeploy is e2e.yml's last job, so the workflow completes when it does.
   workflow_run:
     workflows: [e2e]
     types: [completed]
     branches: [main]
-  # Not the main path: for an event lost, twice an hour before the window opens at :20, as a scheduled run may start
-  # late or be dropped.
+  # For a lost event, as a scheduled run may start late or be dropped.
   schedule:
     - cron: '5,12 * * * *'
   workflow_dispatch:
@@ -16,23 +15,19 @@ permissions:
   contents: read
 
 concurrency:
-  # One run decides at a time; a run that lost the race for the pointer fails on its push.
+  # A run that lost the race for the pointer fails on its push.
   group: deploy-pointer
   cancel-in-progress: false
 
 jobs:
   move:
-    # Without the site's address there is no deployment to move the pointer for.
     if: vars.DEPLOY_SITE_URL != ''
     runs-on: ubuntu-latest
-    # move-pointer.sh waits up to 4 minutes while Flux may apply the pointer, :19-:22, then decides.
     timeout-minutes: 10
     permissions:
-      # The push to the branch deploy; main takes pull requests only (its ruleset).
       contents: write
       actions: read
     steps:
-      # The whole history, tags and the branch deploy: the commits after the pointer's, their versions, the pointers.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main

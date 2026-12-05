@@ -19,7 +19,6 @@ import org.springframework.http.HttpStatus;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** The generator's model of the bank (package bank) against the bank's published spec, gateway/openapi.json (ADR 0011). */
 class BankContractTest {
 
     private static final String ENTRY_COUNT_FIELD = "entryCount";

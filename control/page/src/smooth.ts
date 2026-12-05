@@ -2,10 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 type Counters = Record<string, number | null>
 
-/**
- * Moves from the counters shown when the new snapshot came towards it, never past it: no extrapolation.
- * Rounded down, so shown accepted − posted − rejected stays ≥ 0 when every part moves by the same fraction.
- */
+/** Rounded down, so shown accepted − posted − rejected stays ≥ 0 when every part moves by the same fraction. */
 export function between<T extends Counters>(from: T | null, to: T, fraction: number): T {
   const f = Math.min(1, Math.max(0, fraction))
   const out: Counters = {}

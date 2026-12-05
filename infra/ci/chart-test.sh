@@ -1,14 +1,6 @@
 #!/bin/sh
-# Checks the chart with helm template: the setup Jobs' names follow their spec only, the bank's numbers have upper
-# bounds, control's pulse options are the chart's load values, postgres checkpoints before it stops and has the values'
-# time to stop, its exporter reads its start time, the six components split the chart without a gap, and
-# only a release told so carries the release check, and the alerts: every container's memory against its own limit of
-# the values, the node's memory, a deploy that runs late, helm-controller's metric gone missing, where Alertmanager
-# mails what, and the subjects and texts of the mails; kube-state-metrics reads the Jobs and the HelmReleases of two
-# namespaces alone, a stalled release that was not rolled back is an alert mailed with the highest importance, a failed
-# job of the deploy window an alert.
-# The rules are run by promtool, Alertmanager's config is read and its mail texts are rendered by amtool: the ones on
-# PATH, or the ones in the chart's Prometheus and Alertmanager images through docker.
+# Checks the chart with helm template, its alert rules with promtool and its Alertmanager config and mails with
+# amtool (from PATH or from the chart's images through docker).
 set -eu
 
 CHART="$(cd "$(dirname "$0")/../helm/ledger-lab" && pwd)"
@@ -115,13 +107,14 @@ check "control's step is load.tpsStep" "$(control_env TPSSTEP)" '- {name: CONTRO
 check "control's first pulse is load.defaultPulseTps" "$(control_env DEFAULTTPS)" \
   '- {name: CONTROL_LOAD_DEFAULTTPS, value: "1400"}'
 
-# Flux builds the chart from git without the symlinks that point out of its directory, so a linked file arrives empty.
+# Flux builds the chart without symlinks out of its directory, so a linked file arrives empty.
 check "the chart holds no symlink" "$(find "$CHART" -type l)" ""
 
 COMPONENTS="platform reporting ledger gateway generator control"
-# The documents of a render, one per line, in order, so that two renders compare as sets of objects.
+# One document per line, so two renders compare as sets; the release check's upgrade start is the render's own time.
 documents() {
-  python3 -c 'import sys; [print(d.strip().replace("\n", "\\n")) for d in sys.stdin.read().split("\n---\n") if d.strip()]' | sort
+  sed 's/{name: UPGRADE_STARTED_AT, value: "[0-9]*"}/{name: UPGRADE_STARTED_AT}/' |
+    python3 -c 'import sys; [print(d.strip().replace("\n", "\\n")) for d in sys.stdin.read().split("\n---\n") if d.strip()]' | sort
 }
 union() {
   for component in $COMPONENTS; do render --set component="$component" "$@"; echo; done | documents
@@ -154,14 +147,34 @@ check "a release told to check carries the check of its own service only, as its
   "$(checked --set component=gateway --show-only templates/release-check.yaml |
     grep -E '^(kind|  name|    helm.sh/hook):' | paste -d' ' - - - | tr -s ' ' | sort | tr '\n' ';')" \
   "kind: ConfigMap name: release-check-gateway helm.sh/hook: test;kind: Job name: release-check-gateway helm.sh/hook: test;"
-check "the platform has no release check" "$(checked --set component=platform | grep -c 'name: release-check' || true)" 0
+check "the platform told to check carries its own check only, as its helm test" \
+  "$(checked --set component=platform | grep -E '^(kind|  name|    helm.sh/hook):' | grep -B1 -A1 'name: release-check' |
+    paste -d' ' - - - | tr -s ' ' | sort | tr '\n' ';')" \
+  "kind: ConfigMap name: release-check-platform helm.sh/hook: test;kind: Job name: release-check-platform helm.sh/hook: test;"
+check "the platform is judged from the moment it was ready, with no rollout of a service" \
+  "$(checked --set component=platform --show-only templates/release-check.yaml |
+    grep -E '\{name: (JUDGED_SINCE|ROLLOUT_SECONDS),' | sed 's/^ *//')" '- {name: JUDGED_SINCE, value: ready}'
+check "the platform's window starts releaseCheck.platformCatchUpSeconds after it was ready, a service's has none" \
+  "$(checked --set component=platform --set releaseCheck.platformCatchUpSeconds=20 |
+    grep -F '{name: CATCH_UP_SECONDS,' | sed 's/^ *//');$(check_env CATCH_UP_SECONDS)" \
+  '- {name: CATCH_UP_SECONDS, value: "20"};'
+refuses "a catch-up not below the settle time" \
+  "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" \
+  --set component=platform --set releaseCheck.enabled=true --set releaseCheck.platformCatchUpSeconds=120
+check "a service is judged from the start of its own upgrade" "$(check_env JUDGED_SINCE)" \
+  '- {name: JUDGED_SINCE, value: upgrade}'
+upgrade_from=$(date +%s)
+started=$(check_env UPGRADE_STARTED_AT | sed -n 's/^- {name: UPGRADE_STARTED_AT, value: "\([0-9]*\)"}$/\1/p')
+upgrade_to=$(date +%s)
+check "the check is given the upgrade's start, the time Helm renders the release at" \
+  "$([ -n "$started" ] && [ "$started" -ge "$upgrade_from" ] && [ "$started" -le "$upgrade_to" ] && echo within)" within
 check "the checks of the six components are the whole chart's" "$(union --set releaseCheck.enabled=true)" \
   "$(checked | documents)"
 check "the check looks back over its service's rollout" \
   "$(check_env ROLLOUT_SECONDS --set services.gateway.rolloutSeconds=75 --set services.ledger.rolloutSeconds=200)" \
   '- {name: ROLLOUT_SECONDS, value: "75"}'
-check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=30)" \
-  '- {name: SETTLE_SECONDS, value: "30"}'
+check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=45)" \
+  '- {name: SETTLE_SECONDS, value: "45"}'
 check "the check's chaos aftermath is chaosAftermathSeconds" \
   "$(check_env CHAOS_AFTERMATH_SECONDS --set chaosAftermathSeconds=45)" \
   '- {name: CHAOS_AFTERMATH_SECONDS, value: "45"}'
@@ -200,11 +213,11 @@ check "postgres checkpoints before it stops and has 120 s to stop" \
     postgres | grep -c '^      terminationGracePeriodSeconds: 120$')" "1;1"
 check "postgres' time to stop is postgres.terminationGraceSeconds" \
   "$(postgres --set postgres.terminationGraceSeconds=77 | grep -c '^      terminationGracePeriodSeconds: 77$')" 1
-check "the postgres exporter reads the database's start time, the release check's sign of a restart" \
+check "the postgres exporter reads the database's start time, which the platform's release check names" \
   "$(render --show-only templates/exporters.yaml | grep -c '^            - --collector.postmaster$')" 1
 
 MEBIBYTE=1048576
-# Runs a tool in a directory: tool_run <tool> <the values' key of its image> <directory> <arguments>.
+# tool_run <tool> <values key of its image> <directory> <arguments>
 tool_run() {
   tool="$1"
   image_of="$2"
@@ -220,7 +233,6 @@ tool_run() {
 promtool_run() { tool_run promtool prometheus "$@"; }
 amtool_run() { tool_run amtool alertmanager "$@"; }
 rules_of() { render --show-only templates/prometheus-config.yaml "$@" | sed -n '/^  rules.yml: |$/,$p' | sed '1d;s/^    //'; }
-# Whether the rules of a render give exactly the alerts a promtool test expects: passed or failed.
 rules_give() {
   expected="$1"
   shift
@@ -233,8 +245,7 @@ rules_of >"$copy/rules/rules.yml"
 check "Prometheus loads the rules and finds no two alike" \
   "$(promtool_run "$copy/rules" check rules --lint-fatal rules.yml >/dev/null 2>&1 && echo loaded || echo refused)" loaded
 
-# The memory limit, in bytes, of every container of the chart's Deployments, StatefulSets and DaemonSets ("set"), or
-# the limit its rule compares with ("ruled").
+# Memory limit in bytes of every container ("set"), or the one its rule compares with ("ruled").
 memory_limits() {
   which="$1"
   shift
@@ -318,7 +329,7 @@ node_alert='
 check "a node with less than 300 MiB available is an alert" "$(rules_give "$(node_test 299 "$node_alert")")" passed
 check "a node with 300 MiB available is no alert" "$(rules_give "$(node_test 300 '[]')")" passed
 
-# promtool's clock starts at 00:00 UTC; the worker's samples are busy, then idle, as the pattern says.
+# promtool's clock starts at 00:00 UTC.
 deploy_test() {
   cat <<EOF
   - interval: 15s
@@ -340,7 +351,6 @@ check "a look at an unchanged release at :56 is no alert" \
   "$(rules_give "$(deploy_test '0x222 1 0x17' 56m '[]')")" passed
 check "the half minute between two releases of a chain at :56 leaves the alert" \
   "$(rules_give "$(deploy_test '1x220 0 0 1 1' 56m "$late_alert")")" passed
-# The last 2 minutes before :56 are the 8 samples up to the one at :56 itself.
 check "a worker busy at :56 itself, as for a look at an unchanged release, and idle for the 2 minutes before is no alert" \
   "$(rules_give "$(deploy_test '0x223 1 0x16' 56m '[]')")" passed
 check "a worker idle at :56 itself that was busy for more than half of the 2 minutes before is an alert" \
@@ -369,7 +379,6 @@ check "of helm-controller's metrics Prometheus keeps the busy workers alone" "$w
   controller_runtime_active_workers
 check "the deploy's two rules read that metric of the job helm-controller" \
   "$(rules_of | grep -c "$workers_metric{job=\"helm-controller\", controller=\"helmrelease\"}")" 2
-# The rule's samples of the worker, or none when the pattern is empty.
 missing_test() {
   cat <<EOF
   - interval: 15s
@@ -394,7 +403,7 @@ check "helm-controller's busy workers there, busy or idle, are no alert" \
 check "helm-controller's busy workers gone after they were there are an alert" \
   "$(rules_give "$(missing_test '0x4 stale' 10m "$missing_alert")")" passed
 
-# The conditions of the release gateway as kube-state-metrics gives them: "<type>:<reason>:<values>" each.
+# <type>:<reason>:<values> each
 stalled_test() {
   eval_time="$1"
   expected="$2"
@@ -448,7 +457,7 @@ check "the rule and kube-state-metrics name the releases' conditions alike" \
     render --show-only templates/kube-state-metrics.yaml | sed -n 's/^            - name: //p')" \
   "$(rules_of | sed -n 's/^ *expr: absent(\([a-z_]*\){namespace="default"})$/\1/p')"
 
-# A job of the window: window_test <eval time> <expected> <job> <its Failed condition true> <... false> [<namespace>].
+# window_test <eval time> <expected> <job> <Failed true> <Failed false> [<namespace>]
 window_test() {
   cat <<EOF
   - interval: 1m
@@ -574,7 +583,6 @@ check "a stalled release is mailed as one that waits for a hand" \
   "$(receiver_of alertname=DeployStalled "severity=$urgent_severity" name=gateway)" urgent
 check "the releases' conditions gone missing are mailed as an alert" "$(receiver_of alertname=DeployStateMissing)" alerts
 check "a failed job of the window is mailed as an alert" "$(receiver_of alertname=DeployWindowJobFailed)" alerts
-# The headers a receiver's mails carry besides the Subject.
 headers_of() {
   sed -n "/^  - name: $1\$/,/^  - name: /p" "$copy/alertmanager/alertmanager.yml" | sed -n '/^ *headers:$/,/^ *html:/p' |
     grep -v '^ *#\|headers:\|Subject:\|html:' | sed 's/^ *//' | tr '\n' ' '
@@ -585,8 +593,7 @@ for receiver in alerts deploy-done deploy-failed; do
   check "a mail of $receiver is not marked as of the highest importance" "$(headers_of "$receiver")" ""
 done
 
-# What a receiver mails for a group of alerts, by its Subject or text in Alertmanager's config:
-# mail <receiver> <Subject | text> <alert> ..., an alert being "<label>=<value>,...|<its message or summary>".
+# mail <receiver> <Subject | text> <alert> ..., an alert being "<label>=<value>,...|<message>".
 mail() {
   receiver="$1"
   part="$2"
@@ -606,7 +613,7 @@ json.dump({"status": "firing", "alerts": alerts, "commonLabels": common}, sys.st
   amtool_run "$copy/alertmanager" template render --template.glob=mail.tmpl --template.data=data.json \
     --template.text="$written" 2>&1
 }
-# A Flux event of a release: event <reason> <release> <the commit of its chart>.
+# event <reason> <release> <chart commit>
 event() { echo "kind=HelmRelease,namespace=bank,name=$2,reason=$1,revision=0.1.0+$3.7|Helm ${1} said so"; }
 NEW=abcdef123456
 OLD=0123456789ab
@@ -671,9 +678,7 @@ Flux leaves the release as it is, and the releases after it wait. What it says:
 Forward, the pointer's version once more:
   at=\$(date +%s); kubectl --namespace bank annotate --overwrite helmrelease gateway reconcile.fluxcd.io/requestedAt=\$at reconcile.fluxcd.io/forceAt=\$at
 Back: move the deploy pointer to the commit before. Not helm rollback: helm-controller refuses it."
-# The labels by which the route of a receiver groups its alerts, in a config written as the chart writes it: the route's
-# own group_by, or that of the nearest route above it that names one.
-# Not amtool: its config routes test gives the receiver of a set of labels only, not the grouping.
+# The route's group_by or its nearest parent's; amtool's routes test gives no grouping.
 grouped_by() {
   python3 -c '
 import re, sys
@@ -689,7 +694,7 @@ def group_by_of(at, indent):
             break
         if re.fullmatch(" " * indent + r"group_by: \[.*\]", line):
             return line.strip()[len("group_by: ["):-1].split(", ")
-    # A sub-route is a list item under routes: its fields are 4 columns right of its parent route.
+    # A sub-route is a list item: its fields are 4 columns right of its parent route.
     return group_by_of(at, indent - 4)
 named = next(at for at, line in enumerate(lines) if re.fullmatch(r" *(?:- )?receiver: " + sys.argv[2], line))
 print("\n".join(group_by_of(named, len(lines[named]) - len(lines[named].lstrip(" -")))))' "$1" "$2"
@@ -701,8 +706,7 @@ printf '%s\n' 'route:' '  receiver: root' '  group_by: [alertname]' '  routes:' 
 check "a route that names no group_by groups as the route above it does, the root only when none between names one" \
   "$(for route in root parent child named sibling; do grouped_by "$copy/alertmanager/nested.yml" "$route" | tr '\n' ' '; done)" \
   "alertname name reason name reason revision alertname "
-# The Subject of every mail a receiver's route makes of alerts that fire together, a line each: Alertmanager mails as
-# one the alerts alike in the labels its route groups by.
+# Alertmanager mails as one the alerts alike in the labels the route groups by.
 TAB=$(printf '\t')
 subjects_of() {
   route="$1"
@@ -718,7 +722,7 @@ for alert in sys.argv[2:]:
 for alerts in mails.values():
     print("\t".join(alerts))' "$copy/alertmanager/grouped-by" "$@" >"$copy/alertmanager/mails"
   while IFS= read -r alerts; do
-    # The line is split at its tabs on purpose, and echo ends a subject with one newline.
+    # The line is split at its tabs on purpose.
     # shellcheck disable=SC2086,SC2005
     (IFS="$TAB"; set -- $alerts; unset IFS; echo "$(mail "$route" Subject "$@" </dev/null)")
   done <"$copy/alertmanager/mails"

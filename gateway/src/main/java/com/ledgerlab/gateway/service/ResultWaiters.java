@@ -6,11 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.stereotype.Component;
 
-/**
- * Open HTTP requests waiting for a result, keyed by transfer id. Local to this instance.
- * Several requests may wait for the same transfer (a client retrying while the first call
- * is still open); each gets its own future, and one leaving does not orphan the others.
- */
+/** Several requests may wait for one transfer (a client retrying); each gets its own future. */
 @Component
 public class ResultWaiters {
 

@@ -32,12 +32,8 @@ public class PeriodService {
         this.tx = tx;
     }
 
-    /**
-     * A transfer belongs to the period of its accepted_at, stamped while its insert holds the accept lock. The period
-     * has ended by the database's clock before the close takes that lock, so every insert stamped in the period held
-     * the lock earlier and is committed or gone by now, and every later one is stamped after the period's end. The
-     * lock is given back at once and the count runs without it: accepting waits only for inserts in flight.
-     */
+    // The period has ended by the database's clock before the close takes the accept lock, so every insert stamped in
+    // it is committed or gone; the lock is given back at once and the count runs without it.
     public ClosedPeriod close(Instant periodStart) {
         var period = heldPeriod(periodStart);
         var closed = periods.find(periodStart);
@@ -74,7 +70,6 @@ public class PeriodService {
             periodStart, closed.closedAt(), closed.entryCount(), items, rows.size() > limit ? StatementCursor.after(items.getLast()).text() : null);
     }
 
-    /** A period that has begun and whose transfers are still held. */
     private Period heldPeriod(Instant periodStart) {
         var length = props.periods().length();
         if (!Period.startsOnGrid(periodStart, length)) {

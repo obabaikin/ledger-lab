@@ -19,7 +19,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.config.TaskSchedulerRouter;
 
-/** A job that holds the shared scheduler's thread, as key cleanup can for seconds, does not stop the commands. */
 class OwnSchedulerThreadTest extends IntegrationTest {
 
     private static final Duration HELD_FOR_LONGER_THAN_THE_TEST = Duration.ofHours(1);

@@ -35,7 +35,6 @@ public class PeriodRepository {
         this.objectMapper = objectMapper;
     }
 
-    /** For the caller's transaction alone. */
     public void limitStatements(Duration timeout) {
         jdbc.sql("SET LOCAL statement_timeout = '" + timeout.toMillis() + "ms'").update();
     }
@@ -106,7 +105,6 @@ public class PeriodRepository {
             .update();
     }
 
-    /** Held until the transaction ends: of all instances, one checks a period. */
     public boolean tryLockCheck(Instant periodStart) {
         return jdbc.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
             .param("name", CHECK_LOCK_PREFIX + periodStart)
@@ -121,11 +119,7 @@ public class PeriodRepository {
             .single();
     }
 
-    /**
-     * Every account's balance as it stood when the period ended, taken later: today's balance and the credits not yet
-     * applied, less everything the journal holds from after the period (ADR 0018, ADR 0021). All of it in one statement
-     * and inside the database: the accounts never travel to the service.
-     */
+    /** Today's balances and pending credits less the journal after the period, in one statement inside the database. */
     public void snapshotBalancesAtEndOf(Period period) {
         jdbc.sql(
             """
@@ -145,11 +139,8 @@ public class PeriodRepository {
     public record AccountMismatches(long total, List<AccountMismatch> examples) {
     }
 
-    /**
-     * Accounts in both snapshots whose balance moved over the period by another amount than their journal entries of the
-     * period. One grouping of the three sources and no join: a snapshot just taken is not yet in the statistics, and a
-     * join planned on that estimate of one row ran past the check's timeout.
-     */
+    // One grouping of the three sources and no join: a snapshot just taken is not in the statistics yet, and a join
+    // planned on that estimate of one row ran past the check's timeout.
     public AccountMismatches accountsOutOfBalance(Period period, int exampleLimit) {
         var examples = new ArrayList<AccountMismatch>();
         var total = new long[1];
@@ -212,10 +203,6 @@ public class PeriodRepository {
     public record InvalidJournal(long total, List<UUID> examples) {
     }
 
-    /**
-     * Posted transfers without exactly the debit and the credit their log entry implies, rejected ones with any entry,
-     * and entries of no transfer at all.
-     */
     public InvalidJournal transfersWithInvalidJournal(Period period, int exampleLimit) {
         var examples = new ArrayList<UUID>();
         var total = new long[1];

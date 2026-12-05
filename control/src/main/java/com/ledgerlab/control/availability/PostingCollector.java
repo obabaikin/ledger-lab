@@ -17,20 +17,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/**
- * Tells the kept minutes how many transfers were posted within each threshold, from the gateway's histogram in
- * Prometheus, and keeps when the services' pods started. The minutes come from a range query at a step of a minute: its
- * value at an instant is the minute before it.
- */
+/** A range query at a one-minute step: its value at an instant is the minute before it. */
 @Component
 public class PostingCollector {
 
     private static final Logger log = LoggerFactory.getLogger(PostingCollector.class);
     private static final Duration MINUTE = Duration.ofMinutes(1);
-    /**
-     * Shorter than a JVM takes to start and be scraped, so no window holds two new starts of one pod and each is read;
-     * the windows tile the time without a gap, as the step is the window.
-     */
+    /** Shorter than a JVM takes to start and be scraped, so no window holds two starts of one pod. */
     private static final Duration STARTS_STEP = Duration.ofSeconds(2);
     private static final String STARTS_QUERY = BankMetrics.PROCESS_STARTS.formatted(BankMetrics.window(STARTS_STEP));
     private static final String INSTANCE = "instance";
@@ -95,7 +88,6 @@ public class PostingCollector {
         return true;
     }
 
-    /** The number of minutes told, or null if Prometheus did not answer. */
     private @Nullable Integer readMinutes(Instant now) throws InterruptedException {
         var last = now.minus(props.lag()).truncatedTo(ChronoUnit.MINUTES).minus(MINUTE);
         var first = minutes.firstWithoutPosted(now.minus(props.catchUp()), last);
@@ -127,7 +119,6 @@ public class PostingCollector {
         return minutes.fill(told);
     }
 
-    /** By the minute each value tells about; a query adds its series up to one, so there is one at most. */
     private static Map<Instant, Double> byMinute(List<PrometheusRange> ranges) {
         var values = new HashMap<Instant, Double>();
         for (var sample : ranges.isEmpty() ? List.<List<Object>>of() : ranges.getFirst().values()) {

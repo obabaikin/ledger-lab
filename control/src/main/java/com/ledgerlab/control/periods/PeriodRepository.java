@@ -121,7 +121,6 @@ public class PeriodRepository {
             .single();
     }
 
-    /** Also takes the close: {@code retryAt} is when another try is due if this one does not close the period. */
     public int markClosing(Instant start, Instant now, Instant retryAt) {
         return jdbc.sql(
             """
@@ -136,10 +135,6 @@ public class PeriodRepository {
             .update();
     }
 
-    /**
-     * 1 for the one instance of control that takes the period's next action, due by {@code now}; 0 for the others and
-     * before it is due. {@code retryAt} is when the action is due again if this one does not move the period on.
-     */
     public int takeNextAction(Instant start, PeriodState state, Instant now, Instant retryAt) {
         return jdbc.sql(
             """
@@ -181,7 +176,6 @@ public class PeriodRepository {
             .update();
     }
 
-    /** 1 if the count moved since it was last recorded. */
     public int recordDrainProgress(Instant start, long progress, Instant now) {
         return jdbc.sql(
             """

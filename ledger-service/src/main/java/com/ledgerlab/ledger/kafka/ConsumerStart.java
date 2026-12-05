@@ -10,11 +10,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.stereotype.Component;
 
-/**
- * Starts the transfer consumer and returns once it holds partitions. Spring Boot reports the instance ready only after
- * its runners, so a deploy replaces the next instance only when this one reads; later rebalances do not touch readiness
- * (ADR 0012).
- */
+/** The instance reports ready only after its runners, so a deploy moves on only once this one reads (ADR 0012). */
 @Component
 public class ConsumerStart implements ApplicationRunner {
 

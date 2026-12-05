@@ -4,20 +4,15 @@ export type Flow = { requested: number; accepted: number; finished: number; reje
 
 export const NO_FLOW = [0, 0, 0, 0, 0, 0, 0]
 
-/** Per second, along the wires in the diagram's order: out to the ledger, the bin, then the way back. */
 export function flowRates(prev: Flow | null, cur: Flow | null, seconds: number): number[] {
   if (prev === null || cur === null || seconds <= 0) return NO_FLOW
   const per = (key: keyof Flow) => Math.max(0, cur[key] - prev[key]) / seconds
   return [per('requested'), per('accepted'), per('finished'), per('finished'), per('rejected'), per('finished'), per('acknowledged')]
 }
 
-/** Kafka → ledger, ledger → Kafka, ledger → bin, Kafka → gateway: what a crashed ledger stops. */
 const LEDGER_WIRES = new Set([2, 3, 4, 5])
 
-/**
- * From a crash on, the ledger's wires stand still until a whole interval between snapshots lies after it: the rate of an
- * interval that began before the crash still counts bookings made before it.
- */
+/** A rate over an interval begun before the crash still counts bookings made before it. */
 export function stopLedgerWires(rates: number[], crashAt: number | null, intervalFrom: number | null): number[] {
   if (crashAt === null || (intervalFrom !== null && intervalFrom >= crashAt)) return rates
   return rates.map((rate, wire) => (LEDGER_WIRES.has(wire) ? 0 : rate))
@@ -33,14 +28,12 @@ const REJECTED_WIRE = 4
 const BOOST: Record<number, number> = { [REJECTED_WIRE]: 6 }
 const COLOR = ['var(--flow)', 'var(--flow)', 'var(--flow)', 'var(--ok)', 'var(--bad)', 'var(--ok)', 'var(--ok)']
 
-/** Dots a wire gets per second at [rate] transfers per second. */
 export function dotsPerSecond(rate: number, wire: number): number {
   return (Math.min(rate, RATE_CAP) / 1000) * DOTS_PER_THOUSAND * (BOOST[wire] ?? 1)
 }
 
 type Dot = { el: SVGCircleElement; path: SVGPathElement; length: number; born: number }
 
-/** [wires] are the paths' `d`, in the order of [rates]. */
 export function FlowDots({ wires, rates }: { wires: string[]; rates: number[] }) {
   const layer = useRef<SVGGElement>(null)
   const latest = useRef(rates)

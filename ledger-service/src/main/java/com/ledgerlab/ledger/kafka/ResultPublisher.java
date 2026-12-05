@@ -17,10 +17,7 @@ public class ResultPublisher {
         this.results = results;
     }
 
-    /**
-     * A thread of its own: on the shared one it waited behind the credits, the pool and partition maintenance, and no
-     * result reached Kafka meanwhile.
-     */
+    // Own thread: on the shared one it waited behind the credits, the pool and partition maintenance.
     @Scheduled(fixedDelayString = "${ledger.results.publish-interval}", scheduler = SchedulingConfig.RESULT_PUBLISHER_SCHEDULER)
     public void publishPending() throws InterruptedException, ExecutionException, TimeoutException {
         int published;

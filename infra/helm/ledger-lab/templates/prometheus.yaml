@@ -26,7 +26,7 @@ subjects:
     name: prometheus
     namespace: {{ .Release.Namespace }}
 ---
-# The kubelet's resource metrics, read from the node itself; nodes/proxy is not needed for them.
+# nodes/proxy is not needed for the kubelet's resource metrics.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -52,7 +52,6 @@ subjects:
     name: prometheus
     namespace: {{ .Release.Namespace }}
 ---
-# The charts of the last days outlive a restart of the pod.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -80,7 +79,7 @@ metadata:
   labels: {{- include "ledger-lab.labels" (dict "name" "prometheus") | nindent 4 }}
 spec:
   replicas: 1
-  # As the services: old and new together would not fit in the server's 12 GB.
+  # Old and new together would not fit in the server's 12 GB.
   strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "ledger-lab.labels" (dict "name" "prometheus") | nindent 6 }}
@@ -88,7 +87,7 @@ spec:
     metadata:
       labels: {{- include "ledger-lab.labels" (dict "name" "prometheus") | nindent 8 }}
       annotations:
-        # Prometheus reads its config only at start; a changed config has to restart the pod.
+        # Prometheus reads its config only at start.
         checksum/config: {{ include (print $.Template.BasePath "/prometheus-config.yaml") . | sha256sum }}
     spec:
       serviceAccountName: prometheus

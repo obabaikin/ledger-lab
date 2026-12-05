@@ -20,19 +20,16 @@ spring:
       # A batch holds the locks of all its senders until it commits.
       max-poll-records: 100
       properties:
-        # An instance that stops leaves the group and hands over only its own partitions; the others keep reading.
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
-        # A crashed instance's partitions move after this; well above the ledger's longest GC pause (0.7 s).
+        # Well above the longest GC pause (0.7 s).
         session.timeout.ms: 10000
-        # Members learn of a rebalance from a heartbeat, and a cooperative one takes two rounds: at 3 s a new instance
-        # took about 5 s to read.
+        # A cooperative rebalance takes two heartbeats: at 3 s a new instance took 5 s to read.
         heartbeat.interval.ms: 1000
     producer:
       acks: all
     listener:
-      # One consumer per partition of the local topic (6); in Kubernetes the chart sets partitions / replicas.
       concurrency: 6
-      # Topics come from infrastructure (ADR 0008); a name that does not match fails the start.
+      # Topics come from infrastructure (ADR 0008).
       missing-topics-fatal: true
 
 ledger:
@@ -45,34 +42,26 @@ ledger:
     send-timeout: 30s
   consumer:
     retry-backoff: 500ms
-    # Without partitions by then the instance reports ready anyway: reconciliation needs no Kafka (ADR 0012).
+    # Reconciliation needs no Kafka (ADR 0012).
     assignment-wait: 2m
   accounts:
-    # The generator is told the same count; the last ones are blocked.
     count: 100000
     opening-balance-cents: 1000000
     blocked: 100
   periods:
-    # The same in every service: they cut time at the same instants.
     length: 60m
-    # How long a period's transfers and journal are held after it ended; the partition is dropped then.
     retention: 4h
-    # Every connection that reads a table keeps a cache entry per partition: 313 partitions took 21 MB a connection and
-    # Postgres out of its memory (k3d, 10-minute periods). Maintenance creates them every minute.
+    # Each connection caches every partition: 313 took 21 MB a connection.
     partitions-ahead: 6h
     maintenance-interval: 1m
-    # Creating or dropping a partition holds up every booking while it waits for the table.
     lock-timeout: 2s
     snapshot-retention: 48h
-    # Rows left outside the partitions are deleted this many a statement: one long delete would hold up another instance's
-    # partition change, and every insert queued behind it.
+    # One long delete would hold up partition changes and the inserts behind them.
     unpartitioned-delete-batch: 10000
   pool:
     opening-balance-cents: 10000000000
-    # Accounts 1..n receive a third of all payments; their surplus goes to the pool once per interval.
     hot-accounts: 5
     hot-sweep-interval: 60m
-    # Every account is brought back to its opening balance once per round.
     round: 24h
     tick-interval: 1s
     max-batch: 100
@@ -80,24 +69,18 @@ ledger:
     apply-interval: 250ms
     batch-size: 1000
   reconciliation:
-    # Per query of a period's count, below control's periods.count-timeout of 2m (control/src/main/resources/application.yaml).
-    # Counts only the query: the wait for a pooled connection (Hikari's default 30 s) and the network are outside the
-    # 10 s left to control, so a count may still outlast control's wait. Far above a usual count, against one that never
-    # ends: 4s here cut counts on the server (2026-12-03).
+    # Below control's count-timeout (2m), far above a usual count: 4s cut counts on the server.
     count-statement-timeout: 110s
-    # Per query of the books, below control's services.request-timeout of 5s (control/src/main/resources/application.yaml),
-    # which it reads them with.
+    # Below control's services.request-timeout (5s).
     books-statement-timeout: 4s
-    # The background check reads a whole period; nobody waits on a call for it.
     check-timeout: 5m
     example-limit: 20
   chaos:
-    # On in the chart only: POST /actuator/crash halts the instance (control's chaos button).
     enabled: false
     halt-delay: 200ms
 
 springdoc:
-  # Otherwise every controller-local error handler is added to every operation as a possible answer.
+  # Otherwise every error handler is added to every operation.
   override-with-generic-response: false
 
 management:

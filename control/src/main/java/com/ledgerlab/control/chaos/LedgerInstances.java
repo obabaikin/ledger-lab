@@ -25,7 +25,6 @@ public class LedgerInstances {
             instances.put(it.name(), new ServiceHttp(it.url(), props.chaos().requestTimeout(), objectMapper)));
     }
 
-    /** The names of the instances that answered 2xx, in configured order; the others are taken as not crashed. */
     public List<String> crashAll() throws InterruptedException, ExecutionException {
         try (var calls = Executors.newVirtualThreadPerTaskExecutor()) {
             var replies = new LinkedHashMap<String, Future<Reply<Object>>>();

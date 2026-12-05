@@ -36,7 +36,6 @@ class BaseScheduleTest {
         return ZonedDateTime.of(date, LocalTime.of(hour, minute), BERLIN).toInstant();
     }
 
-    /** The base of every step of the day, from 06:00 to the next midnight, both included. */
     private static List<Integer> day(BaseSchedule schedule, LocalDate date) {
         var bases = new ArrayList<Integer>();
         for (var t = at(date, 6, 0); !t.isAfter(at(date.plusDays(1), 0, 0)); t = t.plus(STEP)) {

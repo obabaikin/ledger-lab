@@ -20,10 +20,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
-/**
- * The client journal against the bank's statement of one closed period (ADR 0010). First the bank is asked about the
- * transfers sent in the period before whose outcome nobody learned: one of them may have been accepted in this period.
- */
+/** First asks the bank about the previous period's unknown transfers: one may have been accepted in this period. */
 @Component
 public class ClientReconciliation {
 

@@ -4,10 +4,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.ApiVersionConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/**
- * Public endpoints carry the version as the first path segment (/v2/...). Internal and
- * actuator paths are not versioned: they have no external consumers.
- */
+/** Internal and actuator paths are not versioned: they have no external consumers. */
 @Configuration
 public class ApiVersioning implements WebMvcConfigurer {
 

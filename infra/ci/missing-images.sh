@@ -1,9 +1,8 @@
 #!/bin/sh
-# The modules whose image for a commit is not in the registry yet: the image is named by the module's tag
-# (module-tag.sh), so a module whose files are as they were at an earlier pushed commit already has its image.
+# Prints the modules whose image for a commit (named by module-tag.sh) is not in the registry yet.
 # Usage: IMAGE_REPOSITORY=ghcr.io/<owner>/<repo> MODULES="<module> ..." infra/ci/missing-images.sh [<commit>];
-# prints "<module> <tag>" for each missing one, nothing if all are there; reads the registry as docker is logged in.
-# Exits 1 when the registry cannot be read: only its answer "not found" means the image is missing.
+# prints "<module> <tag>" per missing one.
+# Exits 1 when the registry cannot be read: only "not found" means missing.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

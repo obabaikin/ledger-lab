@@ -1,6 +1,5 @@
 #!/bin/sh
-# Prepares the server over SSH from the development machine: SSH by key only, a host firewall, security updates,
-# k3s, a kubeconfig.
+# Prepares the server over SSH: key-only SSH, a host firewall, security updates, k3s, a kubeconfig.
 # Usage: SERVER=<server ip> infra/server/bootstrap.sh. Safe to run again: changes only what differs.
 set -eu
 
@@ -23,15 +22,14 @@ FIREWALL_RULES=/etc/ledger-lab/firewall.nft
 FIREWALL_UNIT=/etc/systemd/system/ledger-lab-firewall.service
 FIREWALL_REVERT_SECONDS=120
 
-# One connection for the whole run: it stays open while sshd reloads, a way back in if the new config locks keys out.
+# Stays open while sshd reloads: a way back in if the new config locks keys out.
 SOCKET_DIR="$(mktemp -d)"
 trap 'ssh -o ControlPath="$SOCKET_DIR/master" -O exit "root@$SERVER" 2>/dev/null; rm -rf "$SOCKET_DIR"' EXIT
 remote() {
   ssh -o ControlMaster=auto -o ControlPath="$SOCKET_DIR/master" -o ControlPersist=300 "root@$SERVER" "$@"
 }
 
-# Copies a file when its content differs; succeeds only if it copied. Always called as a condition, where set -e is
-# off, so a failed copy exits explicitly.
+# Always called as a condition, where set -e is off, so a failed copy exits explicitly.
 put() {
   wanted=$(sha256sum <"$1" | cut -d ' ' -f 1)
   present=$(remote "sha256sum '$2' 2>/dev/null || true" | cut -d ' ' -f 1) || exit 1
@@ -85,7 +83,7 @@ kubelet_changed=false
 put "$ROOT/infra/k3d/kubelet-crash-loop-backoff.yaml" "$KUBELET_DROP_IN" && kubelet_changed=true
 put "$HERE/traefik-config.yaml" "$TRAEFIK_CONFIG" || true
 
-# An interrupted install can leave the binary in place without a running service; the installer is safe to rerun.
+# An interrupted install can leave the binary without a running service.
 if ! remote "k3s --version 2>/dev/null" | grep -qF "k3s version $K3S_VERSION " \
   || ! remote "systemctl is-active --quiet k3s"; then
   # The installer checks the k3s binary against the release's sha256sum file; this checks the installer.

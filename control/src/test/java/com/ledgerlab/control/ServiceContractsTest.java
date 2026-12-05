@@ -52,7 +52,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Control's models of the ledger, gateway, generator and reporting service against the specs those services serve (ADR 0011). */
 class ServiceContractsTest {
 
     private static final String NULL_TYPE = "null";

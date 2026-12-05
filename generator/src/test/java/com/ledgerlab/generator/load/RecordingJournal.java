@@ -12,7 +12,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** A client journal in memory, for tests of the load alone. */
 final class RecordingJournal implements ClientJournal {
 
     record Outcome(JournalOutcome outcome, TransferStatus bankStatus, RejectReason rejectReason, Instant acceptedAt) {

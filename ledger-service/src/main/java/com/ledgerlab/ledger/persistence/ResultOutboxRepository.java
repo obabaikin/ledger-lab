@@ -17,7 +17,6 @@ public class ResultOutboxRepository {
         this.jdbc = jdbc;
     }
 
-    /** Claims a batch for this transaction; other publishers skip the claimed rows. */
     public List<TransferResultEvent> claimUnpublished(int limit) {
         return jdbc.sql(
             """

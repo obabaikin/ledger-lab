@@ -7,10 +7,6 @@ import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/**
- * Two specs, each kept in the repository and checked against the running app: the bank's published API
- * (gateway/openapi.json, ADR 0011) and the period endpoints control calls (gateway/openapi-internal.json).
- */
 @Configuration
 public class OpenApiConfig {
 

@@ -1,65 +1,49 @@
-# Local k3d defaults. Real passwords come from --set or a values file outside the repository.
+# Local k3d defaults; real passwords come from --set or a values file outside the repository.
 image:
   repository: ledger-lab
-  # A service's own tag (services.<name>.tag, from infra/ci/module-tag.sh) takes the place of this one.
   tag: dev
   pullPolicy: IfNotPresent
 
-# The part of the bank this release holds: platform or a service's name (Flux deploys each as a release of its own,
-# infra/flux/release.sh); empty holds all of it.
+# platform or a service name (one Flux release each, infra/flux/release.sh); empty holds all of it.
 component: ""
 
-# Shown on the page; the deploy scripts set it, the image carries none (built once, deployed under any tag).
 version: dev
 
 managementPort: 9000
 chaos: true
-# Slow transfers follow a crash of the ledger for this long: control leaves the minutes after a chaos press out of the
-# bounds it promises, and the release check leaves a time this long after one unchecked.
+# Slow transfers follow a ledger crash this long: control and the release check leave it out.
 chaosAftermathSeconds: 60
 initMemory: 64Mi
-# A try of a setup Job (topics, the monitor role) waits this long for Kafka or Postgres to answer: on a fresh cluster
-# their volumes are provisioned first.
 setupWaitSeconds: 300
 
-# The check after a service's upgrade (templates/release-check.yaml): no transfer slower than 3 s, none refused and no
-# pool timeout while the service was replaced and for settleSeconds after, read from Prometheus.
+# templates/release-check.yaml: after an upgrade, no slow, refused or timed-out transfer, read from Prometheus,
+# from a service's upgrade start (or platformCatchUpSeconds after the platform was ready) until settleSeconds after its
+# start (or ready time).
 releaseCheck:
-  # infra/flux/release.sh turns it on for the services whose image tag differs from the one in the last pointer
-  # deployed in full, and for every service when the chart differs from that pointer's; a release without it does not
-  # wait.
+  # infra/flux/release.sh turns it on for the services (or the platform and all, on a chart change) changed since the
+  # last full deploy.
   enabled: false
   image: python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   memory: 64Mi
-  # The image's default user is root.
   runAsUser: 65534
-  # The new version under load before it is judged.
   settleSeconds: 120
+  platformCatchUpSeconds: 30
 
-# The bank's clock, the same in every service: they cut time at the same instants (ADR 0021). A changed length needs
-# empty databases: the services refuse to start beside partitions cut for another one. Emptied volumes need the setup
-# Jobs deleted too, or the topics and the monitor role are not created again (templates/_helpers.tpl).
+# The bank's clock (ADR 0021). A changed length needs empty databases and the setup Jobs deleted.
 periodMinutes: 60
-# Control's closing of a period, counted from its end: the bank's counts are read once at settleDelay; the ledger's
-# check and the clients' reconciliation are asked about checkWait after they were started, then every retryWait; a
-# period without a verdict at verdictDeadline fails. Control refuses to start unless settleDelay < verdictDeadline <
-# periodMinutes + its close delay of a minute: a shorter period needs shorter times.
+# Counted from the period's end. Control requires settleDelay < verdictDeadline < periodMinutes + 1m.
 closing:
   settleDelay: 10m
   checkWait: 5m
   retryWait: 5m
   verdictDeadline: 40m
-# How long a period's transfers, journals and keys are held after it ends: also the idempotency window and the
-# retention of the Kafka topics (ADR 0022).
+# Also the idempotency window and the Kafka retention (ADR 0022).
 retentionHours: 4
-# Opened once by the ledger and paid between by the generator; a higher count opens the missing ones.
 accounts:
   count: 100000
 load:
-  # The generator's steady speed while the profile is off.
   baseTps: 400
-  # The base over a day: night at nightTps, then a random walk of steps between dayMinTps and dayMaxTps, back at nightTps
-  # when the night starts. The seed and the date fix each day's walk.
+  # Night at nightTps, by day a seeded random walk between dayMinTps and dayMaxTps.
   profile:
     enabled: false
     seed: 20261116
@@ -71,25 +55,19 @@ load:
     nightStart: "00:00"
     nightEnd: "06:00"
     timeZone: Europe/Berlin
-  # The lowest option of a visitor's pulse, above the day's highest base.
   minPulseTps: 900
-  # The highest pulse the generator takes, also the highest option a visitor is offered.
   maxTps: 2000
-  # A visitor's options run from minPulseTps to maxTps in steps of this; the pulse offered first is one of them.
   tpsStep: 100
   defaultPulseTps: 1000
 maintenance:
-  # A window declared this long before its start keeps its failed requests out of the error budget.
   noticeHours: 3
 slo:
-  # Of the transfers judged over 30 days, target should take at most threshold from acceptance to result: the gateway's
-  # histogram has a bucket at each threshold (docs/guides/slo.md).
+  # Gateway histogram has a bucket at each threshold (docs/guides/slo.md).
   posting:
     typical: {threshold: 3s, target: "0.95"}
     tail: {threshold: 5s, target: "0.99"}
 
-# The services' roles are created only on an empty volume: a password changed here later also needs ALTER ROLE by hand
-# in Postgres. The monitor role is created or updated whenever its password or its Job changes.
+# Roles are created only on an empty volume: a later change needs ALTER ROLE by hand (monitor excepted).
 passwords:
   postgres: change-me-postgres
   ledger: change-me-ledger
@@ -102,10 +80,8 @@ passwords:
 kafka:
   image: apache/kafka:4.2.1
   partitions: 6
-  # Measured on the server: about 380 B a transfer, so 5 hours at 800 TPS take about 5.5 GB, held for retentionHours.
-  # The volume claim cannot grow on an upgrade; retentionBytesPerPartition keeps the topics within it under any load.
+  # About 380 B a transfer (measured). The claim cannot grow; retentionBytesPerPartition keeps the topics within it.
   storage: 8Gi
-  # 600 MiB: 12 partitions of the two topics stay below 7.1 GiB.
   retentionBytesPerPartition: 629145600
   heap: 768m
   memory: 1268Mi
@@ -113,21 +89,16 @@ kafka:
 
 postgres:
   image: postgres:17-alpine
-  # Four hours of transfers in every service at 400 TPS took 9 to 12 GB in the estimate, with room for bloat and WAL.
   storage: 50Gi
-  # Above shared_buffers the rest is the files' cache: at 912Mi it sat at the limit, so the hourly reads of the last
-  # hour went to the slow disk and the gateway's writes waited behind them.
+  # The rest above shared_buffers is file cache; at 912Mi the hourly reads hit the slow disk.
   memory: 1296Mi
-  # A clean stop writes every dirty page to the slow disk first; a stop past this is a kill, and the next start replays
-  # up to 1 GB of WAL: minutes down instead of seconds.
+  # Past this a stop is a kill and the next start replays up to 1 GB of WAL.
   terminationGraceSeconds: 120
-  # The indexes of the transfers are written in random order, so they must stay cached.
+  # Transfer indexes are written in random order, so they must stay cached.
   sharedBuffers: 384MB
-  # The services' pools take 80 (gateway 30, ledger 2 x 10, control 10, reporting 10, generator 6, the exporter and the
-  # operator); while the gateway is replaced, its old and new pod hold their pools at once.
+  # The pools take 80, and the gateway's old and new pod hold theirs at once during a rollout.
   maxConnections: 150
-  # Which statements take the time (pg_stat_statements, read by the exporter), and any statement slower than this in
-  # the log, without its parameters: they can carry a visitor's email address, which must not outlive its deletion.
+  # Slow statements are logged without parameters: they can carry an email address.
   preloadLibraries: pg_stat_statements
   logMinDuration: 1s
 
@@ -136,71 +107,50 @@ prometheus:
   memory: 512Mi
   retention: 3d
   storage: 5Gi
-  # Below the volume: the oldest blocks go first when the series outgrow it.
   retentionSize: 4GB
 
-# Mails the operator what Prometheus' alerts say (alerts, below) and what Flux reports of the releases
-# (infra/flux/notifications.sh).
 alertmanager:
   image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
   port: 9093
   memory: 64Mi
   mail:
-    # Empty in k3d: nothing is mailed, the alerts show on Alertmanager's own page.
     to: ""
     from: ""
-    # host:port of the SMTP server.
     smarthost: ""
-    # Empty takes the Mailjet keys of the invites (keys.mailjetApiKey and keys.mailjetApiSecret), which are that
-    # account's SMTP login.
+    # Empty takes the Mailjet keys (keys.mailjetApi*), which are that account's SMTP login.
     username: ""
     password: ""
     requireTls: true
-  # The first mail about a group of alerts waits this long for the rest of the group, a group that grew is mailed again
-  # after groupInterval, one that stays as it is after repeatInterval.
   groupWait: 30s
   groupInterval: 5m
   repeatInterval: 12h
   deploy:
-    # The release whose passed test ends a deploy: the last of the chain in infra/flux/release.sh.
     lastRelease: control
-    # A Flux event has no end; it counts as over this long after it came. Above the timeout of a release
-    # (infra/flux/release.sh), within which its rollback ends, so the failure is still there for the rollback's mail.
+    # Above a release's timeout, so the failure is still there for the rollback's mail.
     eventLifetime: 15m
-    # A rollback reported this soon after the failure shares the failure's mail; a later one gets a mail of its own
-    # within rollbackInterval.
+    # A rollback within failureWait shares the failure's mail.
     failureWait: 2m
     rollbackInterval: 1m
 
-# What Prometheus alerts on (templates/prometheus-config.yaml).
 alerts:
-  # A condition holds this long before it is an alert.
   heldFor: 2m
   memory:
-    # Of a container's limit; the limits are the ones of this file.
     limitShare: 0.9
-    # MemAvailable of the node: the limits together exceed the server while the gateway is replaced.
+    # The limits together exceed the server while the gateway is replaced.
     nodeAvailableMiB: 300
   deploy:
-    # A deploy starts in the window from :20 to :22 (infra/flux/window.sh); one still running from this minute of the
-    # hour on is an alert.
+    # Deploys start at :20 to :22 (infra/flux/window.sh).
     deadlineMinute: 55
-    # A deploy is running while helm-controller's worker was busy for more than busyShare of the last busyWindow: an
-    # upgrade and its test hold the worker for minutes, a look at an unchanged release for a second or two, and
-    # between two releases of a chain it is idle for about half a minute.
+    # An upgrade holds helm-controller's worker for minutes, a no-op look for seconds.
     busyWindow: 2m
     busyShare: 0.5
-    # The Jobs of the deploy window in Flux's namespace, by the name their CronJobs give them (infra/flux/window.sh).
     windowJobs: deploy-window-.+
-    # A failed Job of the window stays in the cluster until the next one of its CronJob fails; it is an alert for this
-    # long after it started, the hour until the next run of its kind.
+    # A failed window Job stays until the next one fails; it alerts for the hour until the next run.
     windowJobAlertSeconds: 3600
 
-# Flux as infra/flux/install.sh installs it; Prometheus reads helm-controller's metrics there.
 flux:
   namespace: flux-system
 
-# Outside the bank's work path: they only feed Prometheus, and nothing waits for them.
 exporters:
   scrapeInterval: 5s
   scrapeTimeout: 4s
@@ -212,21 +162,15 @@ exporters:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
     port: 9187
     memory: 64Mi
-    # The statements with the most time, each a series per metric; the text is a label, cut to its start.
     statementsLimit: 100
-  # kube-state-metrics, for what the cluster's objects say and no metric of Flux or the kubelet does: the conditions
-  # of the HelmReleases (a release that is stalled and waits for a hand) and the Jobs of the deploy window
-  # (templates/kube-state-metrics.yaml). It reads the release's and Flux's namespaces only.
+  # For HelmRelease conditions and the deploy window Jobs, which no Flux or kubelet metric shows.
   kubeState:
     image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
     port: 8080
     telemetryPort: 8081
-    # It holds every CustomResourceDefinition of the cluster to find the HelmRelease's; the Jobs and the releases are
-    # few. It took 23 MiB with the 48 definitions of k3d when started outside a cluster, and 19 MiB in k3d, after
-    # chains of releases and a restart of the node.
+    # It holds every CRD to find HelmRelease; 19 to 23 MiB measured.
     memory: 64Mi
 
-# Off in k3d: the server sets a host, a Let's Encrypt issuer, security headers and the rate limit (infra/server/values.yaml).
 ingress:
   host: ""
   tls:
@@ -240,7 +184,6 @@ ingress:
     average: 20
     burst: 50
 
-# cert-manager is installed beside the chart by infra/server/deploy.sh; this adds its issuers, scrape and alert.
 certManager:
   enabled: false
   metricsTarget: cert-manager.cert-manager.svc:9402
@@ -250,66 +193,43 @@ services:
   ledger:
     module: ledger-service
     port: 8080
-    # Two: a third added no throughput, the ledger waits on row locks in Postgres, not on its own CPU (about
-    # 120m per pod at 1300 TPS, measured on the server), and its memory is needed while the gateway is replaced.
+    # A third added no throughput: the ledger waits on Postgres row locks, not CPU.
     replicas: 2
-    # How far back from its end the release check looks, besides its settle time: the time an upgrade takes to replace
-    # the service's pods. Measured on k3d at 400 TPS: a release of all five services at once was replaced in 34 s,
-    # the ledger's pods 23 s after each other; the values leave room for a slower server. A longer one only reaches
-    # into the time checked for the release before.
+    # Time to replace the pods, which the release check also looks back over (34 s measured on k3d).
     rolloutSeconds: 120
-    # A batch of 100 transfers per consumer, three consumers per pod. Its peak on the server was 392Mi.
     memory: 700Mi
   gateway:
     module: gateway
     port: 8081
-    # One: a second on the same node took about a core from the ledger and Postgres and added no throughput
-    # (docs/adr/0020-gateway-deploys-without-downtime.md). A deploy starts the new pod before the old one stops.
+    # A second added no throughput on one node (docs/adr/0020-gateway-deploys-without-downtime.md).
     replicas: 1
     rollingUpdate: true
     rolloutSeconds: 120
-    # The pause (5 s), the web server's drain (at most 15 s; the longest wait is 10 s) and the Kafka listeners' stop
-    # (at most 10 s), with room left.
+    # Pause 5 s + web drain 15 s + Kafka listeners 10 s, with room.
     terminationGraceSeconds: 40
-    # The Service stops sending to the old pod before it stops taking requests.
     preStopSeconds: 5
-    # 50Mi more for the larger in-flight limit, taken from the two ledger pods: the server has no room for more while the
-    # gateway is replaced.
+    # The server has no room for more while the gateway is replaced.
     memory: 1618Mi
-    # The template sets the heap to the memory less this, fixed from the start. Outside the heap the JVM itself took
-    # about 290 MiB at any load (Native Memory Tracking: G1 72, metaspace 81, JIT code up to 69, symbols 30, classes
-    # 25, threads 7), and glibc's malloc took more under load and kept it (measured on the server). A heap of a share
-    # of the memory left 1024Mi pods 25 MiB of it, so the kernel killed them; a heap that grows again after a quiet
-    # hour slowed the first requests.
+    # Heap = memory - this, fixed: the JVM took about 290 MiB outside the heap and malloc more under load.
     nativeReserve: 550Mi
-    # Replaces the image's options whole, so it repeats what the gateway needs of them. The JIT keeps its code
-    # through a quiet hour as well.
+    # Replaces the image's options whole; the JIT keeps its code through a quiet hour.
     jvmOptions: -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/dumps -XX:-UseCodeCacheFlushing -Xlog:gc,gc+cpu:stdout:time,level,tags
-    # An OutOfMemoryError leaves its heap dump here; it lives as long as the pod.
     dumps: 2Gi
     env:
-      # glibc keeps an arena per busy thread and gives little back: up to 135 MiB outside the heap with its default,
-      # 71 with two (measured on the server).
+      # glibc's per-thread arenas: 135 MiB outside the heap by default, 71 with two (measured).
       MALLOC_ARENA_MAX: "2"
-      # The pool's peak on the server was 28: the two batch writers, the result consumers, the outbox and the reads of
-      # waiting clients.
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "30"
   generator:
     module: generator
     port: 8082
     replicas: 1
     rolloutSeconds: 90
-    # The new pod starts beside the old one and stays silent until the old one lets go of the sender lease.
+    # The new pod stays silent until the old one lets go of the sender lease.
     rollingUpdate: true
-    # The bank's clients. Sized when the journals of a run stayed on the heap (at most 179 MiB live at 279,000 entries,
-    # measured on the server); the journal is in Postgres now, and the heap holds the requests in flight. Cut from
-    # 1280Mi to make room for Flux beside the bank in the 12 GB node.
     memory: 1080Mi
-    # As the gateway's: about 330 MiB outside the heap (measured), the heap fixed from the start, malloc's arenas
-    # limited the same way.
+    # About 330 MiB outside the heap (measured).
     nativeReserve: 450Mi
-    # A crash of the JVM leaves its error log here (a SIGSEGV on 2026-11-17 took it away with the pod); it lives as long
-    # as the pod. A JVM out of heap would go on holding the sender lease, so it stops.
+    # A JVM out of heap would keep the sender lease, so it exits.
     jvmOptions: -XX:ErrorFile=/dumps/hs_err_pid%p.log -XX:+ExitOnOutOfMemoryError -Xlog:gc,gc+cpu:stdout:time,level,tags
     dumps: 256Mi
     env:
@@ -319,11 +239,9 @@ services:
     port: 8083
     replicas: 1
     rolloutSeconds: 90
-    # The kernel killed a 448Mi pod after 9 hours with a heap of half of it, so at least 224 MiB was outside the
-    # heap then; the heap is fixed and the rest left to the JVM, its threads and malloc.
+    # A 448Mi pod with a half-memory heap was OOM-killed: at least 224 MiB lives outside the heap.
     memory: 512Mi
     nativeReserve: 320Mi
-    # An OutOfMemoryError leaves a heap dump and stops the JVM, the GC log keeps the hours before a kill.
     jvmOptions: -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/dumps -XX:+ExitOnOutOfMemoryError -Xlog:gc*:file=/dumps/gc.log:time,uptime:filecount=5,filesize=10m
     dumps: 1Gi
     env:
@@ -333,12 +251,10 @@ services:
     port: 8084
     replicas: 1
     rolloutSeconds: 90
-    # The page's numbers go on while the new pod catches up.
     rollingUpdate: true
     memory: 448Mi
 
-# Mailed invites (ADR 0017). Empty in k3d: no Turnstile check, every mail logged as not sent, no operator on the
-# imprint. On the server deploy.sh fills them from ~/.config/ledger-lab/server.env and refuses to deploy without them.
+# Invites (ADR 0017). Empty in k3d; deploy.sh fills them on the server and refuses to deploy without them.
 invites:
   turnstileSiteKey: ""
   mailFrom: ""

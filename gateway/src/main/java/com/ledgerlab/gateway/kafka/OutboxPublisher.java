@@ -18,10 +18,8 @@ public class OutboxPublisher {
         this.props = props;
     }
 
-    /**
-     * A thread of its own: on the shared one it waited behind key cleanup and partition maintenance, and no command
-     * reached Kafka meanwhile. One thread, as two publishers in one instance would reorder a sender's transfers.
-     */
+    // Own thread: on the shared one it waited behind key cleanup and partition maintenance.
+    // One thread, as two publishers in one instance would reorder a sender's transfers.
     @Scheduled(fixedDelayString = "${gateway.outbox.publish-interval}", scheduler = SchedulingConfig.OUTBOX_PUBLISHER_SCHEDULER)
     public void publishPending() throws InterruptedException, ExecutionException, TimeoutException {
         int published;

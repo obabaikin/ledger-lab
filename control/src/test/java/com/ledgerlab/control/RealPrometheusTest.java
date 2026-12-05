@@ -47,12 +47,9 @@ class RealPrometheusTest extends IntegrationTest {
 
     private static final String LEDGER = "ledger";
     private static final String SECOND_LEDGER = "ledger-b";
-    /** Scraped without the project's label, as the chart's exporters are. */
     private static final String NODE_EXPORTER = "node-exporter";
     private static final List<String> JOBS = List.of(LEDGER, SECOND_LEDGER, NODE_EXPORTER);
-    /** A ledger instance the test kills by closing its exporter. */
     private static final String KILLED_LEDGER = "ledger-killed";
-    /** Two instances under one job, as the chart's replicas are. */
     private static final String GATEWAY = "gateway";
     private static final int PROMETHEUS_PORT = 9090;
     private static final Duration SCRAPE_INTERVAL = Duration.ofSeconds(1);
@@ -76,10 +73,7 @@ class RealPrometheusTest extends IntegrationTest {
     private static final Duration BUCKET_MINUTE = Duration.ofSeconds(61);
     private static volatile Instant bucketsServedUntil = Instant.EPOCH;
 
-    /**
-     * A minute's sums, read at one instant as control's collector reads them: queries evaluated at instants a scrape apart
-     * extrapolate their minute differently, and a share of two of them is off by a few percent.
-     */
+    /** At one instant, as the collector reads: instants a scrape apart extrapolate differently, a few percent off. */
     private double atInstant(String query, Instant at) throws InterruptedException {
         var ranges = Objects.requireNonNull(prometheusClient.queryRange(query, at, at, Duration.ofSeconds(1)));
         assertThat(ranges).hasSize(1);
@@ -93,7 +87,6 @@ class RealPrometheusTest extends IntegrationTest {
         }
     }
 
-    /** Served only by the test of an instance that stops within the minute. */
     static final FakeExporter steadyGateway = new FakeExporter(List.of(GATEWAY));
     static final FakeExporter stoppingGateway = new FakeExporter(List.of(GATEWAY));
 
@@ -137,7 +130,6 @@ class RealPrometheusTest extends IntegrationTest {
         }
     }
 
-    /** A job of one target is named as the chart's Prometheus names a pod, by its name; the exporter lacks the project's label. */
     private static String labels(Target target) {
         var labels = new ArrayList<String>();
         if (!target.job().equals(NODE_EXPORTER)) {
@@ -289,7 +281,6 @@ class RealPrometheusTest extends IntegrationTest {
         assertThat(within3s / transfers).isBetween(0.5, 1.0);
     }
 
-    /** As the gateway's timer publishes it, with buckets at 3 s and 5 s. */
     private static String histogram(long within100ms, long within3s, long within5s, long count) {
         return """
             # TYPE gateway_transfer_latency_seconds histogram
@@ -302,7 +293,6 @@ class RealPrometheusTest extends IntegrationTest {
             """.formatted(within100ms, within3s, within5s, count, count, count);
     }
 
-    /** As a gateway published it before the buckets at 3 s and 5 s, with one at 2 s. */
     private static String histogramBefore3s(long within2s, long count) {
         return """
             # TYPE gateway_transfer_latency_seconds histogram
@@ -363,7 +353,6 @@ class RealPrometheusTest extends IntegrationTest {
             .single();
     }
 
-    /** Serves each job's metrics as text and counts the scrapes, so a test knows Prometheus has seen what it serves. */
     static final class FakeExporter implements AutoCloseable {
         private final List<String> jobs;
         private final ConcurrentHashMap<String, String> bodies = new ConcurrentHashMap<>();

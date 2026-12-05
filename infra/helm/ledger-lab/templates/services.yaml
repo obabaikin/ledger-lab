@@ -25,14 +25,12 @@ metadata:
 spec:
   {{- if eq $name "ledger" }}
   serviceName: {{ $name }}
-  # Instances start together on install; the policy covers scaling only, so an update still replaces them one at a
-  # time, highest first.
+  # The policy covers scaling only; an update still replaces them one at a time.
   podManagementPolicy: Parallel
   {{- else if $service.rollingUpdate }}
-  # The new pod takes requests once it is ready; only then the old one stops.
   strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
   {{- else }}
-  # The old pod goes before the new one starts: a second pod of every service would not fit in the server's 12 GB.
+  # A second pod of every service would not fit in the server's 12 GB.
   strategy: {type: Recreate}
   {{- end }}
   replicas: {{ $service.replicas }}
@@ -43,11 +41,10 @@ spec:
       labels: {{- include "ledger-lab.labels" (dict "name" $name) | nindent 8 }}
       annotations: {{- include "ledger-lab.scrape" $root | nindent 8 }}
         {{- if eq $name "control" }}
-        # The keys reach control as env, read at start: a changed key restarts it.
+        # Read at start: a changed key restarts control.
         checksum/keys: {{ $root.Values.keys | toJson | sha256sum }}
         {{- end }}
     spec:
-      # The services never call the Kubernetes API.
       automountServiceAccountToken: false
       {{- with $service.terminationGraceSeconds }}
       terminationGracePeriodSeconds: {{ . }}
@@ -67,16 +64,14 @@ spec:
           command:
             - sh
             - -c
-            # One topic per call: a list is read as a pattern and passes when any one of them exists.
+            # One topic per call: a list passes when any one of them exists.
             - for topic in transfers transfer-results; do until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$topic" >/dev/null 2>&1; do sleep 2; done; done
           securityContext: {{- include "ledger-lab.restricted" $root | nindent 12 }}
           resources:
             limits: {memory: {{ $root.Values.kafka.toolsMemory }}}
         {{- end }}
         {{- if eq $name "generator" }}
-        # The clients start once the bank takes requests: the Service lets a connection through only to a ready gateway,
-        # and the gateway is ready after its warm-up. Started beside a cold gateway, they gave up on thousands of
-        # transfers in the first minute of a deploy.
+        # Started beside a cold gateway, the clients gave up on thousands of transfers in a deploy's first minute.
         - name: wait-for-gateway
           image: {{ $root.Values.postgres.image }}
           command: ["sh", "-c", "until nc -z -w 2 gateway {{ $root.Values.services.gateway.port }}; do sleep 2; done"]
@@ -120,7 +115,6 @@ spec:
             - {name: SPRING_KAFKA_LISTENER_CONCURRENCY, value: {{ div $root.Values.kafka.partitions $service.replicas | quote }}}
             - {name: LEDGER_CHAOS_ENABLED, value: {{ $root.Values.chaos | quote }}}
             - {name: LEDGER_ACCOUNTS_COUNT, value: {{ int64 $root.Values.accounts.count | quote }}}
-            # The hot accounts' surplus goes to the pool once a period.
             - {name: LEDGER_POOL_HOTSWEEPINTERVAL, value: {{ $periodLength | quote }}}
             {{- end }}
             {{- if eq $name "gateway" }}
@@ -155,7 +149,7 @@ spec:
             - {name: CONTROL_LOAD_MAXTPS, value: {{ int64 $root.Values.load.maxTps | quote }}}
             - {name: CONTROL_LOAD_TPSSTEP, value: {{ int64 $root.Values.load.tpsStep | quote }}}
             - {name: CONTROL_LOAD_DEFAULTTPS, value: {{ int64 $root.Values.load.defaultPulseTps | quote }}}
-            # Read back by infra/server/maintenance.sh, which tells whether a window is declared in time.
+            # Read back by infra/server/maintenance.sh.
             - {name: CONTROL_MAINTENANCE_NOTICE, value: "{{ int $root.Values.maintenance.noticeHours }}h"}
             {{- range $name, $target := $root.Values.slo.posting }}
             - {name: CONTROL_POSTING_{{ upper $name }}_THRESHOLD, value: {{ $target.threshold | quote }}}

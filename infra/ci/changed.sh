@@ -1,9 +1,7 @@
 #!/bin/sh
-# Whether there is anything to deploy between two commits: a module's image tag (module-tag.sh), the chart, the server's
-# values file (the deploy pointer names it, Flux reads it from the commit) or the script that writes the deploy pointer
-# (the chain and the settings of the releases) changed. move-pointer.sh takes the server's values file from here.
-# Usage: infra/ci/changed.sh <from> <to>; prints what changed, one line each, and exits 0 if anything did, 3 if nothing
-# did ("nothing to deploy"), any other code on an error.
+# Whether anything is to deploy between two commits: a module's image tag, the chart, the server's values file or
+# release.sh.
+# Usage: infra/ci/changed.sh <from> <to>; prints what changed; exits 0 if anything did, 3 if nothing, else on error.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -41,8 +39,7 @@ tag() {
     echo none
   fi
 }
-# A chart reading a file through a symlink out of its directory changes with the target; git versions a symlink as its
-# target's path, so the targets are compared too.
+# git versions a symlink as its target's path, so the targets are compared too.
 chart_paths() {
   echo "$CHART"
   git ls-tree -r "$1" -- "$CHART" | while read -r mode _ object path; do

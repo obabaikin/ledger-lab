@@ -23,17 +23,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.util.unit.DataSize;
 
-/**
- * A period's statement against the client journal, inside the database: the statement goes page by page into a
- * temporary table and is joined with the journal there, so a period of over a million transfers is never held in the
- * generator's memory. Everything runs on one connection, which is where a temporary table lives, and outside a
- * transaction: one open for minutes would hold back vacuum for the bank, which shares the database.
- */
+// Inside the database, so a period of a million transfers never sits in memory; one connection, outside a
+// transaction: one open for minutes would hold back vacuum for the bank, which shares the database.
 final class StatementComparison implements AutoCloseable {
 
     private static final String LINES = "statement_lines";
 
-    /** The journal of the transfers that can be in the statement of a period: sent in it or in the one before. */
     private static final String JOURNAL =
         """
         SELECT i.transfer_id, i.from_account, i.to_account, i.amount_cents, o.outcome, o.bank_status, o.reject_reason
@@ -70,11 +65,8 @@ final class StatementComparison implements AutoCloseable {
                count(*) FILTER (WHERE %s) AS status_mismatch
         FROM %s
         """.formatted(NOT_IN_JOURNAL, NOT_TAKEN_BUT_IN_STATEMENT, PAYLOAD_MISMATCH, STATUS_MISMATCH, LINES_WITH_JOURNAL);
-    /**
-     * A join, not NOT EXISTS inside FILTER: Postgres cannot turn a subquery in an aggregate's filter into a join and ran
-     * it once per accepted transfer, an index probe of the temporary table each; on the server that read about 10 GB
-     * through 8 MB of temp_buffers for one period and passed the statement timeout.
-     */
+    // A join, not NOT EXISTS inside FILTER: Postgres ran that subquery once per accepted transfer, on the server
+    // about 10 GB read through temp_buffers per period, past the statement timeout.
     static final String ACCEPTED_COUNTS =
         "SELECT count(*) AS accepted, count(*) FILTER (WHERE %s) AS not_in_statement FROM outcomes o LEFT JOIN %s s ON s.transfer_id = o.transfer_id WHERE %s"
             .formatted(NOT_IN_STATEMENT, LINES, ACCEPTED_IN_PERIOD);
@@ -121,7 +113,6 @@ final class StatementComparison implements AutoCloseable {
         }
     }
 
-    /** Fails with DuplicateKeyException for a transfer the statement has already listed. */
     void add(List<StatementLine> lines) {
         template.batchUpdate(
             "INSERT INTO " + LINES + " (transfer_id, from_account, to_account, amount_cents, status, reject_reason) VALUES (?, ?, ?, ?, ?, ?)",
@@ -226,11 +217,8 @@ final class StatementComparison implements AutoCloseable {
         return new TransferSides(count, examples);
     }
 
-    /**
-     * Joined in full before the limit: under a limit the planner expects the first rows early and probes the journal once
-     * per statement line by transfer_id, which its index does not lead with; on statistics that miss the period's rows,
-     * that read the period once per line.
-     */
+    // Joined in full before the limit: under a limit the planner probed the journal once per statement line, by an
+    // index transfer_id does not lead, reading the period once per line.
     private static String firstLinesWithJournal(String columns, String predicate) {
         return """
             WITH matching AS MATERIALIZED (SELECT %s FROM %s WHERE %s)
@@ -249,7 +237,6 @@ final class StatementComparison implements AutoCloseable {
         return name == null ? null : Enum.valueOf(type, name);
     }
 
-    /** The connection goes back to the pool as it came. */
     @Override
     public void close() {
         restore();

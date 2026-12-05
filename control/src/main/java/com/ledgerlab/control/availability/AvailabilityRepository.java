@@ -16,16 +16,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class AvailabilityRepository {
 
-    /**
-     * A minute is planned if it lies in a window that was not cancelled and was declared at least :noticeSeconds before its
-     * start. It is outside if it meets a crash or a pulse above :guaranteedTps, each with its aftermath, during which no
-     * service restarted in place beyond what the event explains: a crash explains one start of each pod it crashed, a
-     * pulse none. A start counts up to :restartMarginSeconds after the event's end, and only where the pod started before:
-     * a pod's first start is a new pod, not a restart. A minute meets an event if it starts before the event's end and ends
-     * after its start. A planned or outside minute takes all its requests and transfers out, the answered and fast ones
-     * too. The events' windows are joined to the minutes once: a subquery per minute, repeated in every count that reads
-     * it, cost the roll-up half a second of JIT compilation.
-     */
+    // The events are joined to the minutes once: a subquery per minute, repeated in every count that reads it,
+    // cost the roll-up half a second of JIT compilation.
     private static final String CLASSIFIED_MINUTES = """
         WITH event_windows AS (
             SELECT e.at AS starts, e.at + CAST(:chaosAftermathSeconds AS bigint) * interval '1 second' AS ends, e.instances AS crashed
@@ -56,14 +48,12 @@ public class AvailabilityRepository {
                o.minute IS NOT NULL AS outside
         FROM availability_minutes m LEFT JOIN outside_minutes o ON o.minute = m.minute""";
 
-    /** A minute's requests by how they count: judged, and of them failed; planned; outside. */
     private static final String REQUEST_SUMS = """
         coalesce(sum(c.total) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS requests_judged,
         coalesce(sum(c.failed) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS requests_failed,
         coalesce(sum(c.total) FILTER (WHERE c.planned), 0) AS requests_planned,
         coalesce(sum(c.total) FILTER (WHERE NOT c.planned AND c.outside), 0) AS requests_outside""";
 
-    /** A minute's posted transfers by how they count: judged, and of them within each threshold; planned; outside. */
     private static final String POSTED_SUMS = """
         coalesce(sum(c.transfers) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS posted_judged,
         coalesce(sum(c.within_typical) FILTER (WHERE NOT c.planned AND NOT c.outside), 0) AS posted_within_typical,
@@ -80,14 +70,6 @@ public class AvailabilityRepository {
     ) {
     }
 
-    /**
-     * Requests split three ways: {@code requestsJudged} count for availability, of them {@code requestsFailed} use up the
-     * budget; {@code requestsPlanned} lie in a maintenance window and {@code requestsOutside} outside the bounds; a planned
-     * minute that is also outside counts as planned. {@code total} and {@code busy} are all requests and those refused as
-     * busy, over the same hours. Posted transfers split the same way by their minute, the judged ones further by how many
-     * were within each threshold. {@code requestsSince} and {@code postingSince} are the first hours counted for each, null
-     * before them.
-     */
     public record Counts(
         long total,
         long busy,
@@ -105,7 +87,6 @@ public class AvailabilityRepository {
     ) {
     }
 
-    /** One UTC day: its requests counted (judged, planned or outside) and judged failed, and its posted transfers as {@link Counts} splits them. */
     public record DayCounts(
         LocalDate day,
         long requestsCounted,
@@ -155,10 +136,7 @@ public class AvailabilityRepository {
         return inserted;
     }
 
-    /**
-     * Adds up the hours that are over and whose minutes are all still kept; an hour older than that keeps the sums it has.
-     * Done again for every such hour each time: a minute handed over late or a window declared since changes them.
-     */
+    /** Redone for every kept hour each time: a minute handed over late or a window declared since changes it. */
     public int rollUpHours(Instant now, Duration minutesRetention, Rules rules) {
         return withRules(jdbc.sql(
             """
@@ -185,11 +163,7 @@ public class AvailabilityRepository {
             .update();
     }
 
-    /**
-     * The hours added up so far, and the minutes after the last of them; the window starts on the hour. An hour without
-     * request counts (there are none once V16 has filled them from the hour's own sums) is left out of the requests, of
-     * the busy share too.
-     */
+    /** An hour without request counts (none once V16 filled them) is left out of the requests and the busy share. */
     public Counts countsSince(Instant from, Rules rules) {
         return withRules(jdbc.sql(
             """
@@ -237,10 +211,6 @@ public class AvailabilityRepository {
             .single();
     }
 
-    /**
-     * As {@link #countsSince}, by UTC day: the hours added up so far and the minutes after the last of them. Days without
-     * a counted request or posted transfer are left out.
-     */
     public List<DayCounts> byDaySince(Instant from, Rules rules) {
         return withRules(jdbc.sql(
             """
@@ -296,7 +266,6 @@ public class AvailabilityRepository {
         return timestamp == null ? null : timestamp.toInstant();
     }
 
-    /** The first minute from {@code from} to {@code to}, both included, that monitoring has not told about yet. */
     public @Nullable Instant firstWithoutPosted(Instant from, Instant to) {
         return jdbc.sql("SELECT min(minute) FROM availability_minutes WHERE transfers IS NULL AND minute >= :from AND minute <= :to")
             .param("from", Timestamp.from(from))
@@ -355,7 +324,6 @@ public class AvailabilityRepository {
             .update();
     }
 
-    /** A pulse meets the period if it starts before the period's end and ends after its start. */
     public PeriodLoad loadBetween(Instant from, Instant to) {
         return jdbc.sql(
             """

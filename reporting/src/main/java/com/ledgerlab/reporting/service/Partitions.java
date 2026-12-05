@@ -19,11 +19,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/**
- * Keeps a partition per period from the oldest one still held to the configured time ahead, and drops the ones older
- * than the retention together with their periods' numbers (ADR 0022). Before the listeners start, so the first event
- * finds its partition.
- */
+/** Runs before the listeners start, so the first event finds its partition. */
 @Component
 @DependsOnDatabaseInitialization
 public class Partitions implements InitializingBean {
@@ -110,7 +106,6 @@ public class Partitions implements InitializingBean {
         }
     }
 
-    /** A partition goes once its whole period is older than the retention: its last row was held that long. */
     private void dropExpired(Instant now) {
         var horizon = now.minus(props.retention());
         for (var start : partitions.periodStarts()) {

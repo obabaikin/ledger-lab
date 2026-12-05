@@ -2,10 +2,7 @@ import type { BankView } from './api/client'
 
 type BankCounts = { accepted: number; posted: number; rejected: number }
 
-/**
- * Accepted, booked and rejected come from one snapshot of the projection, which may see a result before its acceptance:
- * accepted is at least what was booked or rejected, so in flight is never below 0.
- */
+/** One snapshot may see a result before its acceptance, so in flight is kept at 0 or above. */
 export function shownAccepted(t: BankCounts): number {
   return Math.max(t.accepted, t.posted + t.rejected)
 }

@@ -1,7 +1,5 @@
 package com.ledgerlab.control.api;
 
-
-/** The older phrases the page tells apart by status code; the kebab-case codes it reads to pick its text. */
 public final class ControlErrors {
     public static final String INVITE_NOT_VALID = "invite not valid";
     public static final String SESSION_NOT_FOUND = "session not found";

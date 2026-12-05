@@ -1,7 +1,6 @@
 #!/bin/sh
 # Every ADR a tracked file names, as docs/adr/NNNN-title.md or as "ADR NNNN", is a file in docs/adr.
-# Usage: infra/ci/adr-links.sh, from anywhere in the repository; prints each broken reference as file:line:reference
-# and exits 1 if there is one.
+# Usage: infra/ci/adr-links.sh; prints each broken reference as file:line:reference and exits 1 if any.
 set -eu
 
 ADR_DIR=docs/adr

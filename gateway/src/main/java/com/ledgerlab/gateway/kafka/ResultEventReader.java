@@ -10,11 +10,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.cfg.EnumFeature;
 
-/**
- * Tolerant reader of the ledger's result events (ADR 0011): a ledger one version ahead may send a reject
- * reason this gateway does not know yet. The outcome still applies, so the transfer is not left PUBLISHED;
- * the reason is kept as text, logged and counted.
- */
+/** A ledger one version ahead may send an unknown reason: the outcome still applies, the reason is kept as text. */
 @Component
 public class ResultEventReader {
 

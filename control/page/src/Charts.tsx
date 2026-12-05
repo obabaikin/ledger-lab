@@ -17,11 +17,9 @@ const TOP = 8
 const HEADROOM = 1.15
 const MIN_TOP = 10
 const LINEAR_TICKS = 3
-/** The latency's log scale, in milliseconds, up to the gateway's longest bucket; its floor lies on the axis, as 0 does on the others. */
 const LOG_FLOOR_MS = 10
 const LOG_CEILING_MS = 60_000
 const LOG_TICKS_MS = [10, 100, 1000, 10_000]
-/** Where the latency lines ought to stay: guides only, not objectives. */
 const P50_GUIDE_MS = 1000
 const P99_GUIDE_MS = 5000
 
@@ -64,7 +62,6 @@ function latestPoint(lines: Line[]): number | null {
   return null
 }
 
-/** The grid point nearest to a place on the chart, as a share of the plotted width from its left edge. */
 export function nearestPoint(share: number, points: number): number {
   return Math.min(points - 1, Math.max(0, Math.round(share * (points - 1))))
 }

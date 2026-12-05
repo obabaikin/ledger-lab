@@ -12,10 +12,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * The Kafka messages between ledger and gateway as they look on the wire. Names are written out
- * as literals on purpose: renaming a field or an enum value must fail here, not change the wire.
- */
+/** Wire names are literals on purpose: a rename must fail here, not change the wire. */
 class WireContractTest {
 
     private static final Instant ACCEPTED_AT = Instant.parse("2026-11-10T10:00:00Z");

@@ -4,220 +4,116 @@ Status: accepted · Date: 2026-11-27 · Partly supersedes [ADR 0020](0020-gatewa
 
 ## Context
 
-The gateway already deploys without downtime ([ADR 0020](0020-gateway-deploys-without-downtime.md)). Everything else
-was one Helm release, chosen and deployed by hand with a tag: every changed service restarted at once, and the other
-services stopped before their new version started. On a bank that runs around the clock
-([ADR 0021](0021-one-bank-around-the-clock.md)) a deploy is the most frequent planned disturbance, and its minutes
-count against the error budget unless a maintenance window was declared 3 hours ahead.
-
-The goal: a merge reaches the server by itself, and the bank's clients do not notice. While a service is replaced no
-transfer takes longer than 3 s to its result, no request is refused with 503 and the gateway's connection pool never
-times out; a deploy that breaks this undoes itself and says so. The limits: one server with 12 GB, so no second copy of
-the bank; the cluster's API is reached only through an SSH tunnel, so nothing outside can push to it; and the Kafka
-messages between the services have no schema registry, so their compatibility rests on the order of the deploys.
+Only the gateway deployed without downtime ([ADR 0020](0020-gateway-deploys-without-downtime.md)); the rest was one
+hand-deployed Helm release whose services stopped first, each minute against the error budget
+([ADR 0021](0021-one-bank-around-the-clock.md)). Goal: a merge reaches the server by itself and clients do not notice:
+during a replacement no transfer over 3 s, no `503`, no gateway pool timeout; a deploy that breaks this undoes itself
+and says so. Limits: one 12 GB server, the cluster API only via SSH tunnel, no schema registry for Kafka messages.
 
 ## Decision
 
-**Flux pulls a pointer; nothing pushes to the cluster.** Flux runs in the cluster with four controllers (source,
-kustomize, helm, notification) and follows the branch `deploy` of the public repository. The branch holds one file,
-`release.yaml`, written by `infra/flux/release.sh`: the commit of `main` to run and six Helm releases of the one chart
-at that commit. GitHub holds no key of the cluster, and the cluster none of GitHub. Passwords and keys reach the
-releases from a Secret in the cluster, never from git.
+**Flux pulls a pointer; nothing pushes.** Flux (source, kustomize, helm, notification) follows the branch `deploy`:
+one `release.yaml` from `infra/flux/release.sh` naming the `main` commit and six Helm releases of the chart. GitHub
+holds no cluster key and vice versa; secrets come from a Secret in the cluster, never git.
 
-**Six releases in a chain, one service at a time.** `platform` (Kafka, Postgres, monitoring, what the services share),
-then `reporting`, `ledger`, `gateway`, `generator`, `control`; each depends on the one before, and the chart renders
-only the objects of its release. A release starts once the one before is ready on the new revision and has passed its
-check. Measured on k3d before the check existed, with a commit that changed only the ledger: the gateway's release
-started 34 s after the ledger's second new pod was ready, not before. So at most one extra pod of a service exists at
-any moment, and a failure names its service.
+**Six releases in a chain, one service at a time**: `platform` (Kafka, Postgres, monitoring), `reporting`, `ledger`,
+`gateway`, `generator`, `control`, each once the one before is ready and checked, so at most one extra pod exists and
+a failure names its service.
+- **Only what changed**: an image tag hashes its inputs (module, `common`, Dockerfile, build files), so an unchanged
+  service keeps its pods. Control, which shows the version, restarts every deploy, last.
+- **Replacement**: gateway, reporting and generator surge (the generator holds a 5 s sender lease in Postgres so two
+  never double the load); control stops first, outside the clients' path; the two ledger pods go one by one, with
+  dynamic membership under the cooperative assignor, so only the stopping pod's partitions move, in about a second.
 
-- **Only what changed.** A service's image tag is a hash of what its image is built from (its module, `common` for
-  the bank's services, the Dockerfile, the build files). A service whose tag stays keeps its pods; the end-to-end test
-  checks that by their uids. Control restarts on every deploy, as it shows the version, and it is the last of the
-  chain.
-- **How each is replaced.** The gateway, reporting and the generator start the new pod beside the old one, which stops
-  once the new one is ready. Two generators would double the load, so one holds a sender lease in Postgres (5 s,
-  renewed every second) and the new pod stays silent until the old one lets go. Control stops first: it is outside the
-  clients' path. The ledger's two pods are replaced one after the other. The ledger joins its Kafka group dynamically
-  under the cooperative assignor: a stopping pod leaves the group and only its partitions move, in about a second
-  (measured on k3d), and a new pod reports ready only once it holds partitions.
+**The newest ready commit of `main`.** `infra/ci/move-pointer.sh` points at the newest first-parent commit after the
+running one whose last end-to-end run passed `ReadyToDeploy` and that changes something deployable
+(`infra/ci/changed.sh`). The running commit is the version the site reports (`infra/flux/deployed-release.sh`); no
+answer leaves the pointer. Commits between are skipped; a commit pointed at before is never pointed at again, so an
+operator's move back stays and a failed chain is followed by the next ready commit. The job writes only `deploy`.
+Pointers are written at any minute but :19–:22, otherwise the run waits until :23 (`ANY_MINUTE=1` lifts it); it is
+started by `ReadyToDeploy` on main, with runs at :05 and :12 for lost events.
 
-**The newest ready commit of `main`.** `infra/ci/move-pointer.sh` moves the pointer to the newest first-parent commit
-of `main` after the one that runs whose job `ReadyToDeploy` of its last end-to-end run passed (the one job that needs
-every check the commit has to pass) and that has something to deploy against the one that runs: a change to what the
-server renders, a module's image, the chart or the server's values file, or to the script that writes the pointer
-(`infra/ci/changed.sh`). What runs is the pointer holding the version the site reports (`infra/flux/deployed-release.sh`;
-control is the last release of the chain, so it reports a pointer's version only once the whole chain is through); a
-site that does not answer leaves the pointer. The commits between are passed, and the deploy goes from what runs to
-that commit at once. A commit the pointer was at before is not pointed at again, so the operator's move back is not
-undone by the next run, and a commit whose chain failed is followed by the next ready one; while no commit newer than
-the pointer's is ready the pointer stays, so an older ready one never takes it back. The job writes nothing but the
-branch `deploy`; `main` takes pull requests only.
+**A deploy starts between :20 and :22 UTC**, after the hour's period closing (:00–:15; over 7 days every verdict came
+15.0 minutes after the period's end). The window opens only when `/api/bank/periods` shows the last period closed and
+every HelmRelease is at rest (no untaken spec, nothing `Reconciling`, none waiting on a predecessor unless one failed;
+a rolled-back failure is at rest); otherwise the hour is skipped with the reason logged, and a job that cannot read
+them fails, an alert. The operator can open it by hand ([operations](../guides/operations.md)). Outside the window the
+pointer's Kustomization is suspended; a started chain runs on and should end by :55 (alert otherwise). Two CronJobs
+open (a patch, as `flux resume` waits) and close (`flux suspend` at :22 and :24) it, read back the state, and have
+deadlines short enough that a late job never acts after the other kind; their account may touch only that
+Kustomization and read the bank's HelmReleases.
 
-- **The order is held by time.** Flux applies the pointer only within :20-:22 (below), so a pointer is written at
-  once at any minute but :19-:22 (:19 too, as Flux reads the branch every minute). A run within those minutes waits
-  until :23 and then decides; a run that reaches them while it decides waits until :23 and pushes what it decided.
-  A pointer written while a chain runs is applied at the next window, and is decided against the version the site
-  still reports, so a service the running chain has already updated gets a release check again (Consequences).
-  `ANY_MINUTE=1` lifts the wait.
-- **Who starts it.** `ReadyToDeploy` finished on main (`workflow_run` of `e2e.yml`, whose last job it is); runs at
-  :05 and :12 of every hour only for a lost event. No run by hand is part of a deploy.
+**The guarantee is checked per release; a failure rolls that release back.** Once new pods are ready, the release's
+test waits 2 minutes under load and asks Prometheus about the time since that release's own upgrade started (Helm
+renders the check with the release), at most those 2 minutes plus the replacement time: exactly 0 transfers over 3 s,
+0 refusals, 0 pool timeouts; no answer, or an upgrade start missing or in the future, is "not checked" and fails.
+- Own window (decided 2026-12-05): a fixed window looking back 210-240 s made reporting count the Postgres restart of
+  the `platform` release before it as its own and stopped the chain. A release that brings the database down itself
+  fails its check.
+- `platform` (Postgres, Kafka) is checked when the chart or a values file changed: from 30 s after its readiness
+  (transfers held by the restart finish by then) until 2 minutes after, the same three counts at 0, so the bank came
+  back; its line names when Postgres started.
+- Only changed services are checked; `platform` and all services when the chart or the server's values file changed.
+- Exempt as in the service levels ([SLO guide](../guides/slo.md)), passing as "not checked": a page crash until 60 s
+  after it, load above 1300 TPS until 30 s after it.
+- A release not ready within 10 minutes or failing its test is rolled back by Flux and stops the chain (on k3d a crash
+  of both ledger pods during the gateway's check rolled back only the gateway). The next merged pull request, the fix
+  or a revert, deploys by itself. Flux also restores chart fields changed by hand.
 
-**A deploy starts between minute 20 and 22 of the hour (UTC).** The closing of the hour's period runs from :00 to :15:
-over 7 days on the server (167 periods) every verdict came 15.0 minutes after the period's end, median, p90 and
-maximum alike, all `RECONCILED`. So the window opens at :20, and only once control's `/api/bank/periods` reports the
-closing of the last period that is over ended, `RECONCILED` or `FAILED`; while it is still closing the hour is
-skipped and the opening job's log says why, and a job that cannot read the periods fails, which is an alert, and
-leaves the window closed. It also opens only when every HelmRelease of the bank is at rest, as helm-controller's
-conditions tell: none has a spec it has not taken yet (`observedGeneration` behind `generation`), none has
-`Reconciling` True (it installs, upgrades, tests or rolls back), and none waits (`Ready` False, `DependencyNotReady`)
-for a release before it unless one has failed; a chain that ran past :55 into the next :20 so skips the hour, and the
-log names the release. A release that failed and was rolled back (`Ready` False, not reconciling) is at rest, and so
-are the ones behind it: the failed service stays old and the next ready commit may go. A job that cannot read the
-releases fails and leaves the window closed. The operator opens the window without that check by hand
-([operations](../guides/operations.md)). Outside the window the Kustomization that applies the pointer is suspended; a
-chain that has started is not held by it and runs to its end, which is to come by :55. Nothing stops a chain at :55:
-each release has 10 minutes to become ready, so six give at most 60; a chain with every service checked took 13 to
-19 minutes on k3d, and one still running at :55 is an alert. Two CronJobs open and close the window. Opening is a patch that removes the pause and returns, as
-`flux resume` waits for the reconciliation and its retry once opened a window that had closed meanwhile; closing is
-`flux suspend`, at :22 and again at :24, so a first closing that failed or was skipped does not leave the window open
-for a pointer written from :23. Each job reads back the state it was to leave and fails otherwise, and their deadlines (30 s to start,
-60 s to end, and 30 s for a stopped pod) stay within the window's 2 minutes and the 2 minutes between the closing
-runs, so a late job never acts after the job of the other kind. Their
-account may get and patch that one Kustomization, list the Kustomizations of Flux's namespace, and get and list the
-HelmReleases of the bank's namespace. This gives the hour
-a fixed order: the period's closing until :15, the start at :20, an alert when a chain still runs at :55.
+**Outcome by mail** via Alertmanager: `deploy <commit>: OK`, `FAILED at <service>`, `ROLLED BACK at <service>`, plus
+alerts (chain running at :55, node MemAvailable < 300 MiB, container above 90 % of its limit, expiring certificate).
 
-**The guarantee is checked per service; a failure rolls that service back.** Flux runs the release's test once its
-new pods are ready: a Job that waits 2 minutes, so the new version is judged under load, and then asks Prometheus about
-those 2 minutes and the time set for replacing the service's pods before them (90 or 120 s). Exactly 0 transfers over
-3 s, 0 refusals (the gateway's `503 busy`, and the `503` of a stopping gateway as its clients counted it) and 0 pool
-timeouts keep the guarantee. The check only asks Prometheus and prints one line; no answer or an empty one is "not
-checked" and fails.
+**A stalled release waits for a hand.** A node restart mid-upgrade left the gateway `Stalled`
+(`MissingRollbackTarget`); the operator goes forward (forced reconcile) or back (pointer), as helm-controller refuses
+`helm rollback`. kube-state-metrics exposes release conditions, and it is mailed as `NEEDS A HAND NOW`.
 
-- Only a service whose tag differs from the last pointer deployed in full is checked, and every service when the chart
-  or a values file the pointer names (the server's) differs from that pointer's. A release without a check does not wait.
-- The check leaves out what the service levels leave out ([SLO guide](../guides/slo.md)): a crash from the page until
-  60 s after it, and a load raised above 1300 transfers per second until 30 s after its end. Such a check passes as
-  "not checked". One difference: the service levels judge such a load after all if an instance restarted during it;
-  the check does not look at restarts, since a rollout restarts instances itself.
-- A start of Postgres inside the window, as the Postgres exporter's start time shows it, also passes as "not checked
-  (database restarted)" (added 2026-12-05): a chart change that restarts Postgres in the `platform` release left the
-  next release's check, reporting's, counting the database's outage (`>3s 26, pool timeouts 11`), and the chain
-  stopped. No answer about the start time judges the service as before and says so on the line, so an exporter that is
-  down or a collector just turned on never stops a release by itself; it only loses the exemption.
-- A release that is not ready within 10 minutes or fails its test is rolled back to its last revision by Flux and
-  stays failed, so the releases after it do not start. On k3d a crash of both ledger pods during the gateway's check
-  gave `gateway: guarantee broken in the last 240 s: >3s 1946`: the gateway went back, the ledger kept its new
-  version, the generator and control were not touched. The failure is mailed; control did not get the pointer's
-  version, so the site still reports the one before, and the pointer goes to the next ready commit, the fix.
-- **After a rollback the next merged pull request is the fix or a revert**: it is the newest commit and is deployed by
-  itself, and the operator who moved the pointer back does not have to move it again.
-- Flux also restores a field of the chart that was changed by hand in the cluster.
-
-**The operator learns the outcome by mail.** Flux's events go to Alertmanager (one pod), which mails the ends of a
-deploy: `deploy <commit>: OK` after control's release, `FAILED at <service>`, `ROLLED BACK at <service>`. Prometheus
-alerts go the same way: a chain still running at :55, the node's available memory below 300 MiB, a container above
-90 % of its memory limit, a certificate about to expire.
-
-**A release that is stalled waits for a hand.** A node restarted in the middle of an upgrade left the gateway on its
-new version with a failed check and nothing to roll back to (`Stalled`, `MissingRollbackTarget`); Flux then does
-nothing more. No automatic way out is built: the operator decides, forward (one forced reconciliation) or back (the
-pointer), and `helm rollback` by hand is not a way, as helm-controller owns the release's fields and refuses it.
-kube-state-metrics publishes the releases' conditions, and a stalled release that was not rolled back is mailed as
-`NEEDS A HAND NOW` with the highest importance and both ways on in its text.
-
-**Memory.** Each Flux controller is limited to at least 1.25 × its peak over seven chains in five hours on k3d:
-kustomize 96 MiB (peak 76), helm 68 (54), source 64 (48), notification 56 (43). Alertmanager and kube-state-metrics get
-64 MiB each (13 and 19 MiB measured). The generator was cut from 1280 to 1080 MiB to make room.
+**Memory.** Flux controllers get 1.25 × their k3d peak (kustomize 96 MiB, helm 68, source 64, notification 56),
+Alertmanager and kube-state-metrics 64 MiB each; the generator went from 1280 to 1080 MiB.
 
 ## Known trade-offs
 
-- **The memory limits exceed the server while the gateway is replaced.** With the second gateway pod the limits of
-  all pods, plus k3s and containerd as measured, come to about 0.3 GB above the node's memory, before the OS's own
-  processes; on 2026-12-05 this rose to about 0.7 GB when Postgres got 384 MiB more for its files' cache
-  ([the sum](../guides/operations.md#memory)). Limits are ceilings, not use, so this is watched instead of
-  fixed: the alerts on the node's available memory and on a container near its limit. The first such alert or a kill
-  by the kernel means finding the memory or a larger server.
-- **The check counts refusals, not every lost answer.** A request the client could not connect or got no answer to
-  counts against availability but not in the check. On k3d over 6 hours and about 8 replacements of the gateway such
-  answers came only in minutes with a node restart or a crash by the test. To revisit when the server is moved:
-  whether an ordinary rollout there produces them.
-- **The platform has no check and no rollback by one.** What a change of it does to the transfers shows in the check
-  of reporting, the next release. Replacing Kafka or Postgres still stops the bank; this decision does not cover it.
-- **The first seconds of a new pod.** A counter that a new pod first reports above zero is not seen by `increase()`,
-  so a refusal before the pod's first scrape, a second, is missed.
-- **A new metric of the check comes one commit before the check reads it.** The check asks the control that is still
-  running; a metric it does not publish yet is an empty answer, and the first checked service is rolled back.
-- **The load gauge has no samples while control restarts.** Between the old pod's last scrape and the new pod's
-  first read of its pulses the check judges the window by its other samples; accepted, as a control that is back
-  tells a pulse from the pulses kept, to the end of its aftermath.
-- **What the cluster's Secret changes is not checked**, and a changed database password restarts no pod.
-- **Drift is corrected at the release's interval of an hour**, and a field added by hand that the chart does not set
-  is not removed.
-- **The order rests on the clock.** A chain that runs past :55 holds the next window closed (its releases are not at
-  rest), and the alert at :55 has told the operator.
-- **A pointer waits for the next :20**, up to an hour, and a run that starts within :19-:22 waits up to 4 minutes.
-- **A pointer written while a chain runs checks more than it changes**: the services that chain updated are checked
-  again in the next one, each check about 2 minutes longer for the chain. The check judges the whole bank's guarantee
-  over its window, so a chance spike in it (a transfer over 3 s, a `503`, a pool timeout) rolls back a service that did
-  not change, stops the chain, mails `ROLLED BACK`, and that commit is not pointed at again. Rare: about 9 transfers
-  over 3 s in 30 days outside the move. Comparing with the last pointer instead of the site's version is planned.
-- **One node, no canary.** A new version takes all the traffic at once and is judged afterwards.
+- **Limits exceed the server during the gateway swap**: about 0.3 GB above the node before the OS, about 0.7 GB since
+  Postgres got 384 MiB more on 2026-12-05 ([the sum](../guides/operations.md#memory)). Watched by the memory alerts;
+  the first alert or OOM kill means finding memory or a bigger server.
+- **The check counts refusals, not every lost answer**: on k3d failed connections came only with node restarts or
+  test crashes. Revisit on the server.
+- **The platform's check does not judge its restart**: replacing Kafka or Postgres still stops the bank for seconds
+  (error budget, decided 2026-11-30); a chart change makes the chain about 2 minutes longer.
+- `increase()` misses a refusal before a new pod's first scrape; a new metric must ship a commit before the check reads
+  it; the load gauge has no samples while control restarts.
+- Secret changes are not checked; drift is corrected hourly; a hand-added field the chart does not set stays.
+- The order rests on the clock: a chain past :55 keeps the next window closed; a pointer waits up to an hour.
+- **A pointer written during a chain checks more than it changes**: a chance spike (about 9 transfers over 3 s in 30
+  days) can roll back an unchanged service. Comparing with the last pointer instead is planned.
+- One node, no canary: a new version takes all traffic at once.
 
 ## Considered
 
-- **An orchestrator of our own.** Built first: a script that released one service per step and a poller on the server.
-  Its reviews found about 124 defects, most in shell paths taken rarely (a stop mid-step, a resume). Dropped for the
-  standard tool; the queries of its check and the end-to-end checks of money were kept.
-- **Argo CD with Argo Rollouts.** Measured on k3d: 348 MiB in 8 pods and 0.4–0.5 GiB more in k3s itself, against
-  127 MiB in 5 pods and 63 MiB more for Flux with Flagger. The server has no room for it.
-- **Flagger.** Without a service mesh or an ingress in front of the gateway its canary gets no share of the traffic,
-  and it runs up to three gateway pods (its documentation). A thin check under `helm test` took its place; the
-  queries are knowledge of the bank in any tool. To revisit with a mesh or an ingress in front of the gateway, or a
-  second node.
-- **One Helm release under Flux.** Every changed JVM starts at once, and a rollback takes them all back.
-- **Every commit of `main` in order, one a run**, so each is deployed over the one before it, as a change of a
-  contract between the services was made in two commits, the reader first. Built first and replaced: the order of a
-  contract's change is kept by the rules of its fields (a reader tolerates a field it does not know, a field is added
-  before it is read), not by the queue; the step from one version to the next is checked by the end-to-end test commit
-  by commit; and a queue of several merges took as many hours, each waiting for the site to report the version of the
-  one before.
-- **Flux's commit status and `repository_dispatch` for "the chain before is through".** Flux's notification-controller
-  can set a commit status on the pointer's commit when its Kustomization, waiting for every release, is ready, and send
-  a dispatch that starts the pointer's job. Built and dropped: the dispatch needs a GitHub token with write access to
-  the repository's contents in the cluster, and the status, the dispatch, the token's Secret and a switch for k3d
-  added flags and ways to fail; the order is held by the minutes instead (decided by the author: the fewer flags, the
-  fewer errors). To revisit if the minutes hold deploys back too long.
-- **No pointer written within :20-:55**, while a chain may be running, so the site's version always told what the last
-  chain left. Built and dropped: `ReadyToDeploy` on main mostly ends within those minutes, and GitHub started the
-  scheduled runs at :05 and :12 late or not at all (2026-11-30: 01:05, 01:12, 03:05), so the pointer stood until it
-  was moved by hand.
-- **Kargo for the queue of commits.** Not measured; the queue is one CI script with tests. To revisit if that script
-  starts to fail.
-- **Blue/green.** Twice the bank's memory.
-- **Pushing from CI**, with an SSH key in GitHub Actions or a self-hosted runner on the server: a key to the server
-  kept outside it, or a runner's memory and jobs on the bank's one node. Flux pulls and needs neither.
-- **GitHub as Flux's source in the end-to-end test.** A pull request's merge commit is on no branch there, and the
-  test must not write a pointer to GitHub. Flux reads a bare repository on the runner instead, served over HTTP by a
-  small wrapper around `git http-backend` (`infra/k3d/git-http.py`), as Flux takes no `git://` URL. To revisit
-  if Flux reads a local repository or `git://`.
-- **Delaying the failure's mail instead of kube-state-metrics.** helm-controller sends no event and has no metric for
-  a stalled release; a delay would still not tell stalled from slow.
-- **Kafka's CLI for the move away from static membership.** Kafka 4.2.1 has no command that removes static members;
-  a small class in the ledger's image does it once and is to be deleted after the move
-  ([operations](../guides/operations.md#moving-the-server-to-flux)).
+- **An orchestrator of our own**: built first; its reviews found about 124 defects, mostly in rare shell paths.
+  Dropped for the standard tool; its check queries were kept.
+- **Argo CD with Argo Rollouts**: 348 MiB in 8 pods plus 0.4–0.5 GiB in k3s on k3d, against 127 MiB and 63 MiB for
+  Flux with Flagger: no room.
+- **Flagger**: without a mesh or ingress before the gateway its canary gets no traffic share, and it runs up to three
+  gateway pods. Revisit with a mesh, an ingress or a second node.
+- **One Helm release under Flux**: every changed JVM starts at once; a rollback takes all back.
+- **Every `main` commit in order**: built and replaced; field rules and the end-to-end test keep contract order, and a
+  queue of merges took as many hours.
+- **Flux commit status and `repository_dispatch`**: built and dropped; needs a GitHub write token in the cluster and
+  adds failure modes. Revisit if the minutes hold deploys back too long.
+- **No pointer written within :20–:55**: dropped, as GitHub ran the :05 and :12 schedules late or not at all.
+- **Kargo**: not measured; the queue is one tested script. Revisit if it starts to fail.
+- **Blue/green**: twice the bank's memory. **Pushing from CI**: a key outside the server or a runner on its node.
+- **GitHub as Flux's source in the end-to-end test**: a PR's merge commit is on no branch, so a bare repository is
+  served via `git http-backend` (`infra/k3d/git-http.py`). Revisit if Flux reads a local repository or `git://`.
+- **Delaying the failure mail instead of kube-state-metrics**: cannot tell stalled from slow.
+- **Kafka's CLI to leave static membership**: Kafka 4.2.1 has none; a one-off class did it
+  (see the git history of [operations](../guides/operations.md#moving-the-server-to-flux)).
 
 ## Consequences
 
-- A merge needs no hand: CI builds the images that are missing, the end-to-end test deploys the commit over its
-  parent, the pointer moves when `ReadyToDeploy` finished on main, the chain runs in the next window and the mail says
-  how it ended. Several merges in an hour are deployed as one, the newest that is ready.
-- A change of a contract between the services keeps the rules of its fields, as a deploy may pass commits.
-- A chain with every service checked took 13 to 19 minutes on k3d, with two about 7, with none 2 to 3.
-- The server is moved to Flux once, by hand; in the rehearsal on k3d Flux took the running bank over with every pod
-  kept (same uids), and the hour of the move ended `BALANCED`. Until then it is deployed with `deploy.sh` as before.
-- Of [ADR 0020](0020-gateway-deploys-without-downtime.md), "the other services still stop on a deploy" no longer
-  holds; of [ADR 0021](0021-one-bank-around-the-clock.md), that the other services stop briefly.
-- What production would add: several nodes, a canary with a share of the traffic, and a schema registry in place of
-  the order of commits.
+- A merge needs no hand, and several merges an hour deploy as one; contract changes keep the field rules, since a
+  deploy may skip commits.
+- A chain took 13–19 minutes on k3d with every service checked, about 7 with two, 2–3 with none.
+- The server moves to Flux once, by hand (rehearsed on k3d: every pod kept, the hour `BALANCED`).
+- The other services no longer stop on a deploy (ADR 0020, ADR 0021).
+- Production would add several nodes, a canary with a traffic share and a schema registry.

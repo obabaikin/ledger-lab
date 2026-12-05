@@ -1,7 +1,5 @@
 #!/bin/sh
-# Declares or cancels a maintenance window. Failed requests within a window do not use up the error budget, if it was
-# declared early enough before its start (maintenance.noticeHours of the chart); the page shows the window to every
-# visitor.
+# Declares or cancels a maintenance window: declared maintenance.noticeHours ahead, its failures spare the error budget.
 # Usage: infra/server/maintenance.sh add <from> <to>     times as 2026-11-12T02:00Z
 #        infra/server/maintenance.sh cancel <id>         only before the window starts
 #        infra/server/maintenance.sh list
@@ -11,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
 
-# Whole minutes: availability is judged by the minute.
+# Availability is judged by the minute.
 TIME_SHAPE='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z'
 
 usage() {

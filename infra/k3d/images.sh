@@ -1,9 +1,7 @@
 #!/bin/sh
-# The five service images of a source tree in the k3d node, each tagged with the hash of its module's files as they are
-# in the tree (the tree's module-tag.sh --worktree): one the node has is kept, one the local docker has is imported, one
-# in the registry (IMAGE_REPOSITORY set, as in CI) is pulled and imported, and the rest are built from the tree.
-# IMAGES_SOURCE=registry: every image is pulled from IMAGE_REPOSITORY, whatever the node or the local docker has, and a
-# failed pull is an error (CI on main tests exactly the images the server will pull).
+# Puts the five service images of a source tree, tagged by module-tag.sh --worktree, into the k3d node: kept,
+# imported from local docker, pulled from IMAGE_REPOSITORY, or built.
+# IMAGES_SOURCE=registry pulls every image and fails on a missing one (CI on main tests what the server pulls).
 # Usage: CLUSTER=<name> infra/k3d/images.sh [<tree>]; prints "<service>=<tag>" per service, the rest goes to stderr.
 set -eu
 
@@ -13,9 +11,9 @@ TREE="$(cd "${1:-$ROOT}" && pwd)"
 NODE="k3d-$CLUSTER-server-0"
 IMAGES_SOURCE="${IMAGES_SOURCE:-any}"
 SOURCE_REGISTRY=registry
-# Kept in step with services.<service>.module in the chart's values: the chart names a service's image by its module.
+# Kept in step with services.<service>.module in the chart's values.
 SERVICES="ledger:ledger-service gateway:gateway generator:generator control:control reporting:reporting"
-# The tree's own rule names its images, as its CI pushed them; a tree from before the rule takes this one's.
+# The tree's own rule names its images; a tree from before the rule takes this one's.
 MODULE_TAG="$TREE/infra/ci/module-tag.sh"
 [ -x "$MODULE_TAG" ] || MODULE_TAG="$ROOT/infra/ci/module-tag.sh"
 
@@ -51,7 +49,7 @@ if [ -n "$builds" ]; then
   tasks=""
   for build in $builds; do
     module="${build%%:*}"
-    # A jar of an earlier version left in build/libs would give the image build two to choose from.
+    # An earlier jar left in build/libs would give the build two to choose from.
     rm -f "$TREE/$module"/build/libs/*.jar
     tasks="$tasks :$module:bootJar"
   done

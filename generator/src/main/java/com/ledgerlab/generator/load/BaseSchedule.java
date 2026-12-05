@@ -14,10 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/**
- * The base load at any instant, a function of the time alone: a generator that starts again goes on with the same
- * curve. Without the profile the base is constant.
- */
+/** A function of the time alone: a generator that starts again goes on with the same curve. */
 @Component
 public class BaseSchedule {
 
@@ -30,7 +27,6 @@ public class BaseSchedule {
     private final int largestStep;
     private volatile @Nullable Day lastDay = null;
 
-    /** Base values of a day's slots: slot 0 starts when the night ends, the slot after the last one is the night. */
     private record Day(Instant start, Instant end, List<Integer> slots) {
         boolean contains(Instant instant) {
             return !instant.isBefore(start) && instant.isBefore(end);
@@ -58,7 +54,6 @@ public class BaseSchedule {
         return day == null ? profile.nightTps() : day.slots().get(slotOf(day, instant));
     }
 
-    /** When the base changes next after {@code instant}; null without the profile. */
     public @Nullable Instant nextChangeAfter(Instant instant) {
         if (!profile.enabled()) {
             return null;
@@ -118,11 +113,8 @@ public class BaseSchedule {
         return List.copyOf(slots);
     }
 
-    /**
-     * One step of the walk. {@code stepsLeft} counts the boundaries still to come, the night's start included; every
-     * value must be able to reach the night's value in that many of the largest steps down, so the evening descends
-     * by itself and the night starts at its value without a jump.
-     */
+    // Every value must reach the night's value in the steps left, so the evening descends by itself and the night
+    // starts without a jump.
     private int next(int base, int stepsLeft, SplittableRandom random) {
         var inRange = new ArrayList<Integer>();
         var reachable = new ArrayList<Integer>();

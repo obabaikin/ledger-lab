@@ -650,7 +650,7 @@ class OrderTest(unittest.TestCase):
 
 
 class ReleaseCheckTest(unittest.TestCase):
-    """«release-check прошёл»: given to the services release.sh must give it to, and each one's test hook succeeded."""
+    """«release-check прошёл»: given to the releases release.sh must give it to, and each one's test hook succeeded."""
 
     def names(self, checks):
         return [check.name for check in checks if not check.ok]
@@ -664,8 +664,8 @@ class ReleaseCheckTest(unittest.TestCase):
         self.assertEqual(scenario.updated_services(before, dict(before, gateway="g2", ledger="l2")), {"gateway", "ledger"})
         self.assertEqual(scenario.updated_services(before, before), set())
 
-    def test_a_changed_chart_gives_the_check_to_every_service(self):
-        self.assertEqual(scenario.expected_checked({"gateway"}, True), set(scenario.SERVICES))
+    def test_a_changed_chart_gives_the_check_to_the_platform_and_every_service(self):
+        self.assertEqual(scenario.expected_checked({"gateway"}, True), {"platform", *scenario.SERVICES})
         self.assertEqual(scenario.expected_checked({"gateway"}, False), {"gateway"})
         self.assertEqual(scenario.expected_checked(set(), False), set())
 
@@ -676,13 +676,13 @@ class ReleaseCheckTest(unittest.TestCase):
 
     def test_a_changed_service_without_the_check_fails(self):
         checks = scenario.release_check_checks(chain(), {"gateway"})
-        self.assertEqual(self.names(checks), ["release check given to the services that changed"])
+        self.assertEqual(self.names(checks), ["release check given to the releases that changed"])
 
     def test_the_check_given_to_a_service_that_did_not_change_fails(self):
         releases = chain(gateway={"checked": True, "hooks": ["Succeeded"]},
                          reporting={"checked": True, "hooks": ["Succeeded"]})
         self.assertEqual(self.names(scenario.release_check_checks(releases, {"gateway"})),
-                         ["release check given to the services that changed"])
+                         ["release check given to the releases that changed"])
 
     def test_a_failed_hook_fails(self):
         checks = scenario.release_check_checks(chain(gateway={"checked": True, "hooks": ["Failed"]}), {"gateway"})
@@ -693,6 +693,11 @@ class ReleaseCheckTest(unittest.TestCase):
         for hooks in (None, []):
             checks = scenario.release_check_checks(chain(gateway={"checked": True, "hooks": hooks}), {"gateway"})
             self.assertEqual(self.names(checks), ["release check passed"])
+
+    def test_the_platforms_failed_check_fails(self):
+        checks = scenario.release_check_checks(chain(platform={"checked": True, "hooks": ["Failed"]}), {"platform"})
+        self.assertEqual(self.names(checks), ["release check passed"])
+        self.assertIn("platform", checks[1].detail)
 
     def test_nothing_changed_and_nothing_given_passes(self):
         self.assertEqual(self.names(scenario.release_check_checks(chain(), set())), [])
@@ -844,7 +849,9 @@ class FakeCluster:
         moment = self.clock.now
         for name in scenario.CHAIN:
             changed = name in old and old[name] != tags[name]
-            checked = (changed or (chart_differs and name in old)) and name not in self.unchecked
+            # As release.sh gives it: the platform has no tag, and a changed chart checks it too.
+            checked = ((changed or (chart_differs and (name in old or name == "platform")))
+                       and name not in self.unchecked)
             deployed = moment if name != self.early else self.clock.now
             moment += CHAIN_STEP_SECONDS
             self.state_now[name]["spec"] = self.release_of(name, commit, 0, 0, checked)["spec"]
@@ -1068,7 +1075,7 @@ class ScenarioRunTest(unittest.TestCase):
                          ["period 04:10-04:15 verdict", "period 04:15-04:20 verdict"])
         for name in ("each release deployed after the one before it was ready",
                      "each release sets the image tag git gives its service at the commit",
-                     "release check given to the services that changed", "release check passed",
+                     "release check given to the releases that changed", "release check passed",
                      "the deploy replaced the pods of the services it changed",
                      "killed ledger-0 and the gateway came back", "money on the accounts unchanged", "/api/site"):
             self.assertIn(name, names)
@@ -1127,7 +1134,7 @@ class ScenarioRunTest(unittest.TestCase):
         self.cluster.unchecked = {"gateway"}
         code, checks = self.run_scenario()
         self.assertEqual(code, 1)
-        self.assertEqual(self.failed(checks), ["release check given to the services that changed"])
+        self.assertEqual(self.failed(checks), ["release check given to the releases that changed"])
 
     def test_a_release_deployed_beside_the_one_before_it_fails(self):
         self.cluster.early = "gateway"
@@ -1135,12 +1142,12 @@ class ScenarioRunTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.failed(checks), ["each release deployed after the one before it was ready"])
 
-    def test_a_changed_chart_gives_every_service_the_check_and_compares_no_other_pod(self):
+    def test_a_changed_chart_gives_the_platform_and_every_service_the_check_and_compares_no_other_pod(self):
         self.fake_subprocess.chart_differs = True
         self.cluster.also_replaced = {"kafka"}
         code, checks = self.run_scenario()
         self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
-        self.assertIn(str(sorted(scenario.SERVICES)), self.detail(checks, "release check passed"))
+        self.assertIn(str(sorted(scenario.CHAIN)), self.detail(checks, "release check passed"))
         self.assertEqual([check.name for check in checks if check.name.startswith("deploy left every pod")], [])
 
     def test_a_pod_the_deploy_should_leave_replaced_fails(self):
@@ -1209,7 +1216,7 @@ class ScenarioRunTest(unittest.TestCase):
         self.assertEqual(code, 1)
         failed = self.failed(checks)
         for name in ("each release sets the image tag git gives its service at the commit",
-                     "release check given to the services that changed", self.KEPT_AT_THE_END):
+                     "release check given to the releases that changed", self.KEPT_AT_THE_END):
             self.assertIn(name, failed)
         self.assertIn("new pods of ['control', 'gateway']",
                       self.detail(checks, "the deploy replaced the pods of the services it changed"))
@@ -1220,7 +1227,7 @@ class ScenarioRunTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.failed(checks), [
             "each release sets the image tag git gives its service at the commit",
-            "release check given to the services that changed",
+            "release check given to the releases that changed",
             "the deploy replaced the pods of the services it changed"])
 
     def test_a_bank_on_another_commit_than_the_base_fails_before_anything_moves_and_names_what_runs(self):
@@ -1486,7 +1493,6 @@ class ClusterTest(unittest.TestCase):
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "e2e.yml"
 MINUTE = 60
-# After the waits have ended: the report, the cluster's state collected by the scenario and by the workflow, its upload.
 REPORT_MINUTES = 5
 
 

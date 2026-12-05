@@ -1,6 +1,5 @@
 #!/bin/sh
-# The k3d cluster the size of the target node, created if it is missing, pinned to the target's cores.
-# Needs docker and k3d on PATH. Used by up.sh and flux.sh.
+# Creates the k3d cluster the size of the target node if missing. Needs docker and k3d on PATH.
 set -eu
 
 CLUSTER="${CLUSTER:-ledger-lab}"
@@ -14,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 KUBELET_DROP_IN="/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-crash-loop-backoff.conf"
 
 if ! k3d cluster list "$CLUSTER" >/dev/null 2>&1; then
-  # Docker publishes ports past the host firewall: the Kubernetes API stays on this machine, the page is open to the network.
+  # Docker publishes ports past the host firewall: the API stays local.
   k3d cluster create "$CLUSTER" --image "$K3S_IMAGE" --servers 1 --agents 0 \
     --servers-memory "$NODE_MEMORY" --port "$CONTROL_PORT:80@loadbalancer" --api-port "127.0.0.1:$API_PORT" \
     --volume "$ROOT/infra/k3d/kubelet-crash-loop-backoff.yaml:$KUBELET_DROP_IN@server:0" --wait
@@ -24,6 +23,5 @@ elif ! docker exec "k3d-$CLUSTER-server-0" test -f "$KUBELET_DROP_IN"; then
   echo "recreate the cluster (down.sh, up.sh) to cap the crash-loop backoff"
 fi
 
-# Pinned to cores, not a CPU quota: with a quota every JVM in the cluster still counts all the host's cores and sizes its
-# GC and pools by them; the target server has 6 vCPU.
+# Pinned, not a CPU quota: under a quota every JVM still sizes its GC and pools by all host cores.
 docker update --cpuset-cpus "0-$((NODE_CPUS - 1))" "k3d-$CLUSTER-server-0" >/dev/null

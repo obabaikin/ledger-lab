@@ -4,13 +4,11 @@ import css from './page.css?raw'
 
 const components = import.meta.glob<string>(['./**/*.tsx', '!./**/*.test.tsx', '!./test/**'], { query: '?raw', import: 'default', eager: true })
 const SCALE = ['--fs-hero', '--fs-number', '--fs-title', '--fs-body', '--fs-caption', '--fs-chart']
-/** Attributes a person reads or hears. */
 const READ_ATTRIBUTES = new Set(['aria-label', 'title', 'alt', 'placeholder'])
 
 const rootRules = (sheet: string) => [...sheet.matchAll(/:root\s*\{[^}]*\}/g)].map((m) => m[0])
 const outsideRoot = rootRules(css).reduce((sheet, rule) => sheet.replace(rule, ''), css)
 
-/** Text in JSX and read attributes given as a literal: what a person would see in the code instead of in en.ts. */
 function literals(file: string, source: string): string[] {
   const found: string[] = []
   const visit = (node: ts.Node) => {

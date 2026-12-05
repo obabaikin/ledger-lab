@@ -25,7 +25,6 @@ public class PeriodStatsService {
         return seconds.sum(Period.containing(clock.instant(), props.length()));
     }
 
-    /** Of a period that has begun and whose numbers are still held. */
     public PeriodStats of(Instant periodStart) {
         var length = props.length();
         if (!Period.startsOnGrid(periodStart, length)) {

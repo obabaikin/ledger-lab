@@ -1,11 +1,7 @@
 #!/bin/sh
-# Installs the bank of a commit in k3d through Flux (infra/k3d/flux.sh) with the end-to-end values, so that the
-# scenario (--base) deploys another commit over it as the server deploys a commit over the one before. The values go
-# into the Secret every release reads (infra/flux/release.sh), not into the pointer: a commit from before
-# infra/e2e/values.yaml runs the same bank. On a cluster with the bank already, that is a deploy to the commit, started
-# once the bank is steady.
-# E2E_DEADLINE, the moment in seconds of the epoch by which a run's waits give up (infra/e2e/scenario.py reads it too),
-# stops the install then, whatever it waits for, and says so: CI's job is cut soon after, without a word.
+# Installs a commit's bank in k3d through Flux (infra/k3d/flux.sh) as the base the scenario deploys over.
+# The end-to-end values go into the Secret, so a commit from before infra/e2e/values.yaml runs the same bank.
+# E2E_DEADLINE (epoch seconds) stops the install and says so before CI cuts the job.
 # Usage: infra/e2e/install-base.sh <commit>
 # Needs what infra/k3d/flux.sh needs.
 set -eu
@@ -14,17 +10,14 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CLUSTER="${CLUSTER:-ledger-lab}"
 NAMESPACE="${NAMESPACE:-ledger-lab}"
 VALUES="$ROOT/infra/e2e/values.yaml"
-# As infra/flux/release.sh names the Secret and Flux the key it reads from it.
 SECRET_VALUES=ledger-lab-values
 VALUES_KEY=values.yaml
 POINTER_SCRIPT=infra/flux/release.sh
 LAST_RELEASE=control
-# A new node pulls every image of Flux first: on k3d that took 3 to 4 minutes an image.
+# A new node pulls every Flux image first: 3 to 4 minutes each on k3d.
 export FLUX_INSTALL_TIMEOUT="${FLUX_INSTALL_TIMEOUT:-15m}"
-# A first install pulls Kafka, Postgres and the rest before its chain of a few minutes; a chain that has stopped is
-# not waited for longer.
+# A first install pulls Kafka, Postgres and the rest before its chain.
 export CHAIN_TIMEOUT_SECONDS="${CHAIN_TIMEOUT_SECONDS:-1800}"
-# The exit code of timeout for a command it stopped.
 STOPPED=124
 
 [ $# -eq 1 ] || { echo "usage: $0 <commit>" >&2; exit 2; }

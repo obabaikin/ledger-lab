@@ -2,14 +2,9 @@
 
 Status: accepted · Date: 2026-10-07
 
-## Context
-
-The system should read like a small bank, not like a load-testing tool. Each part should
-scale on its own axis, and the load generator should not be part of the bank.
-
-## Decision
-
-Three services form the bank, one sits outside it:
+**Context.** The system should read like a small bank, each part scaling on its own axis, with the
+load generator outside the bank. **Decision**: one PostgreSQL with a schema and role per service;
+Kafka (`transfers`, `transfer-results`) and, outside the money flow, HTTP under `/internal`.
 
 | Service | Owns | Scales by |
 |---|---|---|
@@ -18,17 +13,7 @@ Three services form the bank, one sits outside it:
 | `control` (planned) | Runs, sessions, invite tokens, UI, crashes every ledger instance mid-run | One replica is enough |
 | `generator` | Plays the bank's clients against the gateway's client-facing API | Replicas, each producing a share of the target rate |
 
-One PostgreSQL instance hosts one schema and one role per service; a service can only see its
-own schema. Services talk through Kafka (`transfers`, `transfer-results`) and, for operations
-that are not part of the money flow, through internal HTTP endpoints under `/internal`.
-
-## Consequences
-
-- The ledger cannot be split into "accounts" and "journal" services: both are written in one
-  transaction, and that transaction is the correctness guarantee. Sharding by account range is
-  the next step if one PostgreSQL is not enough; it is not implemented.
-- Reconciliation stays inside the ledger because it needs one snapshot of the ledger's tables.
-- The generator knows nothing about Kafka or the database. If it did, the demo would not prove
-  anything about the gateway.
-- The generator has no dependency on `common`; it knows the gateway only through its published
-  spec, `gateway/openapi.json`, and a test checks its model against that spec (ADR 0011).
+**Consequences.** Accounts and journal share one transaction, the guarantee; sharding by account
+range is the next step beyond one PostgreSQL (not built). Reconciliation needs one snapshot, so it
+stays in the ledger. The generator knows only `gateway/openapi.json` (ADR 0011), or the demo would
+prove nothing about the gateway.

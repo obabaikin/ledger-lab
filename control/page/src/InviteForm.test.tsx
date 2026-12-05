@@ -20,7 +20,6 @@ const site = (changes: Partial<SiteView> = {}): SiteView => ({
   ...changes,
 })
 
-/** The form opens under the line at the top of the page. */
 async function openLanding() {
   renderAt('/')
   fireEvent.click(await screen.findByRole('button', { name: en.landing.tryIt }))

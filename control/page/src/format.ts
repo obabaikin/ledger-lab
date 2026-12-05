@@ -10,7 +10,6 @@ export const shown = (n: number | null | undefined, as: (n: number) => string = 
 
 const HOURS_AND_MINUTES: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
 
-/** In the visitor's time zone. */
 export const hoursMinutes = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', HOURS_AND_MINUTES)
 
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { ...HOURS_AND_MINUTES, second: '2-digit' })
@@ -32,5 +31,4 @@ export const percentDown = (share: number, digits: number) => {
   return `${(Math.floor(share * scale + FLOOR_TOLERANCE) / 10 ** digits).toFixed(digits)} %`
 }
 
-/** A speed in transfers per second, without thousands separators: 1400/s. */
 export const rate = (tps: number) => String(Math.round(tps))

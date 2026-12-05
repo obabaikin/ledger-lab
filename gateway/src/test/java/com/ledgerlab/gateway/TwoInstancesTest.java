@@ -36,10 +36,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/**
- * Two gateway instances on one database and one broker, as during a deploy, when the new pod starts before the old
- * one stops: this test's context is the first, a second application started beside it on the same containers is the other.
- */
+/** Two instances on one database and broker, as during a deploy: this context and a second application beside it. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 // One recorder per instance on the two result partitions, so each instance records one of them.
 @TestPropertySource(properties = "spring.kafka.listener.concurrency=" + TwoInstancesTest.RECORDERS_PER_INSTANCE)

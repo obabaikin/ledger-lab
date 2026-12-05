@@ -88,7 +88,6 @@ final class Fixtures {
         return clientReport(periodStart, true, List.of());
     }
 
-    /** The clients were told of these transfers, and the statement does not list them. */
     static Map<String, Object> clientReport(Instant periodStart, boolean balanced, List<UUID> acknowledgedNotInStatement) {
         var none = mapOf("count", 0, "transferIds", List.of());
         var noSides = mapOf("count", 0, "examples", List.of());

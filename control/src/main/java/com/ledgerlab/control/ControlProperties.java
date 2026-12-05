@@ -31,12 +31,7 @@ public record ControlProperties(
     Mail mail,
     Site site
 ) {
-    /**
-     * {@link #length} is the bank's: every service cuts its periods by the same setting. {@link #detailsRetention} is the
-     * bank's too: a period older than it cannot be reconciled any more. The other times count from a period's end: the
-     * next period closes at {@code length + closeDelay}, and control settles the oldest period first, so a period's verdict
-     * is due before that.
-     */
+    /** Times other than {@link #length} and {@link #detailsRetention} count from a period's end. */
     public record Periods(
         Duration length,
         Duration closeDelay,
@@ -75,12 +70,7 @@ public record ControlProperties(
     ) {
     }
 
-    /**
-     * The time from acceptance to result: of the transfers judged in the window, {@link Target#target} should take at most
-     * {@link Target#threshold}, once for {@link #typical} and once for the {@link #tail}. A minute's transfers are read from
-     * monitoring once it ended {@link #lag} ago, and no later than {@link #catchUp} after; one not read by then stays
-     * without data.
-     */
+    /** A minute is read {@link #lag} after it ends, at most {@link #catchUp} later; unread by then, it stays without data. */
     public record Posting(Target typical, Target tail, Duration lag, Duration catchUp) {
         public Posting {
             if (typical.threshold().compareTo(tail.threshold()) >= 0) {
@@ -102,12 +92,7 @@ public record ControlProperties(
         }
     }
 
-    /**
-     * Minutes during a crash and {@link #chaosAftermath} after it, and during a pulse above {@link #guaranteedTps}
-     * and {@link #loadAftermath} after it, are outside the bounds the bank promises, unless a service restarted in place
-     * then, other than the crash's own pods once each: that is the bank falling over, judged as any other minute. A
-     * process starts some tens of seconds after it went down, so starts up to {@link #restartMargin} after the end count.
-     */
+    /** A start up to {@link #restartMargin} after an event still counts: a process comes back tens of seconds later. */
     public record Outside(int guaranteedTps, Duration chaosAftermath, Duration loadAftermath, Duration restartMargin) {
     }
 
@@ -115,7 +100,6 @@ public record ControlProperties(
     public record Maintenance(Duration notice) {
     }
 
-    /** Each answer is kept for {@link #cache}, one per range. */
     public record Series(List<Range> ranges, Duration defaultRange, Duration cache) {
         public Series {
             ranges = List.copyOf(ranges);
@@ -125,7 +109,6 @@ public record ControlProperties(
         }
     }
 
-    /** A chart of {@link #range} has a point every {@link #step}; each rate is taken over {@link #window}. */
     public record Range(Duration range, Duration step, Duration window) {
     }
 

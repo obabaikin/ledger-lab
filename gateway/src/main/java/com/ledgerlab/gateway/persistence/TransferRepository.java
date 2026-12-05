@@ -26,10 +26,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/**
- * A transfer's row is found by (accepted_at, transfer_id). Statements that know the times carry their bounds, so the
- * database looks only into the partitions the rows can be in; those that know the id alone go through transfer_keys.
- */
+/** Statements that know the times carry their bounds, so only the partitions the rows can be in are read. */
 @Repository
 public class TransferRepository {
 
@@ -39,13 +36,8 @@ public class TransferRepository {
         this.jdbc = jdbc;
     }
 
-    /**
-     * One statement for many requests. The key is taken first and the row is written only for a key this statement
-     * took, so a repeated key never gets a second row; returns the rows it wrote, a missing id is a key already taken.
-     * A key from before {@code keysSince} is past the idempotency window: it is taken again, as a new transfer.
-     * Keys go in one order in every batch: two batches holding the same repeated keys in opposite orders each wait
-     * for the other's uncommitted insert, and Postgres breaks the deadlock by failing one whole batch.
-     */
+    // The row is written only for a key this statement took, so a repeated key never gets a second row. Keys go in one
+    // order in every batch: opposite orders deadlock on each other's uncommitted inserts, and Postgres fails one batch.
     public List<Transfer> insertAllIfAbsent(List<TransferRequest> requests, Instant keysSince) {
         if (requests.isEmpty()) {
             return List.of();
@@ -77,7 +69,6 @@ public class TransferRepository {
             .list();
     }
 
-    /** The transfers these keys stand for; a key from before {@code keysSince} stands for none. */
     public List<Transfer> findAll(Set<UUID> transferIds, Instant keysSince) {
         if (transferIds.isEmpty()) {
             return List.of();
@@ -156,7 +147,6 @@ public class TransferRepository {
             .update();
     }
 
-    /** One statement for a poll of result events; a repeated event finds its row already final. Returns the rows it moved. */
     public List<Transfer> applyResults(List<LedgerResult> results) {
         if (results.isEmpty()) {
             return List.of();
@@ -242,10 +232,7 @@ public class TransferRepository {
             Sql.nullableInstant(rs, "resulted_at"))).list();
     }
 
-    /**
-     * At most {@code limit} keys per call, so no single delete holds its locks for long. The time is checked again on
-     * the row itself: a key a submission has just taken anew is no longer the one that was selected.
-     */
+    /** The time is checked again on the row: a key a submission has just taken anew is not the one selected. */
     public int deleteKeysBefore(Instant keysSince, int limit) {
         return jdbc.sql(
             """

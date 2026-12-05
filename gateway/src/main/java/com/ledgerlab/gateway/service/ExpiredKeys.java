@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Deletes the idempotency keys older than the window (ADR 0022); until then such a key is only ignored. */
 @Component
 public class ExpiredKeys {
 

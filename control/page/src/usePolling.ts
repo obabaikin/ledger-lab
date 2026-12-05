@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-/**
- * Calls `poll` now and then every `intervalMs` while `active`. The returned function calls it at once, also while not
- * active, as after a start that makes the page active. One call at a time: a tick due while the last call still waits
- * for its answer is skipped.
- */
+/** One call at a time: a tick due while the last call still waits for its answer is skipped. */
 export function usePolling(poll: () => Promise<unknown>, intervalMs: number, active: boolean): () => Promise<void> {
   const latest = useRef(poll)
   latest.current = poll

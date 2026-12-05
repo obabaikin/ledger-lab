@@ -20,11 +20,8 @@ public class KafkaConfig {
 
     private static final int LISTENER_PHASE = WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE - 1;
 
-    /**
-     * Spring stops the higher phase first, and the listeners' default phase is above the web server's drain: they
-     * would stop before it, and a request still waiting while the pod stops would never be woken. Every factory
-     * gets the same phase, as the registry refuses factories that differ.
-     */
+    // Spring stops the higher phase first: at their default phase the listeners stopped before the web server's drain,
+    // and a waiting request was never woken. Every factory gets it, as the registry refuses factories that differ.
     @Bean
     public static BeanPostProcessor listenersStopAfterRequests() {
         return new BeanPostProcessor() {
@@ -38,10 +35,7 @@ public class KafkaConfig {
         };
     }
 
-    /**
-     * The notifier never commits offsets: MANUAL ack mode with no acknowledgments, and no commit
-     * of the initial position on assignment (Spring does that by default).
-     */
+    // The notifier never commits offsets, not even the initial position on assignment, as Spring does by default.
     @Bean(NOTIFIER_CONTAINER_FACTORY)
     public ConcurrentKafkaListenerContainerFactory<String, String> notifierContainerFactory(ConsumerFactory<String, String> consumerFactory) {
         var factory = new ConcurrentKafkaListenerContainerFactory<String, String>();

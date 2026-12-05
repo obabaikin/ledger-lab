@@ -9,11 +9,7 @@ final class OutcomeRule {
     private OutcomeRule() {
     }
 
-    /**
-     * The outcome of a transfer from all its sends, given in the order they ended (client contract,
-     * ADR 0006): any 2xx means the gateway has it; otherwise a send that may have arrived leaves it
-     * unknown; only then has it failed. A final status outranks an accepted one, a later answer an earlier one.
-     */
+    /** Any 2xx: the gateway has it; else a send that may have arrived: unknown; only then failed (ADR 0006). */
     static SubmissionResult combine(List<SubmissionResult> results) {
         var acknowledged = results.stream().filter(it -> it.outcome() == SubmissionOutcome.ACKNOWLEDGED).toList();
         if (!acknowledged.isEmpty()) {

@@ -35,10 +35,6 @@ public class PeriodService {
         this.clock = clock;
     }
 
-    /**
-     * A period the ledger can account for: on the grid, ended, and not older than the retention, past which its
-     * partition is dropped.
-     */
     public Period endedPeriod(Instant periodStart) {
         var now = clock.instant();
         var period = new Period(periodStart, periodStart.plus(props.length()));

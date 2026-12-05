@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 
-/** A ledger one version ahead may reject for a reason this gateway does not know yet (ADR 0011). */
 class UnknownRejectReasonTest extends IntegrationTest {
 
     private static final String UNKNOWN_REASON = "CARD_EXPIRED";

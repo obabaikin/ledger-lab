@@ -20,10 +20,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/**
- * One generator with its journal for all tests of a context, and one stand-in bank: each test starts with an empty
- * journal, zero totals and a bank that has seen nothing, and puts the transfers of a period it reconciles into the last ended one.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")

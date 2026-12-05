@@ -15,7 +15,6 @@ public class SearchController {
 
     public static final String SITEMAP = "/sitemap.xml";
     public static final List<String> INDEXED = List.of("/", "/privacy", "/impressum");
-    // Invite links and sessions carry tokens; the API and the deletion page are no content.
     public static final List<String> PRIVATE = List.of("/api/", "/s/", "/delete", "/*?ref=");
 
     private final ControlProperties props;

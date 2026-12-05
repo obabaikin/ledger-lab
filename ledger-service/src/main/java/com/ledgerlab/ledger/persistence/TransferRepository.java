@@ -37,11 +37,7 @@ public class TransferRepository {
             .set();
     }
 
-    /**
-     * Primary key (accepted_at, transfer_id) is the idempotency guard.
-     * Returns the keys this call inserted; a transfer already recorded, also by a concurrent transaction, is skipped.
-     * A pool posting has no result event to wait for and is recorded as published.
-     */
+    /** A pool posting has no result event to wait for and is recorded as published. */
     public Set<TransferKey> insertAllIfAbsent(List<TransferRow> rows, TransferKind kind) {
         if (rows.isEmpty()) {
             return Set.of();

@@ -34,7 +34,6 @@ class OpenApiSpecTest extends IntegrationTest {
         }
     }
 
-    /** The server URL carries the test's random port; it is not part of the contract. */
     private JsonNode normalized(JsonNode spec) {
         var copy = (ObjectNode) spec.deepCopy();
         copy.remove(SERVERS);

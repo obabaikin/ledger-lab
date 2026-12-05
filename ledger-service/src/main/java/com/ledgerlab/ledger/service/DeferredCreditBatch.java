@@ -31,7 +31,6 @@ public class DeferredCreditBatch {
             .register(registry);
     }
 
-    /** Returns how many credits it applied; 0 also when another applier holds the lock. */
     @Transactional
     public int applyNext() {
         if (!credits.tryLockApplier()) {

@@ -10,10 +10,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/**
- * Times come from clock_timestamp(), taken after the lock, as for the run queue: now() is the transaction start,
- * which may lie before a wait for the lock.
- */
+/** clock_timestamp(), not now(): now() is the transaction start, which may lie before the wait for the lock. */
 @Repository
 public class InviteMailRepository {
 
@@ -159,7 +156,6 @@ public class InviteMailRepository {
             .update();
     }
 
-    /** Use is the latest request from the form or the latest visit by the address's link. */
     public int deleteUnusedSince(Instant before) {
         return jdbc.sql(
             """

@@ -18,7 +18,6 @@ public class LoadRepository {
         this.jdbc = jdbc;
     }
 
-    /** False at once when another press holds the lock; held until this transaction ends. */
     public boolean tryLock() {
         return jdbc.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
             .param("name", LOAD_LOCK)
@@ -34,10 +33,7 @@ public class LoadRepository {
             .orElse(null);
     }
 
-    /**
-     * The pulse's part of the rule of AvailabilityRepository's outside minutes, at this instant of the database clock,
-     * without its condition that no instance restarted: a rollout restarts instances by itself.
-     */
+    /** Without the outside minutes' no-restart condition: a rollout restarts instances by itself. */
     public boolean aboveNow(int guaranteedTps, Duration aftermath) {
         return jdbc.sql("""
                 SELECT EXISTS (

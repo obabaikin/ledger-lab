@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-/** The bank's availability as its clients met it: the generator counts the answers by minute, control keeps and judges them. */
 @Service
 public class Availability {
 
@@ -89,7 +88,6 @@ public class Availability {
         return now.minus(props.sloWindow()).truncatedTo(ChronoUnit.HOURS);
     }
 
-    /** As many whole UTC days as the window has, today the last of them; they all lie within the window. */
     private List<AvailabilityRepository.DayCounts> days(Instant now) {
         var firstDay = now.truncatedTo(ChronoUnit.DAYS).minus(props.sloWindow().minusDays(1));
         return minutes.byDaySince(firstDay, rules);

@@ -21,7 +21,7 @@ spring:
         max.poll.records: 500
     listener:
       concurrency: 3
-      # Topics come from infrastructure (ADR 0008); a name that does not match fails the start.
+      # Topics come from infrastructure (ADR 0008).
       missing-topics-fatal: true
 
 server:
@@ -33,15 +33,11 @@ reporting:
   consumer:
     retry-backoff: 500ms
   periods:
-    # The same in every service: they cut time at the same instants.
     length: 60m
-    # How long a period's numbers and the rows of its transfers are held after it ended.
     retention: 4h
-    # Every connection that reads a table keeps a cache entry per partition: 313 partitions took 21 MB a connection and
-    # Postgres out of its memory (k3d, 10-minute periods). Maintenance creates them every minute.
+    # Each connection caches every partition: 313 took 21 MB a connection.
     partitions-ahead: 6h
     maintenance-interval: 1m
-    # Creating or dropping a partition holds up the consumers while it waits for the table.
     lock-timeout: 2s
 
 springdoc:

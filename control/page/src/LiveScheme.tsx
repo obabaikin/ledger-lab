@@ -6,10 +6,7 @@ import { bankCounters } from './shownCounts'
 import { useSmoothed } from './smooth'
 import { t } from './texts'
 
-/**
- * The diagram and the counters under it. The counters move every frame between two snapshots, so they live here: a frame
- * redraws this part, not the page.
- */
+/** The counters move every frame, so they live here: a frame redraws this part, not the page. */
 export function LiveScheme(props: { bank: BankView; rates: number[] | undefined; intervalMs: number }) {
   const { bank } = props
   const target = useMemo(() => bankCounters(bank), [bank])

@@ -5,7 +5,6 @@ import io.swagger.v3.oas.models.info.Info;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** The internal API control calls; a copy is kept in ledger-service/openapi.json and checked against the running app. */
 @Configuration
 public class OpenApiConfig {
 

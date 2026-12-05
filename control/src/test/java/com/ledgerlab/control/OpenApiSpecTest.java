@@ -79,7 +79,6 @@ class OpenApiSpecTest extends IntegrationTest {
         return objectMapper.readTree(Path.of(System.getProperty("openapi.dir"), FILE_NAME).toFile());
     }
 
-    /** The server URL carries the test's random port; it is not part of the contract. */
     private JsonNode normalized(JsonNode spec) {
         var copy = (ObjectNode) spec.deepCopy();
         copy.remove(SERVERS);

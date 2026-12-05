@@ -104,10 +104,7 @@ class SenderLeaseTest extends IntegrationTest {
         assertThat(jdbcTemplate.queryForObject("SELECT owner FROM sender_lease", String.class)).isEqualTo("b");
     }
 
-    /**
-     * The holder's last renewal reaches the database, its answer comes back late, then the database is gone for it.
-     * Its permission runs from when it sent that renewal, so it is silent before the lease expires for the other.
-     */
+    /** Permission runs from when the last renewal was sent, so a holder cut off is silent before the lease expires. */
     @Test
     void a_holder_cut_off_from_the_database_is_silent_before_the_other_takes_over_within_the_lease() throws Exception {
         var slowAnswerThenGone = new AtomicBoolean(false);
@@ -142,10 +139,7 @@ class SenderLeaseTest extends IntegrationTest {
         assertThat(Duration.ofNanos(tookOverAfter)).isLessThanOrEqualTo(props.lease().duration().plusSeconds(1));
     }
 
-    /**
-     * Hands out connections as the database does until told to answer slowly once: that statement runs, its answer
-     * is held back, and from then on no connection is to be had until the test ends.
-     */
+    /** Answers one statement slowly on request; from then on no connection is to be had. */
     private static final class CutOff extends DelegatingDataSource {
 
         private final AtomicBoolean slowAnswerThenGone;

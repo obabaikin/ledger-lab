@@ -60,10 +60,7 @@ public class LedgerService {
         this.clock = clock;
     }
 
-    /**
-     * One batch is one transaction; results come in the order of the commands. A repeated delivery of the same
-     * command is a no-op, also when two consumers process it at the same time.
-     */
+    /** A repeated delivery is a no-op, also when two consumers process it at the same time. */
     @Transactional
     public List<TransferResult> applyBatch(List<TransferCommand> delivered) {
         if (delivered.isEmpty()) {
@@ -111,7 +108,6 @@ public class LedgerService {
         return results;
     }
 
-    /** The partition of a period is dropped once the whole period is older than the retention, and its keys with it. */
     private Instant heldSince() {
         return clock.instant().minus(periods.retention());
     }
@@ -120,10 +116,7 @@ public class LedgerService {
         return Period.containing(command.acceptedAt(), periods.length()).end().isAfter(heldSince);
     }
 
-    /**
-     * accepted_at is half of the transfer's key, and the database keeps microseconds: a finer time would come back
-     * from it as another key, and the transfer would never be found recorded.
-     */
+    /** accepted_at is half the key and the database keeps microseconds: a finer time would be another key. */
     private static TransferCommand asTheDatabaseKeepsIt(TransferCommand command) {
         var acceptedAt = command.acceptedAt().truncatedTo(ChronoUnit.MICROS);
         return acceptedAt.equals(command.acceptedAt())

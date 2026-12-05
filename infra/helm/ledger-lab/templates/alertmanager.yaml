@@ -14,7 +14,7 @@
   (dict "name" $urgent "subject" "urgent.subject" "text" "urgent.text" "urgent" true)
   (dict "name" "deploy-done" "subject" "deploy.done.subject" "text" "deploy.text")
   (dict "name" "deploy-failed" "subject" "deploy.failed.subject" "text" "deploy.text") }}
-# A Secret, not a ConfigMap: the config holds the SMTP login.
+# A Secret: the config holds the SMTP login.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -41,11 +41,10 @@ stringData:
       group_interval: {{ $alertmanager.groupInterval }}
       repeat_interval: {{ $alertmanager.repeatInterval }}
       routes:
-        # Nothing goes on until someone acts: one mail per release, marked as of the highest importance.
         - matchers: ['severity="{{ include "ledger-lab.urgentSeverity" . }}"']
           receiver: {{ $urgent }}
           group_by: [alertname, name]
-        # Flux reports every step of every release (infra/flux/notifications.sh); only the ends of a deploy are mailed.
+        # Flux reports every step (infra/flux/notifications.sh); only the ends of a deploy are mailed.
         - matchers: ['kind="HelmRelease"']
           receiver: unmailed
           routes:
@@ -67,11 +66,10 @@ stringData:
             headers:
               Subject: '{{ "{{" }} template "{{ $receiver.subject }}" . {{ "}}" }}'
               {{- if $receiver.urgent }}
-              # Both: mail programs differ in which of the two they show as the highest importance.
+              # Mail programs differ in which they show.
               Importance: high
               X-Priority: "1"
               {{- end }}
-            # Plain text only; the default is an HTML page.
             html: ""
             text: '{{ "{{" }} template "{{ $receiver.text }}" . {{ "}}" }}'
         {{- end }}
@@ -102,7 +100,7 @@ spec:
     metadata:
       labels: {{- include "ledger-lab.labels" (dict "name" "alertmanager") | nindent 8 }}
       annotations:
-        # Alertmanager reads its config at start; a changed config has to restart the pod.
+        # Alertmanager reads its config at start only.
         checksum/config: {{ print (toJson $alertmanager) (toJson .Values.keys) $templates | sha256sum }}
     spec:
       automountServiceAccountToken: false
@@ -117,7 +115,6 @@ spec:
             - --config.file=/etc/alertmanager/alertmanager.yml
             - --storage.path=/alertmanager
             - --web.listen-address=:{{ $alertmanager.port }}
-            # One pod: no peers to look for.
             - --cluster.listen-address=
           ports:
             - containerPort: {{ $alertmanager.port }}
@@ -135,7 +132,6 @@ spec:
       volumes:
         - name: config
           secret: {secretName: alertmanager}
-        # What was mailed already is forgotten with the pod: an alert that still holds is mailed again.
         - name: data
           emptyDir: {}
 {{- end }}

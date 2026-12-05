@@ -14,7 +14,6 @@ public record SubmissionResult(
     int attempts,
     SubmissionOutcome outcome,
     Duration latency,
-    // Attempts the gateway refused as busy: it did not take the transfer.
     int refusals
 ) {
 }

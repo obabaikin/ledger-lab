@@ -2,32 +2,16 @@
 
 Status: accepted · Date: 2026-10-07 · Updated: 2026-11-05
 
-## Context
+**Context.** Kafka redelivers after a crash or rebalance; Spring Kafka's default handler retries a
+failing record ten times, then skips it.
 
-Kafka delivers at-least-once. After a consumer crash or rebalance, records between the
-last committed offset and the crash are delivered again. The default Spring Kafka error
-handler retries a failing record ten times and then skips it.
+**Decision.** The ledger service, not the listener, owns the guard `(run_id, transfer_id)`: after
+the batch locks its senders, logged transfers are looked up and rows go in with `ON CONFLICT DO
+NOTHING`, so a race after a rebalance is safe too. Each poll is one transaction, offsets committed
+after it (ADR 0019). Errors retry forever with a short back-off (a stalled ledger is acceptable, a
+dropped transfer is not); only unparseable messages are logged and skipped.
 
-## Decision
-
-- The primary key `(run_id, transfer_id)` on the transfer log is the idempotency guard.
-  Transfers already in the log are looked up after the batch has locked its senders, and the
-  rows are written with `INSERT ... ON CONFLICT DO NOTHING`; a transfer found or not inserted
-  is "already processed", also when two consumers race on the same transfer after a
-  rebalance. The ledger service owns this contract, not the Kafka listener.
-- Each poll is one database transaction (ADR 0019). Offsets are committed only after the
-  batch has been processed, so a crash can cause redelivery but never loss.
-- Processing errors are retried indefinitely with a short back-off. A ledger that stalls
-  is acceptable; a ledger that silently drops a transfer is not. Only unparseable messages
-  are logged and skipped, one by one, because retrying cannot fix them.
-
-## Consequences
-
-- Duplicate deliveries are visible as a metric (`ledger.transfers{outcome="duplicate"}`),
-  which the chaos test uses as evidence that redelivery actually happened.
-- A persistent failure (database down) blocks the partition until it is fixed. This is
-  intentional and surfaces in consumer lag.
-- No dead-letter topic yet; a poison message would need a producer-side fix.
-- Because constraint violations are retried forever, the ledger must reject in code
-  everything the database would refuse (for example a non-positive amount). A domain
-  check that is missing here is not a 400, it is a stalled partition.
+**Consequences.** Duplicates show as `ledger.transfers{outcome="duplicate"}`, the chaos test's
+evidence of redelivery. A persistent failure blocks the partition, visible as lag; no dead-letter
+topic. The ledger must reject in code all the database would refuse (e.g. a non-positive amount):
+a missing check is a stalled partition, not a 400.

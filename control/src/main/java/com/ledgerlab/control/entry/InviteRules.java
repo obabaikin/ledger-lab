@@ -9,13 +9,11 @@ import org.jspecify.annotations.Nullable;
 public final class InviteRules {
 
     private static final int MAX_EMAIL_LENGTH = 254;
-    /** One `@` with something on each side, and no whitespace, comma or control character anywhere. */
     private static final Pattern EMAIL_SHAPE = Pattern.compile("(?U)[^@\\s,\\p{Cntrl}]+@[^@\\s,\\p{Cntrl}]+");
 
     private InviteRules() {
     }
 
-    /** A link while the window holds fewer than the limit, then one notice of when a link is possible again, then nothing. */
     public static @Nullable NextMail nextMail(AddressMails mails, int linksPerAddress, Duration window) {
         if (mails.links() < linksPerAddress) {
             return new NextMail(MailKind.LINK, null);

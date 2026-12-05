@@ -14,7 +14,6 @@ public class PoolRepository {
         this.jdbc = jdbc;
     }
 
-    /** Held until the transaction ends: of all instances, one moves the pool at a time. */
     public boolean tryLock() {
         return jdbc.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
             .param("name", POOL_LOCK)

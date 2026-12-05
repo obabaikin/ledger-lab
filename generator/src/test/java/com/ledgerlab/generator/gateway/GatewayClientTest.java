@@ -46,7 +46,6 @@ class GatewayClientTest {
         return registry.counter(GatewayClient.UNREADABLE_METRIC).count();
     }
 
-    /** The kinds of the sends of one submission, in the order they ended. */
     private static SendRecorder into(List<ResponseKind> kinds) {
         return (attempt, startedNanos, endedNanos, kind, finalStatus) -> kinds.add(kind);
     }

@@ -20,7 +20,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Open to every visitor: no session is asked for. */
 @RestController
 @RequestMapping(BankController.BANK_PATH)
 public class BankController {

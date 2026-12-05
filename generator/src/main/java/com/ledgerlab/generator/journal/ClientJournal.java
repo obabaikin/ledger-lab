@@ -8,11 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 public interface ClientJournal {
 
-    /**
-     * Returns once the intent is stored for good; only then may the request leave.
-     *
-     * @throws JournalUnavailableException the intent was not stored: the transfer must not be sent
-     */
+    /** Returns once the intent is stored for good; only then may the request leave. */
     void intent(Instant sentAt, PlannedTransfer transfer) throws InterruptedException;
 
     /** Does not wait: an outcome that is lost leaves the intent unknown, and the bank is asked about it later. */
@@ -25,6 +21,5 @@ public interface ClientJournal {
         @Nullable Instant acceptedAt
     );
 
-    /** A transfer the gateway refused as busy at least once; does not wait, like an outcome. */
     void refusedAsBusy();
 }

@@ -15,10 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/**
- * The check of a period on the production's number of accounts, with statistics gathered before either snapshot it
- * compares: as on a server where autoanalyze has not yet reached them.
- */
+/** Statistics gathered before either snapshot, as before autoanalyze reaches them. */
 class PeriodCheckAtScaleTest extends IntegrationTest {
 
     private static final int ACCOUNTS = 100_000;

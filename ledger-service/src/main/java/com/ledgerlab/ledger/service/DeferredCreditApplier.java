@@ -15,10 +15,8 @@ public class DeferredCreditApplier {
         this.props = props;
     }
 
-    /**
-     * A thread of its own, apart from the result publisher's too: a batch of credits takes the receivers' locks and would
-     * hold up the results, as the pool and partition maintenance on the shared thread would hold up the credits.
-     */
+    // Own thread, apart from the result publisher's too: a batch of credits takes the receivers' locks and would hold
+    // up the results.
     @Scheduled(fixedDelayString = "${ledger.deferred-credits.apply-interval}", scheduler = SchedulingConfig.CREDIT_APPLIER_SCHEDULER)
     public void applyPending() {
         int applied;

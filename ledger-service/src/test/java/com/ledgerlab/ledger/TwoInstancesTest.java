@@ -35,10 +35,7 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * Two ledger instances on one database and one broker, as while a deploy replaces one pod: this test's context is the
- * first, a second application started beside it on the same containers is the other.
- */
+/** Two instances on one database and broker, as during a deploy: this context and a second application beside it. */
 class TwoInstancesTest extends IntegrationTest {
 
     private static final int PARTITIONS = 4;

@@ -20,7 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.stereotype.Service;
 
-/** Prometheus is asked once for all visitors: the answer is kept for a few seconds. */
 @Service
 public class SeriesService {
 

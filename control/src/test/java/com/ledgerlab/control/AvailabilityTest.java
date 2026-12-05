@@ -31,7 +31,6 @@ class AvailabilityTest extends IntegrationTest {
 
     private static final long TRANSFERS = 10_000;
     private static final int GUARANTEED_TPS = 1300;
-    /** As the chart names the ledger's first pod, in a crash's list and in monitoring alike. */
     private static final String LEDGER = "ledger-0";
     private static final String GATEWAY = "gateway-7d9f-abcde";
 
@@ -67,7 +66,6 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    /** Half the requests failed; and half the transfers over 3 s, a quarter over 5 s. */
     private void halfFailedForBoth(Instant minute) {
         postedMinute(minute, REQUESTS / 2, TRANSFERS, TRANSFERS / 2, TRANSFERS * 3 / 4);
     }
@@ -627,7 +625,6 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    /** An hour whose requests were all judged. */
     private void hour(Instant within, long judged, long failed) {
         jdbc.sql(
             """
@@ -641,7 +638,6 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    /** As the version before added it up: minutes, not requests. */
     private void hourWithoutRequestCounts(Instant within, long total, long busy) {
         jdbc.sql(
             """

@@ -17,11 +17,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * One batch per transaction: claim with SKIP LOCKED, send, mark published. Several gateway
- * replicas can run this concurrently without publishing the same row twice; a crash between
- * send and mark re-sends the batch, which the ledger's idempotency absorbs.
- */
+// Claim with SKIP LOCKED, send, mark published: a crash between send and mark re-sends the batch, which the
+// ledger's idempotency absorbs.
 @Component
 public class OutboxBatchPublisher {
 

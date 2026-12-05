@@ -1,6 +1,5 @@
 package com.ledgerlab.gateway.api;
 
-/** Error codes of the gateway's API. */
 public final class GatewayErrors {
     public static final String UNKNOWN_PERIOD = "unknown-period";
     public static final String PERIOD_NOT_CLOSED = "period-not-closed";

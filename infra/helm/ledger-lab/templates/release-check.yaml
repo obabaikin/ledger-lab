@@ -1,7 +1,9 @@
 {{- /*
-The check after a service's upgrade: Flux runs the release's tests once the new pods are ready, and a failed one rolls
-this service back and holds the releases after it. The Job only asks Prometheus (files/release_check.py); the script
-comes with the hook, so a release without the check holds nothing of it.
+The check after an upgrade of a service or of the platform: Flux runs the release's tests once the new pods are ready,
+and a failed one rolls this release back and holds the releases after it. The Job only asks Prometheus
+(files/release_check.py); the script comes with the hook, so a release without the check holds nothing of it.
+Helm renders the hooks with the release at the start of the upgrade and helm test runs them as stored, so `now` here is
+the upgrade's start, from which a service's window begins.
 */}}
 {{- if .Values.releaseCheck.enabled }}
 {{- $root := . }}
@@ -10,9 +12,15 @@ comes with the hook, so a release without the check holds nothing of it.
 {{- fail "files/release_check.py is empty or missing: the release check would not run" }}
 {{- end }}
 {{- $settle := include "ledger-lab.whole" (list "releaseCheck.settleSeconds" .Values.releaseCheck.settleSeconds true) }}
+{{- $catchUp := include "ledger-lab.whole" (list "releaseCheck.platformCatchUpSeconds" .Values.releaseCheck.platformCatchUpSeconds true) }}
+{{- if ge (int64 $catchUp) (int64 $settle) }}
+{{- fail "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" }}
+{{- end }}
 {{- $aftermath := include "ledger-lab.whole" (list "chaosAftermathSeconds" .Values.chaosAftermathSeconds true) }}
-{{- range $name, $service := .Values.services }}
+{{- $upgradeStarted := now | unixEpoch }}
+{{- range $name := prepend (keys .Values.services | sortAlpha) "platform" }}
 {{- if include "ledger-lab.renders" (list $root $name) }}
+{{- $platform := eq $name "platform" }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -33,7 +41,7 @@ metadata:
   labels: {{- include "ledger-lab.labels" (dict "name" "release-check") | nindent 4 }}
   annotations:
     helm.sh/hook: test
-    # Kept after it ends, until the next check of this service: its line is the reason of a rollback.
+    # Kept after it ends, until the next check of this release: its line is the reason of a rollback.
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   # A second try would judge a later window than the upgrade's.
@@ -53,7 +61,14 @@ spec:
           env:
             - {name: SERVICE, value: {{ $name | quote }}}
             - {name: PROMETHEUS_URL, value: {{ include "ledger-lab.prometheusUrl" $root | quote }}}
-            - {name: ROLLOUT_SECONDS, value: {{ include "ledger-lab.whole" (list (printf "services.%s.rolloutSeconds" $name) $service.rolloutSeconds false) | quote }}}
+            - {name: UPGRADE_STARTED_AT, value: {{ $upgradeStarted | quote }}}
+            {{- if $platform }}
+            - {name: JUDGED_SINCE, value: ready}
+            - {name: CATCH_UP_SECONDS, value: {{ $catchUp | quote }}}
+            {{- else }}
+            - {name: JUDGED_SINCE, value: upgrade}
+            - {name: ROLLOUT_SECONDS, value: {{ include "ledger-lab.whole" (list (printf "services.%s.rolloutSeconds" $name) (index $root.Values.services $name).rolloutSeconds false) | quote }}}
+            {{- end }}
             - {name: SETTLE_SECONDS, value: {{ $settle | quote }}}
             - {name: CHAOS_AFTERMATH_SECONDS, value: {{ $aftermath | quote }}}
           # A failed check's line is also the pod's termination message, read without its log.

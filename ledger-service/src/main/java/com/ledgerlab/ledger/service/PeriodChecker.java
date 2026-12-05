@@ -39,11 +39,7 @@ public class PeriodChecker {
         this.duration = Timer.builder(DURATION_METRIC).description("Time the check of a period took, from its start until it was kept").register(registry);
     }
 
-    /**
-     * Meant for a period whose transfers are all booked: one booked after this is missing from the snapshot and shows as
-     * a mismatch of the next period. REPEATABLE_READ gives every query one snapshot of a bank that keeps booking.
-     * Returns false when the check is already there or another instance is making it.
-     */
+    /** REPEATABLE_READ: every query reads one snapshot of a bank that keeps booking. */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public boolean check(Period period) {
         if (!periods.tryLockCheck(period.start()) || periods.findCheck(period.start()).isPresent()) {

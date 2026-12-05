@@ -28,11 +28,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Cash pooling (ADR 0023): the money the clients' payments pile up on a few accounts goes back to where it came from,
- * through the bank's own account. Its postings are double entries like any other but are not transfers of a client:
- * no result event, no place in a statement.
- */
+/** Its postings are double entries but no client's transfers: no result event, no place in a statement (ADR 0023). */
 @Service
 public class PoolService {
 
@@ -72,11 +68,8 @@ public class PoolService {
             .register(registry);
     }
 
-    /**
-     * Does what has come due by {@code now}: the next accounts of the round, and the hot accounts' surplus once per
-     * interval. What is due is read from the database, so several instances together keep one pace, not one each.
-     * Returns the number of accounts looked at; 0 also when another instance is at it.
-     */
+    // What is due is read from the database, so several instances keep one pace together. Returns the accounts looked
+    // at; 0 also when another instance is at it.
     @Transactional
     public int advance(Instant now) {
         if (!pool.tryLock()) {
@@ -118,10 +111,8 @@ public class PoolService {
 
     private enum Levelling { TO_OPENING_BALANCE, SURPLUS_ONLY }
 
-    /**
-     * Every account of both lists and the pool's own are locked by one statement, in the one order every caller locks
-     * in: a second lock later in the transaction would take lower numbers after higher ones and deadlock with a batch.
-     */
+    // One statement locks them all, in the one order: a second lock later would take lower numbers after higher ones
+    // and deadlock with a batch.
     private void level(List<Integer> round, List<Integer> hot, Instant now) {
         var numbers = new LinkedHashSet<Integer>();
         numbers.add(Account.POOL_ACCOUNT_NO);
