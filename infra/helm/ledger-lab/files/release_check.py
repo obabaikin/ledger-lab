@@ -214,7 +214,8 @@ def replacement(fetch, prometheus_url, service, judged):
 def after_replacement_window(fetch, prometheus_url, service, judged):
     """The seconds after the replacement and the catch-up, inside the upgrade's window, and their words."""
     state, gone_at = replacement(fetch, prometheus_url, service, judged)
-    start = gone_at if state == REPLACED else judged.ready
+    # A StatefulSet stops its old pod before the new one starts: transfers wait for the new pod until it is ready.
+    start = max(gone_at, judged.ready) if state == REPLACED else judged.ready
     window = max(1, min(judged.window, math.ceil(judged.at - start - judged.catch_up)))
     if state == NO_OLD_POD:
         return window, f"in the last {window} s, from {judged.catch_up} s after it was ready: no old pod"

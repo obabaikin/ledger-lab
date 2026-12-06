@@ -346,8 +346,9 @@ class UpgradeWindowTest(unittest.TestCase):
 
     def test_a_fraction_of_a_second_since_the_start_is_judged_as_a_whole_one(self):
         prometheus = Prometheus()
+        times = iter((NOW - SETTLE + 0.4, NOW + 0.4))
         line, _ = release_check.check(env(UPGRADE_STARTED_AT=str(int(NOW) - 100)), fetch=prometheus,
-                                      sleep=lambda _: None, clock=lambda: NOW + 0.4)
+                                      sleep=lambda _: None, clock=lambda: next(times))
         self.assertEqual(line, service_line("kept", window=101, after_words=f"in the last {AFTER + 1} s after the"
                                                                             f" replacement"))
 
@@ -399,6 +400,13 @@ class AfterReplacementTest(unittest.TestCase):
                 prometheus = Prometheus(pods=pods)
                 line, code, _ = run(prometheus)
                 self.assertEqual((line, code), (service_line("kept", after_words=after_words), 0))
+
+    def test_an_old_pod_gone_before_the_new_one_was_ready_starts_the_window_from_the_catch_up_after_ready(self):
+        prometheus = Prometheus(pods=(("old", NOW - SETTLE - 20, False), NEW_POD), slow_at=(NOW - SETTLE + CATCH_UP - 5,))
+        line, code, _ = run(prometheus)
+        self.assertEqual((line, code), (service_line(
+            "kept", after_words=f"in the last {SETTLE - CATCH_UP} s after the replacement",
+            measured=f"; >3s 1 of {ACCEPTED + 1} (0.20%)"), 0))
 
     def test_a_replacement_not_over_by_the_check_is_not_checked_and_fails(self):
         for started in (int(NOW) - WINDOW, int(NOW) - WINDOW - 40):
