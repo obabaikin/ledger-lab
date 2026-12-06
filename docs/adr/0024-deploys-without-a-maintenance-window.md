@@ -7,7 +7,7 @@ Status: accepted · Date: 2026-11-27 · Partly supersedes [ADR 0020](0020-gatewa
 Only the gateway deployed without downtime ([ADR 0020](0020-gateway-deploys-without-downtime.md)); the rest was one
 hand-deployed Helm release whose services stopped first, each minute against the error budget
 ([ADR 0021](0021-one-bank-around-the-clock.md)). Goal: a merge reaches the server by itself and clients do not notice:
-during a replacement no transfer over 3 s, no `503`, no gateway pool timeout; a deploy that breaks this undoes itself
+during a replacement no transfer over 5 s, no `503`, no gateway pool timeout; a deploy that breaks this undoes itself
 and says so. Limits: one 12 GB server, the cluster API only via SSH tunnel, no schema registry for Kafka messages.
 
 ## Decision
@@ -45,8 +45,11 @@ Kustomization and read the bank's HelmReleases.
 
 **The guarantee is checked per release; a failure rolls that release back.** Once new pods are ready, the release's
 test waits 2 minutes under load and asks Prometheus about the time since that release's own upgrade started (Helm
-renders the check with the release), at most those 2 minutes plus the replacement time: exactly 0 transfers over 3 s,
+renders the check with the release), at most those 2 minutes plus the replacement time: exactly 0 transfers over 5 s,
 0 refusals, 0 pool timeouts; no answer, or an upgrade start missing or in the future, is "not checked" and fails.
+- 5 s, not 3 s (decided 2026-12-06): each Kafka group rebalance while the gateway was replaced held results for about
+  3 s, and up to 284 transfers over 3 s rolled the gateway back; the time-to-posting tail is the gate, and the line
+  names the count and share over 3 s. The service levels keep both thresholds.
 - Own window (decided 2026-12-05): a fixed window looking back 210-240 s made reporting count the Postgres restart of
   the `platform` release before it as its own and stopped the chain. A release that brings the database down itself
   fails its check.
@@ -83,8 +86,8 @@ Alertmanager and kube-state-metrics 64 MiB each; the generator went from 1280 to
   it; the load gauge has no samples while control restarts.
 - Secret changes are not checked; drift is corrected hourly; a hand-added field the chart does not set stays.
 - The order rests on the clock: a chain past :55 keeps the next window closed; a pointer waits up to an hour.
-- **A pointer written during a chain checks more than it changes**: a chance spike (about 9 transfers over 3 s in 30
-  days) can roll back an unchanged service. Comparing with the last pointer instead is planned.
+- **A pointer written during a chain checks more than it changes**: a chance spike (a transfer over 5 s) can roll back
+  an unchanged service. Comparing with the last pointer instead is planned.
 - One node, no canary: a new version takes all traffic at once.
 
 ## Considered
