@@ -12,5 +12,5 @@ accounts:
 load:
   baseTps: 300
 releaseCheck:
-  settleSeconds: 30
+  settleSeconds: 75
   catchUpSeconds: 15

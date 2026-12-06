@@ -164,6 +164,20 @@ for part in platform gateway; do
     "releaseCheck.catchUpSeconds must be below releaseCheck.settleSeconds" \
     --set component=$part --set releaseCheck.enabled=true --set releaseCheck.catchUpSeconds=120
 done
+refuses "a settle time not above the longest grace of the checked services, the catch-up and the scrape interval" \
+  "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds" \
+  --set component=gateway --set releaseCheck.enabled=true --set services.gateway.terminationGraceSeconds=40 \
+  --set releaseCheck.catchUpSeconds=30 --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=75
+renders "a settle time one second above the longest grace, the catch-up and the scrape interval" \
+  --set component=gateway --set releaseCheck.enabled=true --set services.gateway.terminationGraceSeconds=40 \
+  --set releaseCheck.catchUpSeconds=30 --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=76
+refuses "a settle time not above the Kubernetes default grace of a service that names none" \
+  "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds" \
+  --set component=ledger --set releaseCheck.enabled=true --set releaseCheck.catchUpSeconds=30 \
+  --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=65
+refuses "a scrape interval not in whole seconds" "exporters.scrapeInterval must be whole seconds" \
+  --set component=gateway --set releaseCheck.enabled=true --set exporters.scrapeInterval=1m
+renders "the end-to-end values with the release check" -f "$original/../../e2e/values.yaml" --set releaseCheck.enabled=true
 check "a service is judged from the start of its own upgrade" "$(check_env JUDGED_SINCE)" \
   '- {name: JUDGED_SINCE, value: upgrade}'
 upgrade_from=$(date +%s)
@@ -176,8 +190,8 @@ check "the checks of the six components are the whole chart's" "$(union --set re
 check "the check looks back over its service's rollout" \
   "$(check_env ROLLOUT_SECONDS --set services.gateway.rolloutSeconds=75 --set services.ledger.rolloutSeconds=200)" \
   '- {name: ROLLOUT_SECONDS, value: "75"}'
-check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=45)" \
-  '- {name: SETTLE_SECONDS, value: "45"}'
+check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=90)" \
+  '- {name: SETTLE_SECONDS, value: "90"}'
 check "the check's chaos aftermath is chaosAftermathSeconds" \
   "$(check_env CHAOS_AFTERMATH_SECONDS --set chaosAftermathSeconds=45)" \
   '- {name: CHAOS_AFTERMATH_SECONDS, value: "45"}'

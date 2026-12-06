@@ -16,6 +16,23 @@ the upgrade's start, from which a service's refusals are counted.
 {{- if ge (int64 $catchUp) (int64 $settle) }}
 {{- fail "releaseCheck.catchUpSeconds must be below releaseCheck.settleSeconds" }}
 {{- end }}
+{{- $kubernetesDefaultGrace := 30 }}
+{{- $longestGrace := 0 }}
+{{- range $name, $service := .Values.services }}
+{{- if include "ledger-lab.renders" (list $root $name) }}
+{{- $grace := int64 ($service.terminationGraceSeconds | default $kubernetesDefaultGrace) }}
+{{- if gt $grace (int64 $longestGrace) }}{{ $longestGrace = $grace }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $scrape := toString .Values.exporters.scrapeInterval }}
+{{- if not (regexMatch "^[0-9]+s$" $scrape) }}
+{{- fail (printf "exporters.scrapeInterval must be whole seconds, like 5s, not %s" $scrape) }}
+{{- end }}
+{{- $replaced := add $longestGrace $catchUp (trimSuffix "s" $scrape) }}
+{{- /* An old pod may stop for its whole grace after the new one is ready, and is seen gone one scrape later. */}}
+{{- if le (int64 $settle) (int64 $replaced) }}
+{{- fail (printf "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds of the checked services + releaseCheck.catchUpSeconds + exporters.scrapeInterval (%d), not %s: no transfer would be judged after the replacement" (int64 $replaced) $settle) }}
+{{- end }}
 {{- $aftermath := include "ledger-lab.whole" (list "chaosAftermathSeconds" .Values.chaosAftermathSeconds true) }}
 {{- $upgradeStarted := now | unixEpoch }}
 {{- range $name := prepend (keys .Values.services | sortAlpha) "platform" }}
