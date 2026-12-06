@@ -177,7 +177,7 @@ class IdempotencyWindowTest extends IntegrationTest {
                 .query(String.class)
                 .list());
 
-            assertThat(plan).contains("Index Scan using transfer_keys_accepted_idx").doesNotContain("Seq Scan");
+            assertThat(plan).contains("Index Scan using transfer_keys_accepted_idx", "Index Cond: (accepted_at <").doesNotContain("Seq Scan");
         } finally {
             jdbcTemplate.execute("ALTER TABLE transfer_keys RESET (autovacuum_enabled)");
             jdbcTemplate.update("DELETE FROM transfer_keys");
