@@ -232,14 +232,16 @@ public class TransferRepository {
             Sql.nullableInstant(rs, "resulted_at"))).list();
     }
 
+    // Without ORDER BY the planner takes a full scan as soon as stale statistics count most keys as old.
+    public static final String DELETE_KEYS_BEFORE = """
+        DELETE FROM transfer_keys
+        WHERE ctid = ANY(ARRAY(SELECT ctid FROM transfer_keys WHERE accepted_at < :keysSince ORDER BY accepted_at LIMIT :limit))
+          AND accepted_at < :keysSince
+        """;
+
     /** The time is checked again on the row: a key a submission has just taken anew is not the one selected. */
     public int deleteKeysBefore(Instant keysSince, int limit) {
-        return jdbc.sql(
-            """
-            DELETE FROM transfer_keys
-            WHERE transfer_id IN (SELECT transfer_id FROM transfer_keys WHERE accepted_at < :keysSince LIMIT :limit)
-              AND accepted_at < :keysSince
-            """)
+        return jdbc.sql(DELETE_KEYS_BEFORE)
             .param("keysSince", Sql.timestamptz(keysSince))
             .param("limit", limit)
             .update();
