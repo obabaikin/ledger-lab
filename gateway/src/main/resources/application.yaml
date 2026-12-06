@@ -25,6 +25,8 @@ spring:
       properties:
         # A pod joining or leaving moves only the partitions it takes or gives up; otherwise every rebalance stops all of them.
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+        # A cooperative rebalance takes two heartbeats: at 3 s the moving partitions paused 3 s.
+        heartbeat.interval.ms: 1000
     producer:
       acks: all
     listener:

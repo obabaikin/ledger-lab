@@ -35,6 +35,7 @@ class CooperativeRebalanceTest extends IntegrationTest {
     private static final int PARTITIONS = 6;
     private static final Duration POLL = Duration.ofMillis(100);
     private static final Duration REBALANCE_LIMIT = Duration.ofSeconds(60);
+    private static final Duration MOVE_PAUSE_LIMIT = Duration.ofSeconds(2);
 
     @Autowired ConsumerFactory<String, String> consumerFactory;
     @Autowired KafkaAdmin kafkaAdmin;
@@ -42,24 +43,53 @@ class CooperativeRebalanceTest extends IntegrationTest {
     @Test
     @DisplayName("a consumer keeps receiving records of the partitions it keeps while a second consumer joins the group")
     void a_consumer_keeps_receiving_records_of_the_partitions_it_keeps_while_a_second_consumer_joins_the_group() throws Exception {
+        var join = secondConsumerJoins();
+
+        assertThat(join.kept()).isNotEmpty();
+        assertThat(join.revocations()).allSatisfy(revoked -> assertThat(revoked).doesNotContainAnyElementsOf(join.kept()));
+        assertThat(join.revocations().stream().flatMap(Set::stream).collect(Collectors.toSet())).isEqualTo(join.taken());
+        assertThat(join.receivedSinceJoin()).containsAll(join.kept());
+    }
+
+    @Test
+    @DisplayName("the partitions that move to a joining consumer pause under 2 s from their revocation to their assignment")
+    void the_partitions_that_move_to_a_joining_consumer_pause_under_2_s_from_their_revocation_to_their_assignment() throws Exception {
+        var join = secondConsumerJoins();
+
+        assertThat(Duration.between(join.firstRevokedAt(), join.takenAt())).isLessThan(MOVE_PAUSE_LIMIT);
+    }
+
+    private record Join(
+        Set<TopicPartition> kept,
+        Set<TopicPartition> taken,
+        List<Set<TopicPartition>> revocations,
+        Set<TopicPartition> receivedSinceJoin,
+        Instant firstRevokedAt,
+        Instant takenAt) {
+    }
+
+    private Join secondConsumerJoins() throws Exception {
         var topic = "rebalance-" + UUID.randomUUID();
         var group = "rebalance-" + UUID.randomUUID();
         kafkaAdmin.createOrModifyTopics(new NewTopic(topic, PARTITIONS, (short) 1));
         var all = IntStream.range(0, PARTITIONS).mapToObj(p -> new TopicPartition(topic, p)).collect(Collectors.toSet());
         var revocations = new ArrayList<Set<TopicPartition>>();
+        var firstRevokedAt = new AtomicReference<Instant>();
 
         ExecutorService second = Executors.newSingleThreadExecutor();
         var stopSecond = new AtomicBoolean();
         var secondAssignment = new AtomicReference<Set<TopicPartition>>(Set.of());
+        var takenAt = new AtomicReference<Instant>();
         Future<?> secondRun = null;
         try (var first = consumerFactory.createConsumer(group, "first", null)) {
-            first.subscribe(List.of(topic), recordingRevocations(revocations));
+            first.subscribe(List.of(topic), recording(revocations, firstRevokedAt, new AtomicReference<>()));
             pollUntil(first, () -> first.assignment().equals(all));
             revocations.clear();
+            firstRevokedAt.set(null);
 
             secondRun = second.submit(() -> {
                 try (var consumer = consumerFactory.createConsumer(group, "second", null)) {
-                    consumer.subscribe(List.of(topic));
+                    consumer.subscribe(List.of(topic), recording(new ArrayList<>(), new AtomicReference<>(), takenAt));
                     while (!stopSecond.get()) {
                         consumer.poll(POLL);
                         secondAssignment.set(Set.copyOf(consumer.assignment()));
@@ -74,11 +104,9 @@ class CooperativeRebalanceTest extends IntegrationTest {
                     && receivedSinceJoin.containsAll(first.assignment());
             });
 
-            var kept = new HashSet<>(first.assignment());
-            assertThat(kept).isNotEmpty();
-            assertThat(revocations).allSatisfy(revoked -> assertThat(revoked).doesNotContainAnyElementsOf(kept));
-            assertThat(revocations.stream().flatMap(Set::stream).collect(Collectors.toSet())).isEqualTo(secondAssignment.get());
-            assertThat(receivedSinceJoin).containsAll(kept);
+            return new Join(
+                Set.copyOf(first.assignment()), secondAssignment.get(), List.copyOf(revocations),
+                Set.copyOf(receivedSinceJoin), firstRevokedAt.get(), takenAt.get());
         } finally {
             stopSecond.set(true);
             second.shutdown();
@@ -88,17 +116,22 @@ class CooperativeRebalanceTest extends IntegrationTest {
         }
     }
 
-    private static ConsumerRebalanceListener recordingRevocations(List<Set<TopicPartition>> revocations) {
+    private static ConsumerRebalanceListener recording(
+        List<Set<TopicPartition>> revocations, AtomicReference<Instant> revokedAt, AtomicReference<Instant> assignedAt) {
         return new ConsumerRebalanceListener() {
             @Override
             public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
                 if (!partitions.isEmpty()) {
                     revocations.add(Set.copyOf(partitions));
+                    revokedAt.compareAndSet(null, Instant.now());
                 }
             }
 
             @Override
             public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
+                if (!partitions.isEmpty()) {
+                    assignedAt.compareAndSet(null, Instant.now());
+                }
             }
         };
     }

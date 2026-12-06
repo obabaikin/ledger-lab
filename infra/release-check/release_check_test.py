@@ -69,8 +69,10 @@ class Prometheus:
         self.sent = []
 
     def latencies(self, query):
-        """The histogram's buckets, term by term of a difference of them."""
+        """The histogram's buckets, term by term of a difference of them; empty when one of them is not scraped (None)."""
         first, *subtracted = (self.buckets[re.search(r'le="([^"]*)"', term).group(1)] for term in query.split(" - "))
+        if first is None or None in subtracted:
+            return EMPTY
         return vector(first - sum(subtracted))
 
     def counted(self, query):
@@ -427,6 +429,11 @@ class NotCheckedTest(unittest.TestCase):
                 prometheus = Prometheus()
                 prometheus.answers[fragment] = empty
                 self.assert_not_checked(prometheus)
+
+    def test_an_empty_answer_for_the_measured_bucket_alone_is_not_checked(self):
+        prometheus = Prometheus()
+        prometheus.buckets[release_check.MEASURED_BUCKET] = None
+        self.assert_not_checked(prometheus)
 
     def test_a_malformed_answer_is_not_checked(self):
         for answer in ({"status": "success"}, {"status": "success", "data": {"result": [{"value": []}]}},

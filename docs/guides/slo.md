@@ -98,7 +98,7 @@ The minutes left out:
     counted once however the scrapes fall.
 - A minute that is both in a maintenance window and outside the bounds counts as planned.
 - Deploys and the bank's own failures are judged. A deploy is also checked on its own, per service and against a
-  stricter rule: no transfer over 3 s, no `503` and no pool timeout while a service is replaced, or the service is
+  stricter rule: no transfer over 5 s, no `503` and no pool timeout while a service is replaced, or the service is
   rolled back ([ADR 0024](../adr/0024-deploys-without-a-maintenance-window.md)). That check leaves out the same crashes
   and loads, without the rule on restarts: a rollout restarts instances itself.
 

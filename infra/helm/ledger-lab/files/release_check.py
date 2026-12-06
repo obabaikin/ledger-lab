@@ -28,9 +28,12 @@ QUERY_PATH = "/api/v1/query"
 
 GATE_BUCKET = "5.0"
 MEASURED_BUCKET = "3.0"
-MEASURED_NAME = ">3s"
 ALL_BUCKET = "+Inf"
 ALL_TRANSFERS = 'sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + ALL_BUCKET + '"}}[{r}s]))'
+
+
+def over_name(bucket):
+    return f">{float(bucket):g}s"
 
 
 def over_query(bucket):
@@ -43,7 +46,7 @@ REFUSED_AS_STOPPING = 'sum(increase(generator_responses_total{{job="generator", 
 
 # Every series is registered at start, so an empty answer means not scraped, never zero.
 GUARANTEES = (
-    (">5s", over_query(GATE_BUCKET), 0),
+    (over_name(GATE_BUCKET), over_query(GATE_BUCKET), 0),
     ("503", REFUSED + " + " + REFUSED_AS_STOPPING, 0),
     ("pool timeouts", 'sum(increase(hikaricp_connections_timeout_total{{job="gateway"}}[{r}s]))', 0),
 )
@@ -65,7 +68,7 @@ def measured_words(fetch, prometheus_url, window, at):
     over = round(query_value(fetch, prometheus_url, over_query(MEASURED_BUCKET).format(r=window), at))
     total = round(query_value(fetch, prometheus_url, ALL_TRANSFERS.format(r=window), at))
     share = f" ({over / total:.2%})" if total else ""
-    return f"; {MEASURED_NAME} {over} of {total}{share}"
+    return f"; {over_name(MEASURED_BUCKET)} {over} of {total}{share}"
 
 
 def chaos_query(seconds):
