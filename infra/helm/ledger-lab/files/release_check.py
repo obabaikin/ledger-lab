@@ -60,7 +60,7 @@ SERVICE_PODS = 'kube_pod_labels{{job="kube-state-metrics", label_app_kubernetes_
 TERMINATING = ' and on (uid) kube_pod_deletion_timestamp{job="kube-state-metrics"}'
 REPLACED = "replaced"
 NO_OLD_POD = "no old pod"
-NOT_OVER = "not over"
+REPLACEMENT_NOT_OVER = "the replacement is not over: an old pod is still terminating"
 
 CHAOS_SERIES = 'control_chaos_events_total{job="control"}'
 # NaN while control cannot read its pulses.
@@ -160,12 +160,12 @@ def whole_seconds(env, name, default=None):
     return seconds
 
 
-Judged = namedtuple("Judged", "at window words ready catch_up limit")
+Judged = namedtuple("Judged", "at window words ready catch_up")
 
 
 def judged_window(env, upgrade_started, settle, sleep, clock):
     """Waits the settle time; returns the time of the queries, the window's seconds before it, its words on the line,
-    when the check started, the catch-up and, for a service, the latest start of its window after the replacement."""
+    when the check started and the catch-up."""
     since = env.get("JUDGED_SINCE")
     if since not in (SINCE_UPGRADE, SINCE_READY):
         raise NotChecked(f"JUDGED_SINCE is neither {SINCE_UPGRADE} nor {SINCE_READY}: {since}")
@@ -179,10 +179,10 @@ def judged_window(env, upgrade_started, settle, sleep, clock):
             raise NotChecked(f"UPGRADE_STARTED_AT {upgrade_started} is after the check's time {at:.0f}")
         # A rollout slower than its rolloutSeconds is judged over its last seconds, as long as a rollout may take.
         window = max(1, min(rollout + settle, math.ceil(at - upgrade_started)))
-        return Judged(at, window, f"in the last {window} s", ready, catch_up, upgrade_started + rollout + settle)
+        return Judged(at, window, f"in the last {window} s", ready, catch_up)
     # Transfers that waited out the restart record their latency or time out once it is back.
     window = max(1, math.ceil(at - ready - catch_up))
-    return Judged(at, window, f"in the last {window} s, from {catch_up} s after it was ready", ready, catch_up, None)
+    return Judged(at, window, f"in the last {window} s, from {catch_up} s after it was ready", ready, catch_up)
 
 
 def pod_uids(result, promql):
@@ -193,14 +193,14 @@ def pod_uids(result, promql):
 
 
 def replacement(fetch, prometheus_url, service, judged):
-    """(REPLACED and when the last old pod was last seen) or (NO_OLD_POD or NOT_OVER, None): an old pod is one seen in
-    the window that is gone by the check or still terminating at it."""
+    """(REPLACED and when the last old pod was last seen) or (NO_OLD_POD, None); NotChecked while an old pod is still
+    terminating at the check. An old pod is one seen in the window that is gone by the check."""
     pods = SERVICE_PODS.format(service=service)
     live = pod_uids(query_result(fetch, prometheus_url, pods, judged.at), pods)
     if not live:
         raise NotChecked(f"no pod of {service} in {pods}")
     if pod_uids(query_result(fetch, prometheus_url, pods + TERMINATING, judged.at), pods + TERMINATING):
-        return NOT_OVER, None
+        raise NotChecked(REPLACEMENT_NOT_OVER)
     seen = f"{pods}[{judged.window}s]"
     try:
         last_seen = {series["metric"]["uid"]: max(float(sample[0]) for sample in series["values"])
@@ -212,20 +212,10 @@ def replacement(fetch, prometheus_url, service, judged):
 
 
 def after_replacement_window(fetch, prometheus_url, service, judged):
-    """The seconds after the replacement and the catch-up, never starting later than the limit, and their words."""
+    """The seconds after the replacement and the catch-up, inside the upgrade's window, and their words."""
     state, gone_at = replacement(fetch, prometheus_url, service, judged)
-    if state == REPLACED:
-        start = gone_at + judged.catch_up
-    elif state == NO_OLD_POD:
-        start = judged.ready + judged.catch_up
-    else:
-        start = judged.limit
-    limited = start >= judged.limit
-    window = max(1, min(judged.window, math.ceil(judged.at - min(start, judged.limit))))
-    if state == NOT_OVER:
-        return window, f"in the last {window} s, from the rollout and settle limit: an old pod is still terminating"
-    if limited:
-        return window, f"in the last {window} s, from the rollout and settle limit"
+    start = gone_at if state == REPLACED else judged.ready
+    window = max(1, min(judged.window, math.ceil(judged.at - start - judged.catch_up)))
     if state == NO_OLD_POD:
         return window, f"in the last {window} s, from {judged.catch_up} s after it was ready: no old pod"
     return window, f"in the last {window} s after the replacement"

@@ -342,8 +342,7 @@ class UpgradeWindowTest(unittest.TestCase):
     def test_an_upgrade_that_started_longer_ago_than_a_rollout_and_the_settle_time_is_judged_over_those(self):
         prometheus = Prometheus(refused_at=(NOW - ROLLOUT - SETTLE - 1,))
         line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
-        self.assertEqual((line, code), (service_line(
-            "kept", after_words=f"in the last {WINDOW} s, from the rollout and settle limit"), 0))
+        self.assertEqual((line, code), (service_line("kept"), 0))
 
     def test_a_fraction_of_a_second_since_the_start_is_judged_as_a_whole_one(self):
         prometheus = Prometheus()
@@ -395,25 +394,31 @@ class AfterReplacementTest(unittest.TestCase):
         for pods, after_words in (
                 ((OLD_POD, NEW_POD), AFTER_WORDS),
                 ((("old-1", NOW - 110, False), ("old-2", NOW - 70, False), NEW_POD, ("new-2", None, False)),
-                 f"in the last {70 - CATCH_UP} s after the replacement"),
-                ((("old", None, True), NEW_POD),
-                 "in the last 1 s, from the rollout and settle limit: an old pod is still terminating")):
+                 f"in the last {70 - CATCH_UP} s after the replacement")):
             with self.subTest(pods=pods):
                 prometheus = Prometheus(pods=pods)
                 line, code, _ = run(prometheus)
                 self.assertEqual((line, code), (service_line("kept", after_words=after_words), 0))
 
-    def test_a_replacement_that_never_ends_is_judged_to_the_rollout_and_settle_limit(self):
-        line, code, _ = run(Prometheus(pods=(("old", None, True), NEW_POD)),
-                            UPGRADE_STARTED_AT=str(int(NOW) - WINDOW - 40))
-        self.assertEqual((line, code), (service_line(
-            "kept", after_words="in the last 40 s, from the rollout and settle limit: an old pod is still terminating"),
-            0))
+    def test_a_replacement_not_over_by_the_check_is_not_checked_and_fails(self):
+        for started in (int(NOW) - WINDOW, int(NOW) - WINDOW - 40):
+            with self.subTest(started=started):
+                prometheus = Prometheus(pods=(("old", None, True), NEW_POD), slow_at=(NOW - 1,))
+                line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(started))
+                self.assertEqual((line, code), ("gateway: not checked: the replacement is not over: an old pod is"
+                                                " still terminating", 1))
+                self.assertEqual(prometheus.guarantee_queries(), [])
 
-    def test_an_old_pod_gone_past_the_limit_is_judged_from_the_limit(self):
-        line, _, _ = run(Prometheus(pods=(("old", NOW - 30, False), NEW_POD)),
+    def test_an_old_pod_gone_within_the_catch_up_before_the_check_is_judged_over_one_second(self):
+        line, _, _ = run(Prometheus(pods=(("old", NOW - 10, False), NEW_POD)),
                          UPGRADE_STARTED_AT=str(int(NOW) - WINDOW - 40))
-        self.assertEqual(line, service_line("kept", after_words="in the last 40 s, from the rollout and settle limit"))
+        self.assertEqual(line, service_line("kept", after_words="in the last 1 s after the replacement"))
+
+    def test_the_window_after_the_replacement_does_not_reach_before_the_upgrade_started(self):
+        prometheus = Prometheus(pods=(NEW_POD,), slow_at=(NOW - 60,))
+        line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - 50), CATCH_UP_SECONDS="0")
+        self.assertEqual((line, code), (service_line(
+            "kept", window=50, after_words="in the last 50 s, from 0 s after it was ready: no old pod"), 0))
 
     def test_a_release_that_replaced_no_pod_is_judged_from_the_catch_up_after_it_was_ready(self):
         line, code, _ = run(Prometheus(pods=(NEW_POD,)))
@@ -615,7 +620,10 @@ class WindowTest(unittest.TestCase):
     def test_the_window_follows_the_rollout_length_not_a_fixed_one(self):
         prometheus = Prometheus()
         run(prometheus, ROLLOUT_SECONDS="300", SETTLE_SECONDS="60", UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
-        self.assertTrue(all("[360s]" in query for query in prometheus.guarantee_queries()), prometheus.sent)
+        whole = [query for query in prometheus.guarantee_queries()
+                 if f'le="{release_check.GATE_BUCKET}"' not in query]
+        self.assertEqual(len(whole), 4)
+        self.assertTrue(all("[360s]" in query for query in whole), prometheus.sent)
 
     def test_it_waits_the_settle_time_before_asking(self):
         _, _, slept = run(Prometheus())

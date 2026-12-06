@@ -82,7 +82,7 @@ subjects:
     name: $PROMETHEUS_ACCOUNT
     namespace: $NAMESPACE
 ---
-# kube-state-metrics asks for every kind it reads in every namespace, so for HelmReleases too.
+# kube-state-metrics asks for every kind it reads in every namespace, so for the pods and HelmReleases too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -91,6 +91,9 @@ metadata:
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
     verbs: ["list", "watch"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
