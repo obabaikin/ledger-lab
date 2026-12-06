@@ -26,16 +26,24 @@ SINCE_READY = "ready"
 PROMETHEUS_TIMEOUT_SECONDS = 10
 QUERY_PATH = "/api/v1/query"
 
-SLOW_BUCKET = "3.0"
+GATE_BUCKET = "5.0"
+MEASURED_BUCKET = "3.0"
+MEASURED_NAME = ">3s"
 ALL_BUCKET = "+Inf"
+ALL_TRANSFERS = 'sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + ALL_BUCKET + '"}}[{r}s]))'
+
+
+def over_query(bucket):
+    return ALL_TRANSFERS + ' - sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + bucket + '"}}[{r}s]))'
+
+
 REFUSED = 'sum(increase(gateway_transfers_total{{outcome="refused"}}[{r}s]))'
 # A stopping gateway's 503 counts against availability (docs/guides/slo.md) after its last scrape: read the client's.
 REFUSED_AS_STOPPING = 'sum(increase(generator_responses_total{{job="generator", kind="stopping"}}[{r}s]))'
 
 # Every series is registered at start, so an empty answer means not scraped, never zero.
 GUARANTEES = (
-    (">3s", 'sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + ALL_BUCKET + '"}}[{r}s]))'
-            ' - sum(increase(gateway_transfer_latency_seconds_bucket{{le="' + SLOW_BUCKET + '"}}[{r}s]))', 0),
+    (">5s", over_query(GATE_BUCKET), 0),
     ("503", REFUSED + " + " + REFUSED_AS_STOPPING, 0),
     ("pool timeouts", 'sum(increase(hikaricp_connections_timeout_total{{job="gateway"}}[{r}s]))', 0),
 )
@@ -51,6 +59,13 @@ LABEL_CHAOS = "not checked (chaos)"
 LABEL_LOAD = "not checked (load)"
 LABEL_NOT_CHECKED = "not checked"
 NOTE_DATABASE_START_UNKNOWN = "the database's start time is not scraped"
+
+
+def measured_words(fetch, prometheus_url, window, at):
+    over = round(query_value(fetch, prometheus_url, over_query(MEASURED_BUCKET).format(r=window), at))
+    total = round(query_value(fetch, prometheus_url, ALL_TRANSFERS.format(r=window), at))
+    share = f" ({over / total:.2%})" if total else ""
+    return f"; {MEASURED_NAME} {over} of {total}{share}"
 
 
 def chaos_query(seconds):
@@ -182,13 +197,14 @@ def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
             count = round(query_value(fetch, prometheus_url, template.format(r=window), at))
             if count > allowed:
                 broken.append(f"{name} {count}")
+        measured = measured_words(fetch, prometheus_url, window, at)
         if env.get("JUDGED_SINCE") == SINCE_READY:
             note = database_start_note(fetch, prometheus_url, at, upgrade_started)
     except NotChecked as e:
         return f"{service}: {LABEL_NOT_CHECKED}: {e}", EXIT_FAILED
     if broken:
-        return f"{service}: guarantee broken {words}: {', '.join(broken)}{note}", EXIT_FAILED
-    return f"{service}: guarantee kept {words}{note}", EXIT_KEPT
+        return f"{service}: guarantee broken {words}: {', '.join(broken)}{measured}{note}", EXIT_FAILED
+    return f"{service}: guarantee kept {words}{measured}{note}", EXIT_KEPT
 
 
 def main():

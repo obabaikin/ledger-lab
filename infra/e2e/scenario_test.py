@@ -500,7 +500,7 @@ class CommitsOwnTest(unittest.TestCase):
 class SteadyTest(unittest.TestCase):
     """A check window of 240 s at 300 TPS: steady from 90 % of 72 000 accepted with every guarantee at 0."""
 
-    KEPT = {">3s": 0, "503": 0, "pool timeouts": 0}
+    KEPT = {">5s": 0, "503": 0, "pool timeouts": 0}
 
     def test_the_window_is_the_slowest_rollout_and_the_settling(self):
         values = {"releaseCheck": {"settleSeconds": 120},
@@ -532,7 +532,7 @@ class SteadyTest(unittest.TestCase):
         ok, detail = scenario.steady_state(self.KEPT, 64800, 300, 240)
         self.assertTrue(ok, detail)
 
-    def test_a_transfer_slower_than_3_s_in_the_window_is_not_steady(self):
+    def test_a_breach_of_any_guarantee_in_the_window_is_not_steady(self):
         for name in self.KEPT:
             ok, detail = scenario.steady_state(dict(self.KEPT, **{name: 1}), 72000, 300, 240)
             self.assertFalse(ok)

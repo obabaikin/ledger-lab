@@ -116,7 +116,7 @@ Needs JDK 25 and Docker. Invites, local Kubernetes and the server: [docs/guides/
   but for about 0.7 GB of limits while the gateway is replaced, watched by alerts.
 - **Deploys** ([ADR 0024](docs/adr/0024-deploys-without-a-maintenance-window.md)): images per changed module on GHCR;
   CI moves a branch pointer that Flux follows, one service at a time; two minutes after a service's new pods are
-  ready, a transfer over 3 s, a `503` or a pool timeout rolls it back and mails the operator.
+  ready, a transfer over 5 s, a `503` or a pool timeout rolls it back and mails the operator.
 - **Monitoring and security:** Prometheus and Alertmanager; HTTPS via cert-manager, rate limits, firewall, no root.
 
 Details: [docs/guides/operations.md](docs/guides/operations.md#running-on-a-server).

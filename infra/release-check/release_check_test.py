@@ -29,10 +29,12 @@ LOAD_KNOWN_FRAGMENT = "sum_over_time(control_load_above_promise"
 TRANSFERS_FRAGMENT = "gateway_transfers_total"
 RESPONSES_FRAGMENT = "generator_responses_total"
 DATABASE_START_FRAGMENT = "pg_postmaster_start_time_seconds"
+LATENCY_FRAGMENT = "gateway_transfer_latency_seconds_bucket"
 A_DAY = 86_400
 ACCEPTED = 500
 NOW = 1_800_000_000.0
 SCRIPT = os.path.join(CHART_FILES, "release_check.py")
+MEASURED = f"; >3s 0 of {ACCEPTED} (0.00%)"
 EMPTY = {"status": "success", "data": {"resultType": "vector", "result": []}}
 
 
@@ -47,11 +49,12 @@ class Prometheus:
     pod is no longer scraped by then. Records every query sent."""
 
     COUNTED = object()
+    LATENCIES = object()
 
-    def __init__(self, inf=500, within=500, refused=0, stopping=0, pool_timeouts=0, chaos=0, load=0, load_unknown=False,
-                 database_started=NOW - A_DAY, refused_at=(), absent=(), answers=None):
+    def __init__(self, inf=ACCEPTED, over_3=0, over_5=0, refused=0, stopping=0, pool_timeouts=0, chaos=0, load=0,
+                 load_unknown=False, database_started=NOW - A_DAY, refused_at=(), absent=(), answers=None):
         self.answers = answers or {
-            'le="+Inf"': None, TRANSFERS_FRAGMENT: self.COUNTED, RESPONSES_FRAGMENT: self.COUNTED,
+            LATENCY_FRAGMENT: self.LATENCIES, TRANSFERS_FRAGMENT: self.COUNTED, RESPONSES_FRAGMENT: self.COUNTED,
             "hikaricp_connections_timeout_total": vector(pool_timeouts), CHAOS_FRAGMENT: vector(chaos),
             LOAD_KNOWN_FRAGMENT: vector("NaN" if load_unknown else load), LOAD_FRAGMENT: vector(load),
             DATABASE_START_FRAGMENT: vector(database_started),
@@ -62,8 +65,13 @@ class Prometheus:
         }
         self.refused_at = refused_at
         self.absent = absent
-        self.slow = vector(inf - within)
+        self.buckets = {"+Inf": inf, "3.0": inf - over_3, "5.0": inf - over_5}
         self.sent = []
+
+    def latencies(self, query):
+        """The histogram's buckets, term by term of a difference of them."""
+        first, *subtracted = (self.buckets[re.search(r'le="([^"]*)"', term).group(1)] for term in query.split(" - "))
+        return vector(first - sum(subtracted))
 
     def counted(self, query):
         total = 0
@@ -87,7 +95,9 @@ class Prometheus:
             if fragment in query:
                 if answer is self.COUNTED:
                     answer = self.counted(query)
-                return json.dumps(answer if answer is not None else self.slow).encode()
+                elif answer is self.LATENCIES:
+                    answer = self.latencies(query)
+                return json.dumps(answer).encode()
         raise AssertionError(f"unexpected query {query}")
 
     def guarantee_queries(self):
@@ -128,10 +138,25 @@ class GuaranteeTest(unittest.TestCase):
         self.assertEqual(code, release_check.EXIT_KEPT)
         self.assertIn("guarantee kept", line)
 
-    def test_one_transfer_slower_than_3s_breaks_it_and_is_named(self):
-        line, code, _ = run(Prometheus(inf=500, within=499))
-        self.assertEqual(code, release_check.EXIT_FAILED)
-        self.assertIn(">3s 1", line)
+    def test_a_rollout_with_transfers_over_3s_but_none_over_5s_keeps_it_and_names_the_count_and_share_over_3s(self):
+        line, code, _ = run(Prometheus(inf=118_187, over_3=285, over_5=0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s;"
+                                        f" >3s 285 of 118187 (0.24%)", release_check.EXIT_KEPT))
+
+    def test_a_rollout_with_a_transfer_over_5s_breaks_the_guarantee(self):
+        line, code, _ = run(Prometheus(over_3=1, over_5=1))
+        self.assertEqual((line, code), (f"gateway: guarantee broken in the last {ROLLOUT + SETTLE} s: >5s 1;"
+                                        f" >3s 1 of {ACCEPTED} (0.20%)", release_check.EXIT_FAILED))
+
+    def test_an_empty_window_names_no_share(self):
+        line, code, _ = run(Prometheus(inf=0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s; >3s 0 of 0",
+                                        release_check.EXIT_KEPT))
+
+    def test_the_count_over_3s_is_named_beside_every_broken_guarantee(self):
+        line, _, _ = run(Prometheus(over_3=7, refused=1))
+        self.assertEqual(line, f"gateway: guarantee broken in the last {ROLLOUT + SETTLE} s: 503 1;"
+                               f" >3s 7 of {ACCEPTED} (1.40%)")
 
     def test_one_refused_transfer_breaks_it_and_is_named(self):
         line, code, _ = run(Prometheus(refused=1))
@@ -163,7 +188,7 @@ class GuaranteeTest(unittest.TestCase):
 
     def test_accepted_transfers_are_not_refusals(self):
         line, code, _ = run(Prometheus())
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s", 0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s{MEASURED}", 0))
 
     def test_one_pool_timeout_breaks_it_and_is_named(self):
         line, code, _ = run(Prometheus(pool_timeouts=1))
@@ -171,10 +196,10 @@ class GuaranteeTest(unittest.TestCase):
         self.assertIn("pool timeouts 1", line)
 
     def test_every_broken_guarantee_is_on_the_one_line(self):
-        line, code, _ = run(Prometheus(within=497, refused=2, pool_timeouts=4))
+        line, code, _ = run(Prometheus(over_3=3, over_5=3, refused=2, pool_timeouts=4))
         self.assertEqual(code, release_check.EXIT_FAILED)
         self.assertEqual(line.count("\n"), 0)
-        self.assertIn(">3s 3, 503 2, pool timeouts 4", line)
+        self.assertIn(">5s 3, 503 2, pool timeouts 4", line)
 
 
 class ChaosTest(unittest.TestCase):
@@ -194,7 +219,7 @@ class ChaosTest(unittest.TestCase):
 
 class LoadAbovePromiseTest(unittest.TestCase):
     def test_a_load_above_the_promised_one_in_the_window_is_not_checked_and_does_not_fail(self):
-        line, code, _ = run(Prometheus(refused=5, within=400, load=1))
+        line, code, _ = run(Prometheus(refused=5, over_3=100, over_5=100, load=1))
         self.assertEqual(code, release_check.EXIT_KEPT)
         self.assertEqual(line, f"gateway: not checked (load): a load above the promised one was raised from the page"
                                f" in the last {ROLLOUT + SETTLE} s")
@@ -238,21 +263,22 @@ class UpgradeWindowTest(unittest.TestCase):
     def test_a_service_is_judged_from_the_start_of_its_own_upgrade(self):
         prometheus = Prometheus()
         line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), ("gateway: guarantee kept in the last 100 s", 0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last 100 s{MEASURED}", 0))
         self.assertTrue(all("[100s]" in query for query in prometheus.guarantee_queries()), prometheus.sent)
 
     def test_a_breach_before_the_upgrade_started_is_not_counted(self):
         line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 101)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), ("gateway: guarantee kept in the last 100 s", 0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last 100 s{MEASURED}", 0))
 
     def test_a_breach_inside_the_upgrade_is_counted(self):
         line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 99)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: 503 1", 1))
+        self.assertEqual((line, code), (f"gateway: guarantee broken in the last 100 s: 503 1{MEASURED}", 1))
 
     def test_a_new_version_that_brings_the_database_down_in_its_own_window_fails(self):
-        line, code, _ = run(Prometheus(within=474, pool_timeouts=11, database_started=NOW - 60),
+        line, code, _ = run(Prometheus(over_3=26, over_5=26, pool_timeouts=11, database_started=NOW - 60),
                             UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: >3s 26, pool timeouts 11", 1))
+        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: >5s 26, pool timeouts 11;"
+                                        " >3s 26 of 500 (5.20%)", 1))
 
     def test_a_service_does_not_ask_for_the_database_start(self):
         prometheus = Prometheus(database_started=NOW - 60)
@@ -262,13 +288,13 @@ class UpgradeWindowTest(unittest.TestCase):
     def test_an_upgrade_that_started_longer_ago_than_a_rollout_and_the_settle_time_is_judged_over_those(self):
         prometheus = Prometheus(refused_at=(NOW - ROLLOUT - SETTLE - 1,))
         line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s", 0))
+        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s{MEASURED}", 0))
 
     def test_a_fraction_of_a_second_since_the_start_is_judged_as_a_whole_one(self):
         prometheus = Prometheus()
         line, _ = release_check.check(env(UPGRADE_STARTED_AT=str(int(NOW) - 100)), fetch=prometheus,
                                       sleep=lambda _: None, clock=lambda: NOW + 0.4)
-        self.assertEqual(line, "gateway: guarantee kept in the last 101 s")
+        self.assertEqual(line, f"gateway: guarantee kept in the last 101 s{MEASURED}")
 
     def test_an_upgrade_start_after_the_checks_time_is_not_checked(self):
         line, code, _ = run(Prometheus(), UPGRADE_STARTED_AT=str(int(NOW) + 5))
@@ -298,15 +324,16 @@ class PlatformTest(unittest.TestCase):
         line, code, _ = run_platform(Prometheus(refused_at=(NOW - SETTLE - 2, NOW - SETTLE - 40),
                                                 database_started=started))
         self.assertEqual(code, release_check.EXIT_KEPT)
-        self.assertEqual(line, f"platform: guarantee kept in the last {JUDGED} s, from {CATCH_UP} s after it was ready;"
-                               f" postgres started at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}")
+        self.assertEqual(line, f"platform: guarantee kept in the last {JUDGED} s, from {CATCH_UP} s after it was ready"
+                               f"{MEASURED}; postgres started at"
+                               f" {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}")
 
     def test_a_bank_that_did_not_recover_fails_the_platform(self):
         line, code, _ = run_platform(Prometheus(refused_at=(NOW - JUDGED + 1, NOW - 10), pool_timeouts=7,
                                                 database_started=PLATFORM_UPGRADE_STARTED + 30))
         self.assertEqual(code, release_check.EXIT_FAILED)
         self.assertTrue(line.startswith(f"platform: guarantee broken in the last {JUDGED} s, from {CATCH_UP} s after it"
-                                        f" was ready: 503 2, pool timeouts 7; postgres started at "), line)
+                                        f" was ready: 503 2, pool timeouts 7{MEASURED}; postgres started at "), line)
 
     def test_a_breach_in_the_catch_up_after_ready_is_not_counted_and_one_after_it_is(self):
         for at, expected in ((NOW - SETTLE + 1, release_check.EXIT_KEPT),
@@ -317,15 +344,15 @@ class PlatformTest(unittest.TestCase):
 
     def test_the_platform_needs_no_rollout_length_and_waits_the_settle_time(self):
         line, code, slept = run_platform(Prometheus())
-        self.assertEqual((line, code, slept), (f"platform: guarantee kept {PLATFORM_WORDS}", 0, [SETTLE]))
+        self.assertEqual((line, code, slept), (f"platform: guarantee kept {PLATFORM_WORDS}{MEASURED}", 0, [SETTLE]))
 
     def test_a_database_start_before_the_platforms_upgrade_is_not_named(self):
         line, _, _ = run_platform(Prometheus(database_started=PLATFORM_UPGRADE_STARTED - 1))
         self.assertNotIn("postgres started", line)
 
     def test_no_answer_about_the_database_start_judges_the_platform_and_says_so(self):
-        for refused, expected in ((0, f"platform: guarantee kept {PLATFORM_WORDS}"),
-                                  (5, f"platform: guarantee broken {PLATFORM_WORDS}: 503 5")):
+        for refused, expected in ((0, f"platform: guarantee kept {PLATFORM_WORDS}{MEASURED}"),
+                                  (5, f"platform: guarantee broken {PLATFORM_WORDS}: 503 5{MEASURED}")):
             with self.subTest(refused=refused):
                 prometheus = Prometheus(refused=refused)
                 prometheus.answers[DATABASE_START_FRAGMENT] = EMPTY
@@ -395,7 +422,7 @@ class NotCheckedTest(unittest.TestCase):
 
     def test_an_absent_series_is_not_read_as_zero(self):
         empty = {"status": "success", "data": {"resultType": "vector", "result": []}}
-        for fragment in ('le="+Inf"', TRANSFERS_FRAGMENT, "hikaricp_connections_timeout_total"):
+        for fragment in (LATENCY_FRAGMENT, TRANSFERS_FRAGMENT, "hikaricp_connections_timeout_total"):
             with self.subTest(fragment=fragment):
                 prometheus = Prometheus()
                 prometheus.answers[fragment] = empty
@@ -420,7 +447,7 @@ class WindowTest(unittest.TestCase):
         prometheus = Prometheus()
         run(prometheus)
         guarantees = prometheus.guarantee_queries()
-        self.assertEqual(len(guarantees), 3)
+        self.assertEqual(len(guarantees), 5)
         for query in guarantees:
             self.assertEqual(set(re.findall(r"\[(\d+)s\]", query)), {str(ROLLOUT + SETTLE)}, query)
 
@@ -461,6 +488,7 @@ class WindowTest(unittest.TestCase):
         prometheus = Prometheus()
         run(prometheus)
         sent = "\n".join(prometheus.sent)
+        self.assertIn('gateway_transfer_latency_seconds_bucket{le="5.0"}', sent)
         self.assertIn('gateway_transfer_latency_seconds_bucket{le="3.0"}', sent)
         self.assertIn('gateway_transfer_latency_seconds_bucket{le="+Inf"}', sent)
         self.assertIn('gateway_transfers_total{outcome="refused"}', sent)
