@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The release check after an upgrade: did the guarantee hold under load while a service's new version rolled out and
-settled, or, after the platform's (Postgres, Kafka), from shortly after the platform was ready until it settled, so the
-bank came back. Asks Prometheus only; prints one line and exits 0 (kept, or not checked because of chaos or of a load
-above the promised one) or 1 (broken, or not checked)."""
+"""The release check after an upgrade: did a service's new version keep the guarantee under load once its old pods
+were gone, with no refusal while they were replaced; or, after the platform's (Postgres, Kafka), from shortly after the
+platform was ready until it settled, so the bank came back. Asks Prometheus only; prints one line and exits 0 (kept, or
+not checked because of chaos or of a load above the promised one) or 1 (broken, or not checked)."""
 
 import json
 import math
@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import namedtuple
 
 EXIT_KEPT = 0
 EXIT_FAILED = 1
@@ -50,6 +51,17 @@ GUARANTEES = (
     ("503", REFUSED + " + " + REFUSED_AS_STOPPING, 0),
     ("pool timeouts", 'sum(increase(hikaricp_connections_timeout_total{{job="gateway"}}[{r}s]))', 0),
 )
+# Stopping an old pod costs time a new version is not to blame for; a refusal costs a client its transfer either way.
+JUDGED_AFTER_REPLACEMENT = (over_name(GATE_BUCKET),)
+
+# kube-state-metrics keeps a pod's series from its creation until the object is gone, terminating included; a pod
+# replaced under the same name (a StatefulSet's) has a new uid.
+SERVICE_PODS = 'kube_pod_labels{{job="kube-state-metrics", label_app_kubernetes_io_name="{service}"}}'
+TERMINATING = ' and on (uid) kube_pod_deletion_timestamp{job="kube-state-metrics"}'
+REPLACED = "replaced"
+NO_OLD_POD = "no old pod"
+NOT_OVER = "not over"
+
 CHAOS_SERIES = 'control_chaos_events_total{job="control"}'
 # NaN while control cannot read its pulses.
 LOAD_SERIES = 'control_load_above_promise{job="control"}'
@@ -93,9 +105,8 @@ def http_fetch(url):
         return response.read()
 
 
-def query_value(fetch, prometheus_url, promql, at, empty_is_none=False):
-    """The single number a sum() query returns, or NotChecked naming why there is none; None for an empty answer when
-    empty_is_none."""
+def query_result(fetch, prometheus_url, promql, at):
+    """The answer's series, or NotChecked naming why there are none."""
     params = urllib.parse.urlencode({"query": promql, "time": f"{at:.3f}"})
     try:
         raw = fetch(f"{prometheus_url.rstrip('/')}{QUERY_PATH}?{params}")
@@ -114,6 +125,13 @@ def query_value(fetch, prometheus_url, promql, at, empty_is_none=False):
     result = (body.get("data") or {}).get("result")
     if not isinstance(result, list):
         raise NotChecked(f"malformed answer for {promql}")
+    return result
+
+
+def query_value(fetch, prometheus_url, promql, at, empty_is_none=False):
+    """The single number a sum() query returns, or NotChecked naming why there is none; None for an empty answer when
+    empty_is_none."""
+    result = query_result(fetch, prometheus_url, promql, at)
     if not result and empty_is_none:
         return None
     if len(result) != 1:
@@ -142,28 +160,75 @@ def whole_seconds(env, name, default=None):
     return seconds
 
 
+Judged = namedtuple("Judged", "at window words ready catch_up limit")
+
+
 def judged_window(env, upgrade_started, settle, sleep, clock):
-    """Waits the settle time; returns (the time of the queries, the window's seconds before it, its words on the
-    line)."""
+    """Waits the settle time; returns the time of the queries, the window's seconds before it, its words on the line,
+    when the check started, the catch-up and, for a service, the latest start of its window after the replacement."""
     since = env.get("JUDGED_SINCE")
+    if since not in (SINCE_UPGRADE, SINCE_READY):
+        raise NotChecked(f"JUDGED_SINCE is neither {SINCE_UPGRADE} nor {SINCE_READY}: {since}")
+    rollout = whole_seconds(env, "ROLLOUT_SECONDS") if since == SINCE_UPGRADE else None
+    catch_up = whole_seconds(env, "CATCH_UP_SECONDS")
+    ready = clock()
+    sleep(settle)
+    at = clock()
     if since == SINCE_UPGRADE:
-        rollout = whole_seconds(env, "ROLLOUT_SECONDS")
-        sleep(settle)
-        at = clock()
         if upgrade_started > at:
             raise NotChecked(f"UPGRADE_STARTED_AT {upgrade_started} is after the check's time {at:.0f}")
         # A rollout slower than its rolloutSeconds is judged over its last seconds, as long as a rollout may take.
         window = max(1, min(rollout + settle, math.ceil(at - upgrade_started)))
-        return at, window, f"in the last {window} s"
-    if since == SINCE_READY:
-        catch_up = whole_seconds(env, "CATCH_UP_SECONDS")
-        ready = clock()
-        sleep(settle)
-        at = clock()
-        # Transfers that waited out the restart record their latency or time out once it is back.
-        window = max(1, math.ceil(at - ready - catch_up))
-        return at, window, f"in the last {window} s, from {catch_up} s after it was ready"
-    raise NotChecked(f"JUDGED_SINCE is neither {SINCE_UPGRADE} nor {SINCE_READY}: {since}")
+        return Judged(at, window, f"in the last {window} s", ready, catch_up, upgrade_started + rollout + settle)
+    # Transfers that waited out the restart record their latency or time out once it is back.
+    window = max(1, math.ceil(at - ready - catch_up))
+    return Judged(at, window, f"in the last {window} s, from {catch_up} s after it was ready", ready, catch_up, None)
+
+
+def pod_uids(result, promql):
+    try:
+        return {series["metric"]["uid"] for series in result}
+    except (KeyError, TypeError) as e:
+        raise NotChecked(f"malformed answer for {promql}") from e
+
+
+def replacement(fetch, prometheus_url, service, judged):
+    """(REPLACED and when the last old pod was last seen) or (NO_OLD_POD or NOT_OVER, None): an old pod is one seen in
+    the window that is gone by the check or still terminating at it."""
+    pods = SERVICE_PODS.format(service=service)
+    live = pod_uids(query_result(fetch, prometheus_url, pods, judged.at), pods)
+    if not live:
+        raise NotChecked(f"no pod of {service} in {pods}")
+    if pod_uids(query_result(fetch, prometheus_url, pods + TERMINATING, judged.at), pods + TERMINATING):
+        return NOT_OVER, None
+    seen = f"{pods}[{judged.window}s]"
+    try:
+        last_seen = {series["metric"]["uid"]: max(float(sample[0]) for sample in series["values"])
+                     for series in query_result(fetch, prometheus_url, seen, judged.at)}
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise NotChecked(f"malformed answer for {seen}") from e
+    gone = [last for uid, last in last_seen.items() if uid not in live]
+    return (REPLACED, max(gone)) if gone else (NO_OLD_POD, None)
+
+
+def after_replacement_window(fetch, prometheus_url, service, judged):
+    """The seconds after the replacement and the catch-up, never starting later than the limit, and their words."""
+    state, gone_at = replacement(fetch, prometheus_url, service, judged)
+    if state == REPLACED:
+        start = gone_at + judged.catch_up
+    elif state == NO_OLD_POD:
+        start = judged.ready + judged.catch_up
+    else:
+        start = judged.limit
+    limited = start >= judged.limit
+    window = max(1, min(judged.window, math.ceil(judged.at - min(start, judged.limit))))
+    if state == NOT_OVER:
+        return window, f"in the last {window} s, from the rollout and settle limit: an old pod is still terminating"
+    if limited:
+        return window, f"in the last {window} s, from the rollout and settle limit"
+    if state == NO_OLD_POD:
+        return window, f"in the last {window} s, from {judged.catch_up} s after it was ready: no old pod"
+    return window, f"in the last {window} s after the replacement"
 
 
 def database_start_note(fetch, prometheus_url, at, upgrade_started):
@@ -186,7 +251,8 @@ def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
         settle = whole_seconds(env, "SETTLE_SECONDS", DEFAULT_SETTLE_SECONDS)
         aftermath = whole_seconds(env, "CHAOS_AFTERMATH_SECONDS")
         upgrade_started = whole_seconds(env, "UPGRADE_STARTED_AT")
-        at, window, words = judged_window(env, upgrade_started, settle, sleep, clock)
+        judged = judged_window(env, upgrade_started, settle, sleep, clock)
+        at, window, words = judged.at, judged.window, judged.words
         # A press shortly before the window still slows transfers inside it.
         chaos_window = window + aftermath
         if query_value(fetch, prometheus_url, chaos_query(chaos_window), at) > 0:
@@ -195,19 +261,27 @@ def check(env, fetch=http_fetch, sleep=time.sleep, clock=time.time):
             return (f"{service}: {LABEL_LOAD}: a load above the promised one was raised from the page in the last"
                     f" {window} s"), EXIT_KEPT
         query_value(fetch, prometheus_url, load_known_query(window), at)
-        broken = []
+        platform = env.get("JUDGED_SINCE") == SINCE_READY
+        after, after_words = (None, None) if platform else after_replacement_window(fetch, prometheus_url, service,
+                                                                                     judged)
+        counts = []
         for name, template, allowed in GUARANTEES:
-            count = round(query_value(fetch, prometheus_url, template.format(r=window), at))
-            if count > allowed:
-                broken.append(f"{name} {count}")
+            seconds = after if name in JUDGED_AFTER_REPLACEMENT and not platform else window
+            count = round(query_value(fetch, prometheus_url, template.format(r=seconds), at))
+            counts.append((name, count, count > allowed))
         measured = measured_words(fetch, prometheus_url, window, at)
-        if env.get("JUDGED_SINCE") == SINCE_READY:
+        if platform:
             note = database_start_note(fetch, prometheus_url, at, upgrade_started)
     except NotChecked as e:
         return f"{service}: {LABEL_NOT_CHECKED}: {e}", EXIT_FAILED
-    if broken:
-        return f"{service}: guarantee broken {words}: {', '.join(broken)}{measured}{note}", EXIT_FAILED
-    return f"{service}: guarantee kept {words}{measured}{note}", EXIT_KEPT
+    broken = [f"{name} {count}" for name, count, over in counts if over]
+    verdict, code = ("broken", EXIT_FAILED) if broken else ("kept", EXIT_KEPT)
+    if platform:
+        named = f": {', '.join(broken)}" if broken else ""
+        return f"{service}: guarantee {verdict} {words}{named}{measured}{note}", code
+    after_counts = ", ".join(f"{name} {count}" for name, count, _ in counts if name in JUDGED_AFTER_REPLACEMENT)
+    other_counts = ", ".join(f"{name} {count}" for name, count, _ in counts if name not in JUDGED_AFTER_REPLACEMENT)
+    return f"{service}: guarantee {verdict}: {after_counts} {after_words}; {other_counts} {words}{measured}", code
 
 
 def main():

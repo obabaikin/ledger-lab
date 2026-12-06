@@ -16,9 +16,9 @@ chaosAftermathSeconds: 60
 initMemory: 64Mi
 setupWaitSeconds: 300
 
-# templates/release-check.yaml: after an upgrade, no slow, refused or timed-out transfer, read from Prometheus,
-# from a service's upgrade start (or platformCatchUpSeconds after the platform was ready) until settleSeconds after its
-# start (or ready time).
+# templates/release-check.yaml: after an upgrade, read from Prometheus until settleSeconds after the release was ready:
+# no refused or timed-out transfer since a service's upgrade start and no slow one from catchUpSeconds after its old
+# pods were gone; for the platform, none of them from catchUpSeconds after it was ready.
 releaseCheck:
   # infra/flux/release.sh turns it on for the services (or the platform and all, on a chart change) changed since the
   # last full deploy.
@@ -27,7 +27,7 @@ releaseCheck:
   memory: 64Mi
   runAsUser: 65534
   settleSeconds: 120
-  platformCatchUpSeconds: 30
+  catchUpSeconds: 30
 
 # The bank's clock (ADR 0021). A changed length needs empty databases and the setup Jobs deleted.
 periodMinutes: 60
@@ -163,7 +163,8 @@ exporters:
     port: 9187
     memory: 64Mi
     statementsLimit: 100
-  # For HelmRelease conditions and the deploy window Jobs, which no Flux or kubelet metric shows.
+  # For HelmRelease conditions, the deploy window Jobs and the pods a release replaced, which no Flux or kubelet metric
+  # shows.
   kubeState:
     image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
     port: 8080

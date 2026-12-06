@@ -13,4 +13,4 @@ load:
   baseTps: 300
 releaseCheck:
   settleSeconds: 30
-  platformCatchUpSeconds: 15
+  catchUpSeconds: 15

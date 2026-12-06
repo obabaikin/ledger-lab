@@ -36,6 +36,21 @@ NOW = 1_800_000_000.0
 SCRIPT = os.path.join(CHART_FILES, "release_check.py")
 MEASURED = f"; >3s 0 of {ACCEPTED} (0.00%)"
 EMPTY = {"status": "success", "data": {"resultType": "vector", "result": []}}
+WINDOW = ROLLOUT + SETTLE
+PODS_FRAGMENT = "kube_pod_labels"
+TERMINATING_FRAGMENT = "kube_pod_deletion_timestamp"
+# The old pod was last seen 90 s before the check, 30 s after the check started, as the new one was ready.
+REPLACED_AGO = 90
+AFTER = REPLACED_AGO - CATCH_UP
+AFTER_WORDS = f"in the last {AFTER} s after the replacement"
+OLD_POD = ("old", NOW - REPLACED_AGO, False)
+NEW_POD = ("new", None, False)
+
+
+def service_line(verdict, over_5=0, refused=0, pool_timeouts=0, measured=MEASURED, after_words=AFTER_WORDS,
+                 window=WINDOW):
+    return (f"gateway: guarantee {verdict}: >5s {over_5} {after_words}; 503 {refused}, pool timeouts {pool_timeouts}"
+            f" in the last {window} s{measured}")
 
 
 def vector(value):
@@ -50,10 +65,13 @@ class Prometheus:
 
     COUNTED = object()
     LATENCIES = object()
+    PODS = object()
 
     def __init__(self, inf=ACCEPTED, over_3=0, over_5=0, refused=0, stopping=0, pool_timeouts=0, chaos=0, load=0,
-                 load_unknown=False, database_started=NOW - A_DAY, refused_at=(), absent=(), answers=None):
+                 load_unknown=False, database_started=NOW - A_DAY, refused_at=(), slow_at=(), pods=(OLD_POD, NEW_POD),
+                 absent=(), answers=None):
         self.answers = answers or {
+            PODS_FRAGMENT: self.PODS,
             LATENCY_FRAGMENT: self.LATENCIES, TRANSFERS_FRAGMENT: self.COUNTED, RESPONSES_FRAGMENT: self.COUNTED,
             "hikaricp_connections_timeout_total": vector(pool_timeouts), CHAOS_FRAGMENT: vector(chaos),
             LOAD_KNOWN_FRAGMENT: vector("NaN" if load_unknown else load), LOAD_FRAGMENT: vector(load),
@@ -64,16 +82,43 @@ class Prometheus:
             RESPONSES_FRAGMENT: ("kind", {"accepted": ACCEPTED, "busy": refused, "stopping": stopping}),
         }
         self.refused_at = refused_at
+        self.slow_at = slow_at
+        self.pods = pods
         self.absent = absent
         self.buckets = {"+Inf": inf, "3.0": inf - over_3, "5.0": inf - over_5}
         self.sent = []
 
     def latencies(self, query):
-        """The histogram's buckets, term by term of a difference of them; empty when one of them is not scraped (None)."""
-        first, *subtracted = (self.buckets[re.search(r'le="([^"]*)"', term).group(1)] for term in query.split(" - "))
+        """The histogram's buckets, term by term of a difference of them; empty when one of them is not scraped (None).
+        A transfer of slow_at, over 5 s, falls in +Inf alone, inside the query's window."""
+        def bucket(term):
+            le = re.search(r'le="([^"]*)"', term).group(1)
+            if self.buckets[le] is None or le != "+Inf":
+                return self.buckets[le]
+            seconds = int(re.search(r"\[(\d+)s\]", term).group(1))
+            return self.buckets[le] + sum(1 for at in self.slow_at if NOW - seconds < at <= NOW)
+
+        first, *subtracted = (bucket(term) for term in query.split(" - "))
         if first is None or None in subtracted:
             return EMPTY
         return vector(first - sum(subtracted))
+
+    def pod_series(self, query):
+        """kube-state-metrics' pods (uid, last seen or None while there, terminating): those there at the check for
+        an instant query, those with a deletion timestamp for one joined with it, every sample of the range for a
+        range one."""
+        if TERMINATING_FRAGMENT in query:
+            chosen = [(uid, [NOW]) for uid, gone, terminating in self.pods if gone is None and terminating]
+        elif "[" in query:
+            seconds = int(re.search(r"\[(\d+)s\]", query).group(1))
+            chosen = [(uid, [at for at in (NOW - seconds + 1, gone if gone is not None else NOW) if at > NOW - seconds])
+                      for uid, gone, _ in self.pods]
+            matrix = [{"metric": {"uid": uid}, "values": [[at, "1"] for at in times]} for uid, times in chosen if times]
+            return {"status": "success", "data": {"resultType": "matrix", "result": matrix}}
+        else:
+            chosen = [(uid, [NOW]) for uid, gone, _ in self.pods if gone is None]
+        result = [{"metric": {"uid": uid}, "value": [NOW, "1"]} for uid, _ in chosen]
+        return {"status": "success", "data": {"resultType": "vector", "result": result}}
 
     def counted(self, query):
         total = 0
@@ -97,27 +142,33 @@ class Prometheus:
             if fragment in query:
                 if answer is self.COUNTED:
                     answer = self.counted(query)
+                elif answer is self.PODS:
+                    answer = self.pod_series(query)
                 elif answer is self.LATENCIES:
                     answer = self.latencies(query)
                 return json.dumps(answer).encode()
         raise AssertionError(f"unexpected query {query}")
 
     def guarantee_queries(self):
-        return [query for query in self.sent
-                if not any(fragment in query for fragment in (CHAOS_FRAGMENT, LOAD_FRAGMENT, DATABASE_START_FRAGMENT))]
+        return [query for query in self.sent if not any(
+            fragment in query for fragment in (CHAOS_FRAGMENT, LOAD_FRAGMENT, DATABASE_START_FRAGMENT, PODS_FRAGMENT))]
 
 
 def env(**overrides):
     values = {"PROMETHEUS_URL": "http://prometheus:9090", "SERVICE": "gateway", "JUDGED_SINCE": "upgrade",
               "UPGRADE_STARTED_AT": str(int(NOW) - ROLLOUT - SETTLE), "ROLLOUT_SECONDS": str(ROLLOUT),
-              "SETTLE_SECONDS": str(SETTLE), "CHAOS_AFTERMATH_SECONDS": str(AFTERMATH)}
+              "SETTLE_SECONDS": str(SETTLE), "CATCH_UP_SECONDS": str(CATCH_UP),
+              "CHAOS_AFTERMATH_SECONDS": str(AFTERMATH)}
     values.update(overrides)
     return {name: value for name, value in values.items() if value is not None}
 
 
 def run(prometheus, **overrides):
+    """A service's check: started the moment its release was ready, it asks after the settle time, at NOW."""
+    times = iter((NOW - SETTLE, NOW))
     slept = []
-    line, code = release_check.check(env(**overrides), fetch=prometheus, sleep=slept.append, clock=lambda: NOW)
+    line, code = release_check.check(env(**overrides), fetch=prometheus, sleep=slept.append,
+                                     clock=lambda: next(times))
     return line, code, slept
 
 
@@ -129,7 +180,7 @@ def run_platform(prometheus, **overrides):
     times = iter((NOW - SETTLE, NOW))
     slept = []
     values = env(SERVICE="platform", JUDGED_SINCE="ready", ROLLOUT_SECONDS=None,
-                 UPGRADE_STARTED_AT=str(PLATFORM_UPGRADE_STARTED), CATCH_UP_SECONDS=str(CATCH_UP), **overrides)
+                 UPGRADE_STARTED_AT=str(PLATFORM_UPGRADE_STARTED), **overrides)
     line, code = release_check.check(values, fetch=prometheus, sleep=slept.append, clock=lambda: next(times))
     return line, code, slept
 
@@ -142,23 +193,21 @@ class GuaranteeTest(unittest.TestCase):
 
     def test_a_rollout_with_transfers_over_3s_but_none_over_5s_keeps_it_and_names_the_count_and_share_over_3s(self):
         line, code, _ = run(Prometheus(inf=118_187, over_3=285, over_5=0))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s;"
-                                        f" >3s 285 of 118187 (0.24%)", release_check.EXIT_KEPT))
+        self.assertEqual((line, code), (service_line("kept", measured="; >3s 285 of 118187 (0.24%)"),
+                                        release_check.EXIT_KEPT))
 
     def test_a_rollout_with_a_transfer_over_5s_breaks_the_guarantee(self):
         line, code, _ = run(Prometheus(over_3=1, over_5=1))
-        self.assertEqual((line, code), (f"gateway: guarantee broken in the last {ROLLOUT + SETTLE} s: >5s 1;"
-                                        f" >3s 1 of {ACCEPTED} (0.20%)", release_check.EXIT_FAILED))
+        self.assertEqual((line, code), (service_line("broken", over_5=1, measured=f"; >3s 1 of {ACCEPTED} (0.20%)"),
+                                        release_check.EXIT_FAILED))
 
     def test_an_empty_window_names_no_share(self):
         line, code, _ = run(Prometheus(inf=0))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s; >3s 0 of 0",
-                                        release_check.EXIT_KEPT))
+        self.assertEqual((line, code), (service_line("kept", measured="; >3s 0 of 0"), release_check.EXIT_KEPT))
 
     def test_the_count_over_3s_is_named_beside_every_broken_guarantee(self):
         line, _, _ = run(Prometheus(over_3=7, refused=1))
-        self.assertEqual(line, f"gateway: guarantee broken in the last {ROLLOUT + SETTLE} s: 503 1;"
-                               f" >3s 7 of {ACCEPTED} (1.40%)")
+        self.assertEqual(line, service_line("broken", refused=1, measured=f"; >3s 7 of {ACCEPTED} (1.40%)"))
 
     def test_one_refused_transfer_breaks_it_and_is_named(self):
         line, code, _ = run(Prometheus(refused=1))
@@ -190,7 +239,7 @@ class GuaranteeTest(unittest.TestCase):
 
     def test_accepted_transfers_are_not_refusals(self):
         line, code, _ = run(Prometheus())
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s{MEASURED}", 0))
+        self.assertEqual((line, code), (service_line("kept"), 0))
 
     def test_one_pool_timeout_breaks_it_and_is_named(self):
         line, code, _ = run(Prometheus(pool_timeouts=1))
@@ -201,7 +250,8 @@ class GuaranteeTest(unittest.TestCase):
         line, code, _ = run(Prometheus(over_3=3, over_5=3, refused=2, pool_timeouts=4))
         self.assertEqual(code, release_check.EXIT_FAILED)
         self.assertEqual(line.count("\n"), 0)
-        self.assertIn(">5s 3, 503 2, pool timeouts 4", line)
+        self.assertEqual(line, service_line("broken", over_5=3, refused=2, pool_timeouts=4,
+                                            measured=f"; >3s 3 of {ACCEPTED} (0.60%)"))
 
 
 class ChaosTest(unittest.TestCase):
@@ -265,22 +315,24 @@ class UpgradeWindowTest(unittest.TestCase):
     def test_a_service_is_judged_from_the_start_of_its_own_upgrade(self):
         prometheus = Prometheus()
         line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last 100 s{MEASURED}", 0))
-        self.assertTrue(all("[100s]" in query for query in prometheus.guarantee_queries()), prometheus.sent)
+        self.assertEqual((line, code), (service_line("kept", window=100), 0))
+        refusals = [query for query in prometheus.guarantee_queries() if f"{release_check.GATE_BUCKET}\"" not in query]
+        self.assertEqual(len(refusals), 4)
+        self.assertTrue(all("[100s]" in query for query in refusals), prometheus.sent)
 
     def test_a_breach_before_the_upgrade_started_is_not_counted(self):
         line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 101)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last 100 s{MEASURED}", 0))
+        self.assertEqual((line, code), (service_line("kept", window=100), 0))
 
     def test_a_breach_inside_the_upgrade_is_counted(self):
         line, code, _ = run(Prometheus(refused_at=(NOW - 150, NOW - 99)), UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), (f"gateway: guarantee broken in the last 100 s: 503 1{MEASURED}", 1))
+        self.assertEqual((line, code), (service_line("broken", refused=1, window=100), 1))
 
     def test_a_new_version_that_brings_the_database_down_in_its_own_window_fails(self):
         line, code, _ = run(Prometheus(over_3=26, over_5=26, pool_timeouts=11, database_started=NOW - 60),
                             UPGRADE_STARTED_AT=str(int(NOW) - 100))
-        self.assertEqual((line, code), ("gateway: guarantee broken in the last 100 s: >5s 26, pool timeouts 11;"
-                                        " >3s 26 of 500 (5.20%)", 1))
+        self.assertEqual((line, code), (service_line("broken", over_5=26, pool_timeouts=11, window=100,
+                                                     measured="; >3s 26 of 500 (5.20%)"), 1))
 
     def test_a_service_does_not_ask_for_the_database_start(self):
         prometheus = Prometheus(database_started=NOW - 60)
@@ -290,13 +342,15 @@ class UpgradeWindowTest(unittest.TestCase):
     def test_an_upgrade_that_started_longer_ago_than_a_rollout_and_the_settle_time_is_judged_over_those(self):
         prometheus = Prometheus(refused_at=(NOW - ROLLOUT - SETTLE - 1,))
         line, code, _ = run(prometheus, UPGRADE_STARTED_AT=str(int(NOW) - A_DAY))
-        self.assertEqual((line, code), (f"gateway: guarantee kept in the last {ROLLOUT + SETTLE} s{MEASURED}", 0))
+        self.assertEqual((line, code), (service_line(
+            "kept", after_words=f"in the last {WINDOW} s, from the rollout and settle limit"), 0))
 
     def test_a_fraction_of_a_second_since_the_start_is_judged_as_a_whole_one(self):
         prometheus = Prometheus()
         line, _ = release_check.check(env(UPGRADE_STARTED_AT=str(int(NOW) - 100)), fetch=prometheus,
                                       sleep=lambda _: None, clock=lambda: NOW + 0.4)
-        self.assertEqual(line, f"gateway: guarantee kept in the last 101 s{MEASURED}")
+        self.assertEqual(line, service_line("kept", window=101, after_words=f"in the last {AFTER + 1} s after the"
+                                                                            f" replacement"))
 
     def test_an_upgrade_start_after_the_checks_time_is_not_checked(self):
         line, code, _ = run(Prometheus(), UPGRADE_STARTED_AT=str(int(NOW) + 5))
@@ -318,6 +372,90 @@ class UpgradeWindowTest(unittest.TestCase):
                 line, code, _ = run(Prometheus(), JUDGED_SINCE=since)
                 self.assertEqual((line, code), (f"gateway: not checked: JUDGED_SINCE is neither upgrade nor ready:"
                                                 f" {since}", 1))
+
+
+class AfterReplacementTest(unittest.TestCase):
+    """Over 5 s is judged from the catch-up after the last old pod of the service was gone; refusals, pool timeouts and
+    the count over 3 s over the whole upgrade."""
+
+    def test_a_slow_transfer_during_the_replacement_does_not_break_the_guarantee_when_none_is_slow_after_it(self):
+        line, code, _ = run(Prometheus(slow_at=(NOW - REPLACED_AGO - 5, NOW - AFTER - 1)))
+        self.assertEqual((line, code), (service_line("kept", measured=f"; >3s 2 of {ACCEPTED + 2} (0.40%)"), 0))
+
+    def test_a_transfer_over_5s_after_the_replacement_and_the_catch_up_breaks_the_guarantee(self):
+        line, code, _ = run(Prometheus(slow_at=(NOW - AFTER + 1,)))
+        self.assertEqual((line, code), (service_line("broken", over_5=1, measured=f"; >3s 1 of {ACCEPTED + 1} (0.20%)"),
+                                        1))
+
+    def test_a_503_during_the_replacement_breaks_the_guarantee(self):
+        line, code, _ = run(Prometheus(refused_at=(NOW - REPLACED_AGO - 5,)))
+        self.assertEqual((line, code), (service_line("broken", refused=1), 1))
+
+    def test_the_window_starts_when_no_pod_of_the_old_replicaset_is_left_terminating_ones_included(self):
+        for pods, after_words in (
+                ((OLD_POD, NEW_POD), AFTER_WORDS),
+                ((("old-1", NOW - 110, False), ("old-2", NOW - 70, False), NEW_POD, ("new-2", None, False)),
+                 f"in the last {70 - CATCH_UP} s after the replacement"),
+                ((("old", None, True), NEW_POD),
+                 "in the last 1 s, from the rollout and settle limit: an old pod is still terminating")):
+            with self.subTest(pods=pods):
+                prometheus = Prometheus(pods=pods)
+                line, code, _ = run(prometheus)
+                self.assertEqual((line, code), (service_line("kept", after_words=after_words), 0))
+
+    def test_a_replacement_that_never_ends_is_judged_to_the_rollout_and_settle_limit(self):
+        line, code, _ = run(Prometheus(pods=(("old", None, True), NEW_POD)),
+                            UPGRADE_STARTED_AT=str(int(NOW) - WINDOW - 40))
+        self.assertEqual((line, code), (service_line(
+            "kept", after_words="in the last 40 s, from the rollout and settle limit: an old pod is still terminating"),
+            0))
+
+    def test_an_old_pod_gone_past_the_limit_is_judged_from_the_limit(self):
+        line, _, _ = run(Prometheus(pods=(("old", NOW - 30, False), NEW_POD)),
+                         UPGRADE_STARTED_AT=str(int(NOW) - WINDOW - 40))
+        self.assertEqual(line, service_line("kept", after_words="in the last 40 s, from the rollout and settle limit"))
+
+    def test_a_release_that_replaced_no_pod_is_judged_from_the_catch_up_after_it_was_ready(self):
+        line, code, _ = run(Prometheus(pods=(NEW_POD,)))
+        self.assertEqual((line, code), (service_line(
+            "kept", after_words=f"in the last {SETTLE - CATCH_UP} s, from {CATCH_UP} s after it was ready: no old pod"),
+            0))
+
+    def test_a_pod_replaced_under_its_own_name_is_told_apart_by_its_uid(self):
+        prometheus = Prometheus()
+        run(prometheus)
+        self.assertTrue(all("on (uid)" in query for query in prometheus.sent if TERMINATING_FRAGMENT in query))
+
+    def test_the_pods_are_asked_of_kube_state_metrics_by_the_services_label(self):
+        prometheus = Prometheus()
+        run(prometheus)
+        pods = 'kube_pod_labels{job="kube-state-metrics", label_app_kubernetes_io_name="gateway"}'
+        self.assertEqual([query for query in prometheus.sent if PODS_FRAGMENT in query], [
+            pods, f'{pods} and on (uid) kube_pod_deletion_timestamp{{job="kube-state-metrics"}}', f"{pods}[{WINDOW}s]"])
+
+    def test_no_pod_of_the_service_scraped_is_not_checked(self):
+        line, code, _ = run(Prometheus(pods=(OLD_POD,)))
+        self.assertEqual(code, release_check.EXIT_FAILED)
+        self.assertIn("gateway: not checked: no pod of gateway in kube_pod_labels", line)
+
+    def test_a_malformed_answer_about_the_pods_is_not_checked(self):
+        for answer in ({"status": "success", "data": {"result": [{"metric": {}}]}},
+                       {"status": "success", "data": {"result": "pods"}}):
+            with self.subTest(answer=answer):
+                prometheus = Prometheus()
+                prometheus.answers[PODS_FRAGMENT] = answer
+                line, code, _ = run(prometheus)
+                self.assertEqual(code, release_check.EXIT_FAILED)
+                self.assertIn("gateway: not checked: malformed answer for kube_pod_labels", line)
+
+    def test_the_platform_asks_for_no_pods(self):
+        prometheus = Prometheus()
+        run_platform(prometheus)
+        self.assertFalse([query for query in prometheus.sent if PODS_FRAGMENT in query])
+
+    def test_a_service_without_the_catch_up_is_not_checked(self):
+        line, code, _ = run(Prometheus(), CATCH_UP_SECONDS=None)
+        self.assertEqual((line, code), ("gateway: not checked: CATCH_UP_SECONDS is not set", 1))
 
 
 class PlatformTest(unittest.TestCase):
@@ -450,13 +588,14 @@ class NotCheckedTest(unittest.TestCase):
 
 
 class WindowTest(unittest.TestCase):
-    def test_every_query_covers_the_rollout_and_the_settle_time(self):
+    def test_every_query_but_the_one_over_5s_covers_the_rollout_and_the_settle_time(self):
         prometheus = Prometheus()
         run(prometheus)
         guarantees = prometheus.guarantee_queries()
         self.assertEqual(len(guarantees), 5)
         for query in guarantees:
-            self.assertEqual(set(re.findall(r"\[(\d+)s\]", query)), {str(ROLLOUT + SETTLE)}, query)
+            after = f'le="{release_check.GATE_BUCKET}"' in query
+            self.assertEqual(set(re.findall(r"\[(\d+)s\]", query)), {str(AFTER if after else WINDOW)}, query)
 
     def test_the_chaos_query_also_covers_the_aftermath_of_a_press_before_the_window(self):
         prometheus = Prometheus()
@@ -489,7 +628,8 @@ class WindowTest(unittest.TestCase):
         del values["SETTLE_SECONDS"]
         release_check.check(values, fetch=prometheus, sleep=slept.append, clock=lambda: NOW)
         self.assertEqual(slept, [120])
-        self.assertTrue(all(f"[{ROLLOUT + 120}s]" in query for query in prometheus.guarantee_queries()))
+        self.assertTrue(all(f"[{ROLLOUT + 120}s]" in query for query in prometheus.guarantee_queries()
+                            if f'le="{release_check.GATE_BUCKET}"' not in query))
 
     def test_the_queries_are_the_gateways_guarantee_series(self):
         prometheus = Prometheus()
