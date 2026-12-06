@@ -154,13 +154,30 @@ check "the platform told to check carries its own check only, as its helm test" 
 check "the platform is judged from the moment it was ready, with no rollout of a service" \
   "$(checked --set component=platform --show-only templates/release-check.yaml |
     grep -E '\{name: (JUDGED_SINCE|ROLLOUT_SECONDS),' | sed 's/^ *//')" '- {name: JUDGED_SINCE, value: ready}'
-check "the platform's window starts releaseCheck.platformCatchUpSeconds after it was ready, a service's has none" \
-  "$(checked --set component=platform --set releaseCheck.platformCatchUpSeconds=20 |
-    grep -F '{name: CATCH_UP_SECONDS,' | sed 's/^ *//');$(check_env CATCH_UP_SECONDS)" \
-  '- {name: CATCH_UP_SECONDS, value: "20"};'
-refuses "a catch-up not below the settle time" \
-  "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" \
-  --set component=platform --set releaseCheck.enabled=true --set releaseCheck.platformCatchUpSeconds=120
+check "the platform and a service are given the one catch-up of releaseCheck.catchUpSeconds" \
+  "$(checked --set component=platform --set releaseCheck.catchUpSeconds=20 |
+    grep -F '{name: CATCH_UP_SECONDS,' | sed 's/^ *//');$(check_env CATCH_UP_SECONDS --set releaseCheck.catchUpSeconds=20)" \
+  '- {name: CATCH_UP_SECONDS, value: "20"};- {name: CATCH_UP_SECONDS, value: "20"}'
+check "the chart names the catch-up once" "$(grep -c 'atchUpSeconds:' "$CHART/values.yaml")" 1
+for part in platform gateway; do
+  refuses "a catch-up not below the settle time, for $part" \
+    "releaseCheck.catchUpSeconds must be below releaseCheck.settleSeconds" \
+    --set component=$part --set releaseCheck.enabled=true --set releaseCheck.catchUpSeconds=120
+done
+refuses "a settle time not above the longest grace of the checked services, the catch-up and the scrape interval" \
+  "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds" \
+  --set component=gateway --set releaseCheck.enabled=true --set services.gateway.terminationGraceSeconds=40 \
+  --set releaseCheck.catchUpSeconds=30 --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=75
+renders "a settle time one second above the longest grace, the catch-up and the scrape interval" \
+  --set component=gateway --set releaseCheck.enabled=true --set services.gateway.terminationGraceSeconds=40 \
+  --set releaseCheck.catchUpSeconds=30 --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=76
+refuses "a settle time not above the Kubernetes default grace of a service that names none" \
+  "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds" \
+  --set component=ledger --set releaseCheck.enabled=true --set releaseCheck.catchUpSeconds=30 \
+  --set exporters.scrapeInterval=5s --set releaseCheck.settleSeconds=65
+refuses "a scrape interval not in whole seconds" "exporters.scrapeInterval must be whole seconds" \
+  --set component=gateway --set releaseCheck.enabled=true --set exporters.scrapeInterval=1m
+renders "the end-to-end values with the release check" -f "$original/../../e2e/values.yaml" --set releaseCheck.enabled=true
 check "a service is judged from the start of its own upgrade" "$(check_env JUDGED_SINCE)" \
   '- {name: JUDGED_SINCE, value: upgrade}'
 upgrade_from=$(date +%s)
@@ -173,8 +190,8 @@ check "the checks of the six components are the whole chart's" "$(union --set re
 check "the check looks back over its service's rollout" \
   "$(check_env ROLLOUT_SECONDS --set services.gateway.rolloutSeconds=75 --set services.ledger.rolloutSeconds=200)" \
   '- {name: ROLLOUT_SECONDS, value: "75"}'
-check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=45)" \
-  '- {name: SETTLE_SECONDS, value: "45"}'
+check "the check waits releaseCheck.settleSeconds" "$(check_env SETTLE_SECONDS --set releaseCheck.settleSeconds=90)" \
+  '- {name: SETTLE_SECONDS, value: "90"}'
 check "the check's chaos aftermath is chaosAftermathSeconds" \
   "$(check_env CHAOS_AFTERMATH_SECONDS --set chaosAftermathSeconds=45)" \
   '- {name: CHAOS_AFTERMATH_SECONDS, value: "45"}'
@@ -497,7 +514,13 @@ check "the window's jobs are looked for in Flux's namespace of the values" \
 kube_state() { render --show-only templates/kube-state-metrics.yaml "$@"; }
 check "kube-state-metrics is the ready-made one, named by digest" \
   "$(kube_state | grep -cE '^ +image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v[0-9.]+@sha256:[0-9a-f]{64}$')" 1
-check "of its own kinds kube-state-metrics reads the Jobs alone" "$(kube_state | grep -c '^ *- --resources=jobs$')" 1
+check "of its own kinds kube-state-metrics reads the Jobs and the pods alone" \
+  "$(kube_state | grep -c '^ *- --resources=jobs,pods$')" 1
+check "of the pods' labels kube-state-metrics keeps the service's name alone, which the release check selects by" \
+  "$(kube_state | sed -n 's/^ *- --metric-labels-allowlist=//p');$(grep -c 'label_app_kubernetes_io_name=' \
+    "$CHART/files/release_check.py")" 'pods=[app.kubernetes.io/name];1'
+check "the release check asks no other right: it reads the pods from Prometheus" \
+  "$(checked --set component=gateway --show-only templates/release-check.yaml | grep -c 'automountServiceAccountToken: false')" 1
 check "kube-state-metrics reads the bank's namespace and Flux's, no other" \
   "$(kube_state --namespace bank --set flux.namespace=flux-elsewhere | sed -n 's/^ *- --namespaces=//p')" "bank,flux-elsewhere"
 check "of the custom kinds kube-state-metrics reads the HelmRelease alone, each condition with its type and reason" \
@@ -505,9 +528,10 @@ check "of the custom kinds kube-state-metrics reads the HelmRelease alone, each 
     sed 's/^ *//' | tr '\n' ' ')" \
   "- groupVersionKind: {group: helm.toolkit.fluxcd.io, version: v2, kind: HelmRelease} type: Gauge \
 path: [status, conditions] type: [type] reason: [reason] valueFrom: [status] "
-check "in the bank's namespace kube-state-metrics may list and watch the Jobs and the HelmReleases, and nothing else" \
+check "in the bank's namespace kube-state-metrics may list and watch the Jobs, the pods and the HelmReleases, and nothing else" \
   "$(kube_state | sed -n '/^kind: Role$/,/^---$/p' | sed -n '/^rules:$/,$p' | grep -v '^$\|^---$' | sed 's/^ *//' | tr '\n' ' ')" \
   "rules: - apiGroups: [\"batch\"] resources: [\"jobs\"] verbs: [\"list\", \"watch\"] \
+- apiGroups: [\"\"] resources: [\"pods\"] verbs: [\"list\", \"watch\"] \
 - apiGroups: [\"helm.toolkit.fluxcd.io\"] resources: [\"helmreleases\"] verbs: [\"list\", \"watch\"] "
 check "over the whole cluster kube-state-metrics may list and watch the CustomResourceDefinitions, and nothing else" \
   "$(kube_state | sed -n '/^kind: ClusterRole$/,/^---$/p' | sed -n '/^rules:$/,$p' | grep -v '^$\|^---$' | sed 's/^ *//' |

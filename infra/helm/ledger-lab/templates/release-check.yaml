@@ -3,7 +3,7 @@ The check after an upgrade of a service or of the platform: Flux runs the releas
 and a failed one rolls this release back and holds the releases after it. The Job only asks Prometheus
 (files/release_check.py); the script comes with the hook, so a release without the check holds nothing of it.
 Helm renders the hooks with the release at the start of the upgrade and helm test runs them as stored, so `now` here is
-the upgrade's start, from which a service's window begins.
+the upgrade's start, from which a service's refusals are counted.
 */}}
 {{- if .Values.releaseCheck.enabled }}
 {{- $root := . }}
@@ -12,9 +12,26 @@ the upgrade's start, from which a service's window begins.
 {{- fail "files/release_check.py is empty or missing: the release check would not run" }}
 {{- end }}
 {{- $settle := include "ledger-lab.whole" (list "releaseCheck.settleSeconds" .Values.releaseCheck.settleSeconds true) }}
-{{- $catchUp := include "ledger-lab.whole" (list "releaseCheck.platformCatchUpSeconds" .Values.releaseCheck.platformCatchUpSeconds true) }}
+{{- $catchUp := include "ledger-lab.whole" (list "releaseCheck.catchUpSeconds" .Values.releaseCheck.catchUpSeconds true) }}
 {{- if ge (int64 $catchUp) (int64 $settle) }}
-{{- fail "releaseCheck.platformCatchUpSeconds must be below releaseCheck.settleSeconds" }}
+{{- fail "releaseCheck.catchUpSeconds must be below releaseCheck.settleSeconds" }}
+{{- end }}
+{{- $kubernetesDefaultGrace := 30 }}
+{{- $longestGrace := 0 }}
+{{- range $name, $service := .Values.services }}
+{{- if include "ledger-lab.renders" (list $root $name) }}
+{{- $grace := int64 ($service.terminationGraceSeconds | default $kubernetesDefaultGrace) }}
+{{- if gt $grace (int64 $longestGrace) }}{{ $longestGrace = $grace }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $scrape := toString .Values.exporters.scrapeInterval }}
+{{- if not (regexMatch "^[0-9]+s$" $scrape) }}
+{{- fail (printf "exporters.scrapeInterval must be whole seconds, like 5s, not %s" $scrape) }}
+{{- end }}
+{{- $replaced := add $longestGrace $catchUp (trimSuffix "s" $scrape) }}
+{{- /* An old pod may stop for its whole grace after the new one is ready, and is seen gone one scrape later. */}}
+{{- if le (int64 $settle) (int64 $replaced) }}
+{{- fail (printf "releaseCheck.settleSeconds must be above the longest terminationGraceSeconds of the checked services + releaseCheck.catchUpSeconds + exporters.scrapeInterval (%d), not %s: no transfer would be judged after the replacement" (int64 $replaced) $settle) }}
 {{- end }}
 {{- $aftermath := include "ledger-lab.whole" (list "chaosAftermathSeconds" .Values.chaosAftermathSeconds true) }}
 {{- $upgradeStarted := now | unixEpoch }}
@@ -64,12 +81,12 @@ spec:
             - {name: UPGRADE_STARTED_AT, value: {{ $upgradeStarted | quote }}}
             {{- if $platform }}
             - {name: JUDGED_SINCE, value: ready}
-            - {name: CATCH_UP_SECONDS, value: {{ $catchUp | quote }}}
             {{- else }}
             - {name: JUDGED_SINCE, value: upgrade}
             - {name: ROLLOUT_SECONDS, value: {{ include "ledger-lab.whole" (list (printf "services.%s.rolloutSeconds" $name) (index $root.Values.services $name).rolloutSeconds false) | quote }}}
             {{- end }}
             - {name: SETTLE_SECONDS, value: {{ $settle | quote }}}
+            - {name: CATCH_UP_SECONDS, value: {{ $catchUp | quote }}}
             - {name: CHAOS_AFTERMATH_SECONDS, value: {{ $aftermath | quote }}}
           # A failed check's line is also the pod's termination message, read without its log.
           terminationMessagePolicy: FallbackToLogsOnError

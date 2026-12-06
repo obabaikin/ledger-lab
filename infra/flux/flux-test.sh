@@ -458,10 +458,11 @@ roleRef: apiGroup: rbac.authorization.k8s.io kind: Role name: prometheus-pods \
 subjects: - kind: ServiceAccount name: prometheus namespace: bank "
 check "the ServiceAccount is the one the chart's Prometheus runs as" \
   "$(grep -c '^      serviceAccountName: prometheus$' "$HERE/../helm/ledger-lab/templates/prometheus.yaml")" 1
-check "install.sh lets the chart's kube-state-metrics list and watch the Jobs and the HelmReleases of Flux's namespace, and nothing else" \
+check "install.sh lets the chart's kube-state-metrics list and watch the Jobs, the pods and the HelmReleases of Flux's namespace, and nothing else" \
   "$(applied_of Role kube-state-metrics)" \
   "apiVersion: rbac.authorization.k8s.io/v1 kind: Role metadata: name: kube-state-metrics namespace: $flux_namespace \
 rules: - apiGroups: [\"batch\"] resources: [\"jobs\"] verbs: [\"list\", \"watch\"] \
+- apiGroups: [\"\"] resources: [\"pods\"] verbs: [\"list\", \"watch\"] \
 - apiGroups: [\"helm.toolkit.fluxcd.io\"] resources: [\"helmreleases\"] verbs: [\"list\", \"watch\"] "
 check "that right is given to the ServiceAccount of kube-state-metrics in the bank's namespace" \
   "$(applied_of RoleBinding kube-state-metrics)" \

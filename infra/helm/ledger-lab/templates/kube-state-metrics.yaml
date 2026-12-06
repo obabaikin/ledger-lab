@@ -39,6 +39,9 @@ rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
     verbs: ["list", "watch"]
@@ -115,7 +118,9 @@ spec:
           args:
             - --port={{ $kubeState.port }}
             - --telemetry-port={{ $kubeState.telemetryPort }}
-            - --resources=jobs
+            - --resources=jobs,pods
+            # The release check finds a service's pods by this label (files/release_check.py).
+            - --metric-labels-allowlist=pods=[app.kubernetes.io/name]
             - --namespaces={{ .Release.Namespace }},{{ .Values.flux.namespace }}
             - --custom-resource-state-config-file={{ $configPath }}/{{ $configFile }}
             # The Go heap is collected before the limit, not killed at it.
