@@ -2,7 +2,9 @@
 periodMinutes: 3
 closing:
   settleDelay: 2m
-  checkWait: 1m
+  # Above control's longest poll (6 x 5 s), and short enough for the clients' reconciliation, started once the ledger's
+  # check is made, to finish by the deadline: polls at 160, 200 and 230 s after the period's end.
+  checkWait: 40s
   retryWait: 30s
   # Spring reads one number and one unit: 3m50s is refused.
   verdictDeadline: 230s
