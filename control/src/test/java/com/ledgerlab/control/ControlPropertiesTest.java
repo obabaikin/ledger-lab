@@ -48,6 +48,25 @@ class ControlPropertiesTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    private static ControlProperties withCheckWait(Duration checkWait, Duration requestTimeout) {
+        return new ControlProperties(
+            new ControlProperties.Periods(HOUR, MINUTE, Duration.ofMinutes(10), checkWait, FIVE_MINUTES, Duration.ofMinutes(40), RETENTION, COUNT_TIMEOUT),
+            null, null, null, null, null, null, null, null, null, new ControlProperties.Services(requestTimeout), null, null,
+            null, null, null, null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("a check wait not above the longest poll, six service calls, stops the start")
+    void a_check_wait_not_above_the_longest_poll_six_service_calls_stops_the_start() {
+        var requestTimeout = Duration.ofSeconds(5);
+
+        assertThatCode(() -> withCheckWait(Duration.ofSeconds(31), requestTimeout)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> withCheckWait(Duration.ofSeconds(30), requestTimeout))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("check-wait")
+            .hasMessageContaining("PT30S");
+    }
+
     @Test
     @DisplayName("a default range of the charts that is not one of the ranges stops the start")
     void a_default_range_of_the_charts_that_is_not_one_of_the_ranges_stops_the_start() {

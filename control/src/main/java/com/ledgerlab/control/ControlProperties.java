@@ -1,5 +1,6 @@
 package com.ledgerlab.control;
 
+import com.ledgerlab.control.periods.PeriodConductor;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -31,6 +32,15 @@ public record ControlProperties(
     Mail mail,
     Site site
 ) {
+    public ControlProperties {
+        var longestPoll = services.requestTimeout().multipliedBy(PeriodConductor.MOST_CALLS_IN_A_POLL);
+        if (periods.checkWait().compareTo(longestPoll) <= 0) {
+            throw new IllegalArgumentException(
+                "periods.check-wait must be above the longest poll, " + PeriodConductor.MOST_CALLS_IN_A_POLL + " x services.request-timeout = "
+                    + longestPoll + ", got " + periods.checkWait());
+        }
+    }
+
     /** Times other than {@link #length} and {@link #detailsRetention} count from a period's end. */
     public record Periods(
         Duration length,
