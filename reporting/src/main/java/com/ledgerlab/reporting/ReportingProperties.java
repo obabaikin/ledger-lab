@@ -18,6 +18,7 @@ public record ReportingProperties(
         Duration retention,
         Duration partitionsAhead,
         Duration maintenanceInterval,
+        Duration maintenanceOffset,
         Duration lockTimeout
     ) {
         /** Partitions are named to the minute of their period's start. */

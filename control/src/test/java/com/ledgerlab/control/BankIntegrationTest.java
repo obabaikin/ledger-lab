@@ -31,7 +31,7 @@ abstract class BankIntegrationTest extends IntegrationTest {
     protected static final Instant NEXT_PERIOD = PERIOD.plus(LENGTH);
     protected static final Duration CLOSE_DELAY = Duration.ofSeconds(60);
     protected static final Duration SETTLE_DELAY = Duration.ofMinutes(10);
-    protected static final Duration CHECK_WAIT = Duration.ofMinutes(5);
+    protected static final Duration CHECK_WAIT = Duration.ofMinutes(2);
     protected static final Duration RETRY_WAIT = Duration.ofMinutes(5);
     protected static final Duration VERDICT_DEADLINE = Duration.ofMinutes(40);
 

@@ -5,6 +5,8 @@ spring:
 control:
   periods:
     tick-interval: 1h
+    # Not retry-wait, so a poll's lease shows which of the two it took.
+    check-wait: 2m
     # Above services.request-timeout, so a count slower than an ordinary call still counts.
     count-timeout: 2s
   outside:

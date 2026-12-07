@@ -14,6 +14,9 @@ on the gateway's shared scheduler pushed p99 above 1 s ([p99 analysis](../result
   reporting, generator). A per-minute task creates partitions 6 hours ahead (313 took 21 MB per connection and
   Postgres out of memory) and drops expired ones, each in its own transaction under a 2 s lock timeout. A `DEFAULT`
   partition catches strays, so a missing partition never stops the bank.
+- **Each service maintains its partitions a set time after the hour** (gateway 45 min, ledger 48, reporting 51,
+  generator 54), after a rollout and apart from each other. It counts from now less that offset: at least 5 h 06 min of
+  partitions stay ahead, and rows drop after the retention plus the offset, so 4 hours are always kept.
 - **4 hours, one setting** (`retentionHours`) for services, reconciliation and topics, capped at 600 MiB a partition.
 - **The idempotency window is the retention**: keys live in an unpartitioned table (clients ask by key alone) and are
   deleted per minute, 10,000 per statement, avoiding a burst of 1.44 million.

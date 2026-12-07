@@ -236,7 +236,7 @@ class PeriodCheckTest extends IntegrationTest {
     }
 
     @Test
-    void balances_and_checks_kept_longer_than_their_retention_are_deleted_by_the_next_check() {
+    void a_period_check_deletes_no_balances_or_checks_however_old() {
         onePostingInANewBank();
         var expired = period.start().minus(periodsProperties.snapshotRetention()).minus(Duration.ofHours(1));
         var held = period.start().minus(periodsProperties.snapshotRetention()).plus(Duration.ofHours(1));
@@ -249,8 +249,8 @@ class PeriodCheckTest extends IntegrationTest {
         check();
 
         assertThat(jdbc.sql("SELECT period_start FROM account_snapshots WHERE account_no = 1 AND balance_cents = 0").query(Timestamp.class).list())
-            .extracting(Timestamp::toInstant).containsExactly(held);
+            .extracting(Timestamp::toInstant).containsExactlyInAnyOrder(expired, held);
         assertThat(jdbc.sql("SELECT period_start FROM period_checks WHERE report = '{}'").query(Timestamp.class).list())
-            .extracting(Timestamp::toInstant).containsExactly(held);
+            .extracting(Timestamp::toInstant).containsExactlyInAnyOrder(expired, held);
     }
 }

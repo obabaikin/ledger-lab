@@ -31,6 +31,21 @@ public record ControlProperties(
     Mail mail,
     Site site
 ) {
+    /**
+     * Calls a poll of a period's checks makes at most, one above its longest path: the check, the clients' reconciliation,
+     * reporting's numbers, the books and, failing at the deadline, reporting's numbers again.
+     */
+    public static final int MOST_CALLS_IN_A_POLL = 6;
+
+    public ControlProperties {
+        var longestPoll = services.requestTimeout().multipliedBy(MOST_CALLS_IN_A_POLL);
+        if (periods.checkWait().compareTo(longestPoll) <= 0) {
+            throw new IllegalArgumentException(
+                "periods.check-wait must be above the longest poll, " + MOST_CALLS_IN_A_POLL + " x services.request-timeout = "
+                    + longestPoll + ", got " + periods.checkWait());
+        }
+    }
+
     /** Times other than {@link #length} and {@link #detailsRetention} count from a period's end. */
     public record Periods(
         Duration length,

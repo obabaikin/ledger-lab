@@ -39,7 +39,7 @@ class PartitionsTest extends IntegrationTest {
     /** The other tests of this context find the partitions a generator started now would have. */
     @AfterEach
     void partitionsAsOfNow() {
-        var newest = periodOf(Instant.now().plus(props.periods().partitionsAhead())).start();
+        var newest = periodOf(Instant.now().minus(offset()).plus(props.periods().partitionsAhead())).start();
         for (var table : PartitionedTable.values()) {
             jdbcTemplate.update("DELETE FROM " + PartitionRepository.defaultPartition(table));
             for (var start : partitionRepository.periodStarts(table)) {
@@ -49,6 +49,15 @@ class PartitionsTest extends IntegrationTest {
             }
         }
         partitions.maintain(Instant.now());
+    }
+
+    private Duration offset() {
+        return props.periods().maintenanceOffset();
+    }
+
+    /** The time partition maintenance works from at the test's now. */
+    private Instant shifted() {
+        return now.minus(offset());
     }
 
     private Period periodOf(Instant instant) {
@@ -68,8 +77,8 @@ class PartitionsTest extends IntegrationTest {
     void a_started_generator_has_a_partition_for_every_period_from_the_oldest_it_holds_to_the_time_ahead(PartitionedTable table) {
         var starts = partitionRepository.periodStarts(table);
 
-        var oldest = periodOf(now.minus(props.periods().retention())).start();
-        var newest = periodOf(now.plus(props.periods().partitionsAhead())).start();
+        var oldest = periodOf(shifted().minus(props.periods().retention())).start();
+        var newest = periodOf(shifted().plus(props.periods().partitionsAhead())).start();
         assertThat(starts).first().isEqualTo(oldest);
         assertThat(starts).last().isEqualTo(newest);
         assertThat(starts).hasSize((int) (Duration.between(oldest, newest).dividedBy(props.periods().length()) + 1));
@@ -80,19 +89,37 @@ class PartitionsTest extends IntegrationTest {
     @Test
     void a_generator_started_with_a_shorter_period_length_than_its_partitions_refuses_to_start_and_drops_none_of_them() {
         var before = partitionRepository.periodStarts(PartitionedTable.INTENTS);
-        var p = props;
-        var q = p.periods();
-        var shorter = new GeneratorProperties(p.gatewayUrl(), p.connectTimeout(), p.requestTimeout(), p.maxAttempts(), p.retryBackoff(),
-            p.maxInFlight(), p.load(), p.accounts(), p.journal(),
-            new GeneratorProperties.Periods(Duration.ofMinutes(1), q.retention(), q.partitionsAhead(), q.maintenanceInterval(), q.lockTimeout(),
-                q.unpartitionedDeleteBatch()),
-            p.reconciliation(), p.totals(), p.lease(), p.minutes(), p.profile());
-        var restarted = new Partitions(partitionRepository, shorter, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
+        var restarted = startedWith(Duration.ofMinutes(1), offset());
 
         assertThatThrownBy(restarted::afterPropertiesSet)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining(PartitionedTable.INTENTS.tableName() + "_p");
         assertThat(partitionRepository.periodStarts(PartitionedTable.INTENTS)).isEqualTo(before);
+    }
+
+    @Test
+    void a_generator_started_with_a_maintenance_offset_below_zero_or_not_below_the_partitions_ahead_less_a_period_refuses_to_start_and_changes_no_partition() {
+        var before = partitionRepository.periodStarts(PartitionedTable.INTENTS);
+        var q = props.periods();
+
+        for (var offset : new Duration[] {Duration.ofMinutes(-1), q.partitionsAhead().minus(q.length())}) {
+            assertThatThrownBy(startedWith(q.length(), offset)::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("maintenance-offset " + offset)
+                .hasMessageContaining("partitions-ahead " + q.partitionsAhead());
+        }
+        assertThat(partitionRepository.periodStarts(PartitionedTable.INTENTS)).isEqualTo(before);
+    }
+
+    private Partitions startedWith(Duration length, Duration offset) {
+        var p = props;
+        var q = p.periods();
+        var other = new GeneratorProperties(p.gatewayUrl(), p.connectTimeout(), p.requestTimeout(), p.maxAttempts(), p.retryBackoff(),
+            p.maxInFlight(), p.load(), p.accounts(), p.journal(),
+            new GeneratorProperties.Periods(length, q.retention(), q.partitionsAhead(), q.maintenanceInterval(), offset, q.lockTimeout(),
+                q.unpartitionedDeleteBatch()),
+            p.reconciliation(), p.totals(), p.lease(), p.minutes(), p.profile());
+        return new Partitions(partitionRepository, other, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
     }
 
     @Test
@@ -108,24 +135,37 @@ class PartitionsTest extends IntegrationTest {
 
     @ParameterizedTest
     @EnumSource(PartitionedTable.class)
-    void a_partition_is_dropped_once_its_whole_period_is_older_than_the_retention_and_the_next_one_stays(PartitionedTable table) {
-        var oldest = periodOf(now.minus(props.periods().retention()));
+    void a_partition_ahead_is_created_once_the_time_less_the_maintenance_offset_reaches_its_start_less_the_time_ahead_not_before(PartitionedTable table) {
+        var next = periodOf(shifted().plus(props.periods().partitionsAhead())).next();
+        var due = next.start().minus(props.periods().partitionsAhead()).plus(offset());
+
+        partitions.maintain(due.minusMillis(1));
+        assertThat(partitionRepository.periodStarts(table)).doesNotContain(next.start());
+
+        partitions.maintain(due);
+        assertThat(partitionRepository.periodStarts(table)).contains(next.start());
+    }
+
+    @ParameterizedTest
+    @EnumSource(PartitionedTable.class)
+    void a_partition_is_dropped_once_its_whole_period_is_older_than_the_retention_plus_the_maintenance_offset_and_the_next_one_stays(PartitionedTable table) {
+        var oldest = periodOf(shifted().minus(props.periods().retention()));
         assertThat(partitionRepository.periodStarts(table)).contains(oldest.start(), oldest.end());
 
-        partitions.maintain(oldest.end().plus(props.periods().retention()).minusMillis(1));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()).minusMillis(1));
         assertThat(partitionRepository.periodStarts(table)).contains(oldest.start());
 
-        partitions.maintain(oldest.end().plus(props.periods().retention()));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()));
         assertThat(partitionRepository.periodStarts(table)).doesNotContain(oldest.start()).contains(oldest.end());
     }
 
     @Test
     void the_journal_of_a_period_goes_with_its_partitions_and_the_next_periods_stays() {
-        var oldest = periodOf(now.minus(props.periods().retention()));
+        var oldest = periodOf(shifted().minus(props.periods().retention()));
         var dropped = agreed(oldest.start().plusSeconds(1));
         var kept = agreed(oldest.end().plusSeconds(1));
 
-        partitions.maintain(oldest.end().plus(props.periods().retention()));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()));
 
         assertThat(jdbcTemplate.queryForList("SELECT transfer_id FROM intents", java.util.UUID.class)).containsExactly(kept);
         assertThat(outcomeRows(dropped)).isZero();
@@ -154,7 +194,7 @@ class PartitionsTest extends IntegrationTest {
         intent(beyond.start().plusSeconds(1));
         var failuresBefore = failures();
 
-        partitions.maintain(beyond.start().minus(props.periods().partitionsAhead()).plus(props.periods().length()));
+        partitions.maintain(beyond.start().minus(props.periods().partitionsAhead()).plus(props.periods().length()).plus(offset()));
 
         assertThat(partitionRepository.periodStarts(PartitionedTable.INTENTS)).doesNotContain(beyond.start()).contains(beyond.end());
         assertThat(partitionRepository.periodStarts(PartitionedTable.OUTCOMES)).contains(beyond.start(), beyond.end());
@@ -177,12 +217,12 @@ class PartitionsTest extends IntegrationTest {
             assertThat(gauge(Partitions.UNPARTITIONED_ROWS_METRIC, table)).isEqualTo(rows);
         }
 
-        partitions.maintain(current.end().plus(props.periods().retention()).minusMillis(1));
+        partitions.maintain(current.end().plus(props.periods().retention()).plus(offset()).minusMillis(1));
         for (var table : PartitionedTable.values()) {
             assertThat(gauge(Partitions.UNPARTITIONED_ROWS_METRIC, table)).isEqualTo(rows);
         }
 
-        partitions.maintain(current.end().plus(props.periods().retention()));
+        partitions.maintain(current.end().plus(props.periods().retention()).plus(offset()));
         for (var table : PartitionedTable.values()) {
             assertThat(gauge(Partitions.UNPARTITIONED_ROWS_METRIC, table)).isZero();
         }

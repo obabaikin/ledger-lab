@@ -21,6 +21,7 @@ import com.ledgerlab.control.reporting.PeriodStats;
 import com.ledgerlab.control.reporting.ReportingClient;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
 import java.util.Map;
@@ -130,16 +131,17 @@ public class PeriodConductor {
             switch (period.state()) {
                 case OPEN -> open(period, now);
                 case CLOSING -> {
-                    if (tookNextAction(period, now)) {
+                    if (tookNextAction(period, now, props.retryWait())) {
                         close(period, now);
                     }
                 }
                 case DRAINING -> {
-                    if (tookNextAction(period, now)) {
-                        if (period.gatewayCounts() == null || period.ledgerCounts() == null) {
-                            count(period, now);
-                        } else {
+                    var counted = period.gatewayCounts() != null && period.ledgerCounts() != null;
+                    if (tookNextAction(period, now, counted ? props.checkWait() : props.retryWait())) {
+                        if (counted) {
                             askWhetherChecked(period, now);
+                        } else {
+                            count(period, now);
                         }
                     }
                 }
@@ -153,13 +155,13 @@ public class PeriodConductor {
         }
     }
 
-    private boolean tookNextAction(BankPeriod period, Instant now) {
-        return periods.takeNextAction(period.start(), period.state(), now, retryAt(period, now)) == 1;
+    private boolean tookNextAction(BankPeriod period, Instant now, Duration wait) {
+        return periods.takeNextAction(period.start(), period.state(), now, nextTryAt(period, now, wait)) == 1;
     }
 
     /** The deadline itself is a time to act at: the period then fails with the reason, without waiting for the next try. */
-    private Instant retryAt(BankPeriod period, Instant now) {
-        var retry = now.plus(props.retryWait());
+    private Instant nextTryAt(BankPeriod period, Instant now, Duration wait) {
+        var retry = now.plus(wait);
         var deadline = deadlineOf(period);
         return deadline.isAfter(now) && deadline.isBefore(retry) ? deadline : retry;
     }
@@ -246,8 +248,7 @@ public class PeriodConductor {
             return;
         }
         called(PeriodCall.LEDGER_REQUEST_CHECK, () -> ledger.requestCheck(start));
-        called(PeriodCall.GENERATOR_START_RECONCILIATION, () -> generator.startReconciliation(start));
-        log.info("Period {}: counted, the ledger's check and the clients' reconciliation started", start);
+        log.info("Period {}: counted, the ledger's check requested", start);
         if (pastDeadline) {
             askWhetherChecked(Objects.requireNonNull(periods.find(start), "the period just counted"), now);
         }
@@ -268,6 +269,10 @@ public class PeriodConductor {
             // Asking again is harmless: the ledger does not start a check that is running or kept, and one that restarted forgot it.
             periods.markCheckRequested(start, now);
             called(PeriodCall.LEDGER_REQUEST_CHECK, () -> ledger.requestCheck(start));
+            if (pastDeadline) {
+                failed(period, PeriodFailure.LEDGER_CHECK_UNAVAILABLE, bank, inLedger, null, now, "check missing, ledger: " + summary(checkReply));
+            }
+            return;
         }
         var clientReply = called(PeriodCall.GENERATOR_RECONCILIATION, () -> generator.reconciliation(start));
         if (refusedWith(clientReply, HttpStatus.NOT_FOUND)) {
@@ -275,11 +280,9 @@ public class PeriodConductor {
             return;
         }
         var client = clientReport(period, clientReply, now);
-        if (check == null || client == null) {
+        if (client == null) {
             if (pastDeadline) {
-                failed(
-                    period, check == null ? PeriodFailure.LEDGER_CHECK_UNAVAILABLE : PeriodFailure.CLIENT_RECONCILIATION_UNAVAILABLE, bank, inLedger, null,
-                    now, "check " + (check == null ? "missing" : "made") + ", generator: " + summary(clientReply));
+                failed(period, PeriodFailure.CLIENT_RECONCILIATION_UNAVAILABLE, bank, inLedger, null, now, "check made, generator: " + summary(clientReply));
             }
             return;
         }

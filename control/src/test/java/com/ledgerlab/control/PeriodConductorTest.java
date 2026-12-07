@@ -176,32 +176,75 @@ class PeriodConductorTest extends BankIntegrationTest {
     }
 
     @Test
-    @DisplayName("once the counts agree, the check and the clients' reconciliation start at once and are asked about after the wait, then every wait")
-    void once_the_counts_agree_the_check_and_the_clients_reconciliation_start_at_once_and_are_asked_about_after_the_wait_then_every_wait() {
+    @DisplayName("once the counts agree, the check starts at once and is asked about after the check wait, then every check wait")
+    void once_the_counts_agree_the_check_starts_at_once_and_is_asked_about_after_the_check_wait_then_every_check_wait() {
         bankStartedIn(PERIOD);
         bankAnswersFor(PERIOD);
         checkNotMade(PERIOD);
-        generator.answer("GET", forPeriod(GeneratorApi.RECONCILIATION_PATH, PERIOD), 200, clientReconciliation(PERIOD, "RUNNING"));
         conductor.tick(closingTimeOf(PERIOD));
 
         conductor.tick(countTimeOf(PERIOD));
         assertThat(checkRequests(PERIOD)).isEqualTo(1);
-        assertThat(clientRequests(PERIOD)).isEqualTo(1);
 
         ticks(countTimeOf(PERIOD).plus(STEP), askTimeOf(PERIOD), STEP);
         assertThat(calls(PeriodCall.LEDGER_CHECK)).isZero();
-        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isZero();
 
-        ticks(askTimeOf(PERIOD), askTimeOf(PERIOD).plus(RETRY_WAIT), STEP);
+        ticks(askTimeOf(PERIOD), askTimeOf(PERIOD).plus(CHECK_WAIT), STEP);
         assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(1);
-        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isEqualTo(1);
-        assertThat(clientRequests(PERIOD)).isEqualTo(1);
 
         ledger.answer("GET", forPeriod(LedgerApi.CHECK_PATH, PERIOD), 200, mapOf("check", check(true)));
-        generator.answer("GET", forPeriod(GeneratorApi.RECONCILIATION_PATH, PERIOD), 200, clientReconciliation(PERIOD, "DONE"));
-        conductor.tick(askTimeOf(PERIOD).plus(RETRY_WAIT));
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT));
         assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(2);
         assertThat(stateOf(PERIOD)).isEqualTo("RECONCILED");
+    }
+
+    @Test
+    @DisplayName("the count does not call the generator; the first poll with the check made starts the clients' reconciliation, one without it does not")
+    void the_count_does_not_call_the_generator_the_first_poll_with_the_check_made_starts_the_clients_reconciliation_one_without_it_does_not() {
+        bankStartedIn(PERIOD);
+        bankAnswersFor(PERIOD);
+        checkNotMade(PERIOD);
+        generator.answer("GET", forPeriod(GeneratorApi.RECONCILIATION_PATH, PERIOD), 200, clientReconciliation(PERIOD, "NOT_STARTED"));
+        conductor.tick(closingTimeOf(PERIOD));
+
+        conductor.tick(countTimeOf(PERIOD));
+        assertThat(calls(PeriodCall.GENERATOR_START_RECONCILIATION)).isZero();
+        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isZero();
+
+        conductor.tick(askTimeOf(PERIOD));
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(1);
+        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isZero();
+        assertThat(clientRequests(PERIOD)).isZero();
+
+        ledger.answer("GET", forPeriod(LedgerApi.CHECK_PATH, PERIOD), 200, mapOf("check", check(true)));
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT));
+        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isEqualTo(1);
+        assertThat(clientRequests(PERIOD)).isEqualTo(1);
+        assertThat(stateOf(PERIOD)).isEqualTo("DRAINING");
+    }
+
+    @Test
+    @DisplayName("after a poll without a verdict the next poll is a check wait later, and not later than the deadline")
+    void after_a_poll_without_a_verdict_the_next_poll_is_a_check_wait_later_and_not_later_than_the_deadline() {
+        bankStartedIn(PERIOD);
+        bankAnswersFor(PERIOD);
+        checkNotMade(PERIOD);
+        conductor.tick(closingTimeOf(PERIOD));
+        conductor.tick(countTimeOf(PERIOD));
+        conductor.tick(askTimeOf(PERIOD));
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(1);
+
+        ticks(askTimeOf(PERIOD).plus(STEP), askTimeOf(PERIOD).plus(CHECK_WAIT), STEP);
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(1);
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT));
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(2);
+
+        var lessThanACheckWaitBeforeTheDeadline = deadlineOf(PERIOD).minus(CHECK_WAIT.dividedBy(2));
+        conductor.tick(lessThanACheckWaitBeforeTheDeadline);
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(3);
+        conductor.tick(deadlineOf(PERIOD));
+        assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(4);
+        assertThat(periodView(PERIOD).get("failure")).isEqualTo("LEDGER_CHECK_UNAVAILABLE");
     }
 
     @Test
@@ -424,8 +467,8 @@ class PeriodConductorTest extends BankIntegrationTest {
         assertThat(calls(PeriodCall.GATEWAY_SUMMARY)).isEqualTo(1);
         assertThat(calls(PeriodCall.LEDGER_RECONCILIATION)).isEqualTo(1);
         assertThat(checkRequests(PERIOD)).isEqualTo(1);
-        assertThat(clientRequests(PERIOD)).isEqualTo(1);
         assertThat(calls(PeriodCall.LEDGER_CHECK)).isEqualTo(1);
+        assertThat(calls(PeriodCall.GENERATOR_RECONCILIATION)).isEqualTo(1);
         assertThat(calls(PeriodCall.LEDGER_BOOKS)).isEqualTo(1);
     }
 
@@ -599,7 +642,7 @@ class PeriodConductorTest extends BankIntegrationTest {
         assertThat(stateOf(PERIOD)).isEqualTo("DRAINING");
 
         ledger.answer("GET", forPeriod(LedgerApi.CHECK_PATH, PERIOD), 200, mapOf("check", check(true)));
-        conductor.tick(askTimeOf(PERIOD).plus(RETRY_WAIT));
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT));
         assertThat(stateOf(PERIOD)).isEqualTo("RECONCILED");
         assertThat(checkRequests(PERIOD)).isEqualTo(2);
     }
@@ -613,21 +656,20 @@ class PeriodConductorTest extends BankIntegrationTest {
         generator.answer("GET", path, 200, clientReconciliation(PERIOD, "NOT_STARTED"));
         conductor.tick(closingTimeOf(PERIOD));
         conductor.tick(countTimeOf(PERIOD));
-        assertThat(clientRequests(PERIOD)).isEqualTo(1);
 
         conductor.tick(askTimeOf(PERIOD));
-        assertThat(clientRequests(PERIOD)).isEqualTo(2);
+        assertThat(clientRequests(PERIOD)).isEqualTo(1);
 
         generator.answer("GET", path, 200, clientReconciliation(PERIOD, "RUNNING"));
-        conductor.tick(askTimeOf(PERIOD).plus(RETRY_WAIT));
-        assertThat(clientRequests(PERIOD)).isEqualTo(2);
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT));
+        assertThat(clientRequests(PERIOD)).isEqualTo(1);
 
         generator.answer("GET", path, 200, mapOf("periodStart", PERIOD, "state", "FAILED", "failure", "GATEWAY_UNAVAILABLE", "report", null));
-        conductor.tick(askTimeOf(PERIOD).plus(RETRY_WAIT.multipliedBy(2)));
-        assertThat(clientRequests(PERIOD)).isEqualTo(3);
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT.multipliedBy(2)));
+        assertThat(clientRequests(PERIOD)).isEqualTo(2);
 
         generator.answer("GET", path, 200, clientReconciliation(PERIOD, "DONE"));
-        conductor.tick(askTimeOf(PERIOD).plus(RETRY_WAIT.multipliedBy(3)));
+        conductor.tick(askTimeOf(PERIOD).plus(CHECK_WAIT.multipliedBy(3)));
         assertThat(stateOf(PERIOD)).isEqualTo("RECONCILED");
     }
 

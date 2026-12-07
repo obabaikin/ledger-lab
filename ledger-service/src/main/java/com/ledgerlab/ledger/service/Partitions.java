@@ -3,6 +3,7 @@ package com.ledgerlab.ledger.service;
 import com.ledgerlab.ledger.domain.Period;
 import com.ledgerlab.ledger.persistence.PartitionRepository;
 import com.ledgerlab.ledger.persistence.PartitionedTable;
+import com.ledgerlab.ledger.persistence.PeriodRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -34,6 +35,7 @@ public class Partitions implements InitializingBean {
     private static final Logger log = LoggerFactory.getLogger(Partitions.class);
 
     private final PartitionRepository partitions;
+    private final PeriodRepository periods;
     private final PeriodsProperties props;
     private final Clock clock;
     private final TransactionTemplate tx;
@@ -41,8 +43,16 @@ public class Partitions implements InitializingBean {
     private final Map<PartitionedTable, AtomicLong> ahead = new EnumMap<>(PartitionedTable.class);
     private final Map<PartitionedTable, AtomicLong> unpartitionedRows = new EnumMap<>(PartitionedTable.class);
 
-    public Partitions(PartitionRepository partitions, PeriodsProperties props, Clock clock, TransactionTemplate tx, MeterRegistry registry) {
+    public Partitions(
+        PartitionRepository partitions,
+        PeriodRepository periods,
+        PeriodsProperties props,
+        Clock clock,
+        TransactionTemplate tx,
+        MeterRegistry registry
+    ) {
         this.partitions = partitions;
+        this.periods = periods;
         this.props = props;
         this.clock = clock;
         this.tx = tx;
@@ -67,8 +77,18 @@ public class Partitions implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
+        requireOffsetWithinPartitionsAhead();
         requireOneLength();
         maintain(clock.instant());
+    }
+
+    /** A larger offset would leave less than a period of partitions ahead of now. */
+    private void requireOffsetWithinPartitionsAhead() {
+        var offset = props.maintenanceOffset();
+        if (offset.isNegative() || offset.compareTo(props.partitionsAhead().minus(props.length())) >= 0) {
+            throw new IllegalStateException("ledger.periods.maintenance-offset %s must be at least 0 and below partitions-ahead %s minus length %s"
+                .formatted(offset, props.partitionsAhead(), props.length()));
+        }
     }
 
     /** A partition cut for a longer period would be dropped by this length's arithmetic before its rows are old enough. */
@@ -88,10 +108,12 @@ public class Partitions implements InitializingBean {
     }
 
     public void maintain(Instant now) {
+        var shifted = now.minus(props.maintenanceOffset());
         for (var table : PartitionedTable.values()) {
-            createMissing(table, now);
-            dropExpired(table, now);
+            createMissing(table, shifted);
+            dropExpired(table, shifted);
         }
+        deleteChecksBefore(Period.containing(shifted.minus(props.snapshotRetention()), props.length()).start());
         measure(now);
     }
 
@@ -106,10 +128,10 @@ public class Partitions implements InitializingBean {
         return Objects.requireNonNull(gauges.get(table), "a gauge per table");
     }
 
-    private void createMissing(PartitionedTable table, Instant now) {
+    private void createMissing(PartitionedTable table, Instant shifted) {
         var existing = partitions.periodStarts(table);
-        var last = now.plus(props.partitionsAhead());
-        for (var period = Period.containing(now.minus(props.retention()), props.length()); !period.start().isAfter(last); period = period.next()) {
+        var last = shifted.plus(props.partitionsAhead());
+        for (var period = Period.containing(shifted.minus(props.retention()), props.length()); !period.start().isAfter(last); period = period.next()) {
             if (!existing.contains(period.start())) {
                 var missing = period;
                 // Each in its own transaction: one that cannot be created leaves the others in place.
@@ -118,8 +140,8 @@ public class Partitions implements InitializingBean {
         }
     }
 
-    private void dropExpired(PartitionedTable table, Instant now) {
-        var horizon = now.minus(props.retention());
+    private void dropExpired(PartitionedTable table, Instant shifted) {
+        var horizon = shifted.minus(props.retention());
         for (var start : partitions.periodStarts(table)) {
             if (!start.plus(props.length()).isAfter(horizon)) {
                 attempt("drop", table, start, () -> partitions.drop(table, start, props.lockTimeout()));
@@ -137,6 +159,15 @@ public class Partitions implements InitializingBean {
         } catch (DataAccessException e) {
             failures.increment();
             log.warn("Could not delete the rows of {} outside partitions from before {}", table.tableName(), oldestHeld, e);
+        }
+    }
+
+    private void deleteChecksBefore(Instant oldestHeld) {
+        try {
+            periods.deleteChecksBefore(oldestHeld);
+        } catch (DataAccessException e) {
+            failures.increment();
+            log.warn("Could not delete the balances and checks of the periods from before {}", oldestHeld, e);
         }
     }
 

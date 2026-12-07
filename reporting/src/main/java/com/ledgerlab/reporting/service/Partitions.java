@@ -65,8 +65,18 @@ public class Partitions implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
+        requireOffsetWithinPartitionsAhead();
         requireOneLength();
         maintain(clock.instant());
+    }
+
+    /** A larger offset would leave less than a period of partitions ahead of now. */
+    private void requireOffsetWithinPartitionsAhead() {
+        var offset = props.maintenanceOffset();
+        if (offset.isNegative() || offset.compareTo(props.partitionsAhead().minus(props.length())) >= 0) {
+            throw new IllegalStateException("reporting.periods.maintenance-offset %s must be at least 0 and below partitions-ahead %s minus length %s"
+                .formatted(offset, props.partitionsAhead(), props.length()));
+        }
     }
 
     /** A partition cut for a longer period would be dropped by this length's arithmetic before its rows are old enough. */
@@ -84,8 +94,9 @@ public class Partitions implements InitializingBean {
     }
 
     public void maintain(Instant now) {
-        createMissing(now);
-        dropExpired(now);
+        var shifted = now.minus(props.maintenanceOffset());
+        createMissing(shifted);
+        dropExpired(shifted);
         measure(now);
     }
 
@@ -94,10 +105,10 @@ public class Partitions implements InitializingBean {
         unpartitionedRows.set(partitions.rowsOutsidePartitions());
     }
 
-    private void createMissing(Instant now) {
+    private void createMissing(Instant shifted) {
         var existing = partitions.periodStarts();
-        var last = now.plus(props.partitionsAhead());
-        for (var period = Period.containing(now.minus(props.retention()), props.length()); !period.start().isAfter(last); period = period.next()) {
+        var last = shifted.plus(props.partitionsAhead());
+        for (var period = Period.containing(shifted.minus(props.retention()), props.length()); !period.start().isAfter(last); period = period.next()) {
             if (!existing.contains(period.start())) {
                 var missing = period;
                 // Each in its own transaction: one that cannot be created leaves the others in place.
@@ -106,8 +117,8 @@ public class Partitions implements InitializingBean {
         }
     }
 
-    private void dropExpired(Instant now) {
-        var horizon = now.minus(props.retention());
+    private void dropExpired(Instant shifted) {
+        var horizon = shifted.minus(props.retention());
         for (var start : partitions.periodStarts()) {
             if (!start.plus(props.length()).isAfter(horizon)) {
                 attempt("drop", start, () -> partitions.drop(start, props.lockTimeout()));

@@ -59,6 +59,7 @@ public record GatewayProperties(
         Duration retention,
         Duration partitionsAhead,
         Duration maintenanceInterval,
+        Duration maintenanceOffset,
         Duration lockTimeout,
         Duration keyCleanupInterval,
         int keyCleanupBatch,
