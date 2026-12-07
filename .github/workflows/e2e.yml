@@ -23,9 +23,16 @@ env:
   MODULES: ledger-service gateway generator control reporting
 
 jobs:
-  # On main the test runs exactly CI's GHCR images, so it waits for them in a job of its own, outside the time limit.
+  # On main and on this repository's pull requests the test runs exactly CI's GHCR images, so it waits for them in a
+  # job of its own, outside the time limit. A push to main whose tree and parent's tree a pull request's run passed
+  # is not run again: that run's images are the ones main deploys.
   images-ready:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main'
+      || (github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && contains(github.event.pull_request.labels.*.name, 'e2e')
+          && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -33,10 +40,13 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.changed.outputs.mode }}
+      tested: ${{ steps.tested.outputs.tested }}
     env:
-      CI_WORKFLOW: .github/workflows/ci.yml
       IMAGES_JOB: images
-      POLL_SECONDS: 30
+      # CI's run of this push or pull request, not of a tag on the same commit.
+      CI_EVENT: ${{ github.event_name == 'pull_request' && 'pull_request' || 'push' }}
+      CI_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      CI_BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,35 +60,62 @@ jobs:
           if git cat-file -e HEAD^:infra/flux/release.sh 2>/dev/null; then base_flux=yes; fi
           mode=$(infra/e2e/scenario.py mode --event "$GITHUB_EVENT_NAME" --changed "$code" --base-flux "$base_flux")
           echo "mode=$mode" >>"$GITHUB_OUTPUT"
-      # CI's run of this push, not of a tag on the same commit.
-      - name: Wait for CI's images job of this commit
-        if: steps.changed.outputs.mode != 'skip'
+      - name: Tested on a pull request already
+        id: tested
+        if: github.event_name == 'push' && steps.changed.outputs.mode != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
+          NOT_TESTED: 3
         run: |
-          while :; do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100" \
-              --jq "[.workflow_runs[] | select(.path == \"$CI_WORKFLOW\")] | max_by(.created_at) | .id // empty")
-            job=""
-            if [ -n "$run" ]; then
-              job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-                --jq "[.jobs[] | select(.name == \"$IMAGES_JOB\")] | last | if . then \"\\(.status) \\(.conclusion)\" else \"\" end")
-            fi
-            case "$job" in
-              "completed success") echo "images: pushed"; exit 0 ;;
-              completed*) echo "CI's $IMAGES_JOB job ended as: ${job#completed }" >&2; exit 1 ;;
-              *) echo "CI's $IMAGES_JOB job: ${job:-not started}"; sleep "$POLL_SECONDS" ;;
-            esac
-          done
+          tested=$(infra/ci/tested-on-pr.sh) && code=0 || code=$?
+          if [ "$code" -eq 0 ]; then
+            echo "tested on $tested: the scenario is not run again"
+            echo "tested=$tested" >>"$GITHUB_OUTPUT"
+          elif [ "$code" -eq "$NOT_TESTED" ]; then
+            echo "no pull request's run passed this tree over its parent's: the scenario runs"
+          else
+            exit "$code"
+          fi
+      - name: The tested images are in GHCR
+        if: steps.tested.outputs.tested != ''
+        run: |
+          missing=$(infra/ci/missing-images.sh)
+          if [ -n "$missing" ]; then
+            echo "no image in GHCR for: $missing" >&2
+            exit 1
+          fi
+      - name: Wait for CI's images job of this commit
+        if: steps.changed.outputs.mode != 'skip' && steps.tested.outputs.tested == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/ci/ci-job.sh "$IMAGES_JOB" "$CI_COMMIT" "$CI_EVENT" "$CI_BRANCH"
+
+  # CI builds the images beside its tests, not after them, so a commit is ready only once they passed too.
+  ci-tests:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TESTS_JOB: tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for CI's tests job of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/ci/ci-job.sh "$TESTS_JOB" "$GITHUB_SHA" push main
 
   e2e:
     needs: images-ready
+    # A pull request's run is decided by images-ready alone.
     if: >-
-      (needs.images-ready.result == 'success' || needs.images-ready.result == 'skipped') && !cancelled()
-      && (github.event_name != 'pull_request'
-          || (github.event.pull_request.head.repo.full_name == github.repository
-              && contains(github.event.pull_request.labels.*.name, 'e2e')
-              && (github.event.action != 'labeled' || github.event.label.name == 'e2e')))
+      !cancelled() && needs.images-ready.outputs.tested == ''
+      && (needs.images-ready.result == 'success'
+          || (needs.images-ready.result == 'skipped' && github.event_name != 'pull_request'))
     runs-on: ubuntu-latest
     # The chain takes up to 19 minutes on k3d, the verdicts up to 17; WAITS_MINUTES follows this number.
     timeout-minutes: 60
@@ -101,8 +138,9 @@ jobs:
       HELM_SHA256: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
       NODE_CPUS: 4
       GRADLE_OPTS: -Dorg.gradle.daemon=false
-      # On main the commit's images are exactly those the server will pull (infra/k3d/images.sh).
-      COMMIT_IMAGES_SOURCE: ${{ github.ref == 'refs/heads/main' && 'registry' || 'any' }}
+      # The commit's images are exactly those the server will pull (infra/k3d/images.sh): on main, and on a pull
+      # request whose CI pushed them, so main need not test them again.
+      COMMIT_IMAGES_SOURCE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && 'registry' || 'any' }}
     steps:
       - name: The moment the waits give up
         run: echo "E2E_DEADLINE=$(($(date +%s) + WAITS_MINUTES * 60))" >>"$GITHUB_ENV"
@@ -181,6 +219,19 @@ jobs:
           BASE: ${{ steps.mode.outputs.base }}
           IMAGES_SOURCE: ${{ env.COMMIT_IMAGES_SOURCE }}
         run: infra/e2e/scenario.py run --mode "$MODE" ${BASE:+--base "$BASE"} --artifacts "$RUNNER_TEMP/e2e-artifacts"
+      # main finds this run by the name and does not run the same tree over the same base again (infra/ci/tested-on-pr.sh).
+      - name: Name the tested tree and its base's
+        id: tested
+        if: github.event_name == 'pull_request' && env.NOTHING_TO_DEPLOY != 'true' && steps.mode.outputs.mode != 'skip'
+        run: |
+          name=$(infra/ci/tested-on-pr.sh --artifact)
+          echo "$name" >"$RUNNER_TEMP/tested-tree"
+          echo "name=$name" >>"$GITHUB_OUTPUT"
+      - if: steps.tested.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.tested.outputs.name }}
+          path: ${{ runner.temp }}/tested-tree
       # A failed start or the time limit leave no collection of the scenario's own.
       - name: Collect the cluster's state
         if: failure() || cancelled()
@@ -193,27 +244,22 @@ jobs:
           if-no-files-found: ignore
 
   # The one point that says a commit is ready to deploy: infra/ci/move-pointer.sh reads it by workflow file and job
-  # name, so renaming either stops the deploys. On main a skipped needed job means one before it failed; elsewhere
-  # a skipped job counts as passed.
+  # name, so renaming either stops the deploys.
   ready-to-deploy:
     name: ReadyToDeploy
-    needs: [images-ready, e2e]
+    needs: [images-ready, ci-tests, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Every needed job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          PASSED: ${{ github.ref == 'refs/heads/main' && 'success' || 'success skipped' }}
-        run: |
-          not_passed=$(echo "$NEEDS" | jq -r --arg passed "$PASSED" \
-            '($passed | split(" ")) as $ok | to_entries[] | select(.value.result as $r | $ok | index($r) | not)
-             | "\(.key): \(.value.result)"')
-          if [ -n "$not_passed" ]; then
-            echo "not passed:" >&2
-            echo "$not_passed" >&2
-            exit 1
-          fi
-          echo "every needed job passed ($PASSED)"
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          TESTED: ${{ needs.images-ready.outputs.tested }}
+        run: infra/ci/ready-to-deploy.sh

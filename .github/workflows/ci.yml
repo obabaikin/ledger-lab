@@ -99,8 +99,10 @@ jobs:
         run: python3 -m unittest discover -v -s infra/e2e -p '*_test.py'
       - name: Release check tests
         run: python3 -m unittest discover -v -s infra/release-check -p '*_test.py'
-      - name: Deploy pointer and window tests
-        run: infra/flux/flux-test.sh
+      - name: Deploy pointer and window tests, under dash and bash
+        run: |
+          infra/flux/flux-test.sh
+          bash infra/flux/flux-test.sh
       - name: Deploy pointer mover tests
         run: infra/ci/move-pointer-test.sh
       - name: Module tag tests
@@ -111,6 +113,11 @@ jobs:
         run: |
           infra/ci/changed-test.sh
           infra/ci/missing-images-test.sh
+      - name: CI job wait, pull request reuse and ReadyToDeploy tests
+        run: |
+          infra/ci/ci-job-test.sh
+          infra/ci/tested-on-pr-test.sh
+          infra/ci/ready-to-deploy-test.sh
       - name: Every ADR reference has its file
         run: infra/ci/adr-links.sh
       - name: Install Helm
@@ -126,9 +133,13 @@ jobs:
       - name: Server deploy script tests
         run: infra/server/server-test.sh
 
+  # Beside the tests, not after them: e2e.yml's ReadyToDeploy waits for both. This repository's pull requests push their
+  # images too, so their e2e run tests the images main deploys; a fork's token cannot push.
   images:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [tests, secrets, infra]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [secrets, infra]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
