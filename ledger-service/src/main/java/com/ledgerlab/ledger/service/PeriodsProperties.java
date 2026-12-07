@@ -9,6 +9,7 @@ public record PeriodsProperties(
     Duration retention,
     Duration partitionsAhead,
     Duration maintenanceInterval,
+    Duration maintenanceOffset,
     Duration lockTimeout,
     Duration snapshotRetention,
     int unpartitionedDeleteBatch

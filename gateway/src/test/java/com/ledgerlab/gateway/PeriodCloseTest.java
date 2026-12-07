@@ -57,6 +57,24 @@ class PeriodCloseTest extends IntegrationTest {
     }
 
     @Test
+    void the_summary_counts_as_published_every_transfer_sent_to_the_ledger_whatever_its_status_and_no_other() {
+        var period = lastEndedPeriod();
+        var at = period.start().plusSeconds(1);
+        var notSent = stored(at, TransferStatus.ACCEPTED, null, null);
+        jdbcTemplate.update("UPDATE transfers SET published_at = NULL WHERE transfer_id = ?", notSent);
+        stored(at, TransferStatus.PUBLISHED, null, null);
+        stored(at, TransferStatus.POSTED, null, at.plusSeconds(1));
+        stored(at, TransferStatus.REJECTED, RejectReason.BLOCKED_ACCOUNT, at.plusSeconds(1));
+
+        assertThat(summary(period).getBody())
+            .containsEntry("accepted", 4)
+            .containsEntry("published", 3)
+            .containsEntry("posted", 1)
+            .containsEntry("rejected", 1)
+            .containsEntry("rejectionsByReason", Map.of(RejectReason.BLOCKED_ACCOUNT.name(), 1));
+    }
+
+    @Test
     void a_period_without_transfers_closes_with_no_entries_and_has_zeros_in_its_summary() {
         var period = lastEndedPeriod();
 

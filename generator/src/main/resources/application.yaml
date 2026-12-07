@@ -64,6 +64,8 @@ generator:
     # Each connection caches every partition: 313 took 21 MB a connection.
     partitions-ahead: 6h
     maintenance-interval: 1m
+    # Partition work runs this long after each hour starts: away from the hour's own work, after the :20 rollouts, apart from the other services.
+    maintenance-offset: 54m
     lock-timeout: 2s
     # One long delete would hold up partition changes and the inserts behind them.
     unpartitioned-delete-batch: 10000

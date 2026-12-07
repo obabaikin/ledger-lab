@@ -20,20 +20,17 @@ public class PeriodChecker {
     public static final String DURATION_METRIC = "ledger.period.check.duration";
 
     private final PeriodRepository periods;
-    private final PeriodsProperties props;
     private final ReconciliationProperties reconciliation;
     private final Clock clock;
     private final Timer duration;
 
     public PeriodChecker(
         PeriodRepository periods,
-        PeriodsProperties props,
         ReconciliationProperties reconciliation,
         Clock clock,
         MeterRegistry registry
     ) {
         this.periods = periods;
-        this.props = props;
         this.reconciliation = reconciliation;
         this.clock = clock;
         this.duration = Timer.builder(DURATION_METRIC).description("Time the check of a period took, from its start until it was kept").register(registry);
@@ -66,7 +63,6 @@ public class PeriodChecker {
             accounts.examples(),
             startedAt,
             madeAt));
-        periods.deleteChecksBefore(period.start().minus(props.snapshotRetention()));
         duration.record(Duration.between(startedAt, madeAt));
         return true;
     }

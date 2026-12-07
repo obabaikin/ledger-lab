@@ -41,7 +41,7 @@ class PartitionsTest extends IntegrationTest {
     /** The other tests of this context find the partitions a service started now would have. */
     @AfterEach
     void partitionsAsOfNow() {
-        var newest = periodOf(Instant.now().plus(props.periods().partitionsAhead())).start();
+        var newest = periodOf(Instant.now().minus(offset()).plus(props.periods().partitionsAhead())).start();
         jdbcTemplate.update("DELETE FROM " + PartitionRepository.DEFAULT_PARTITION);
         for (var start : partitionRepository.periodStarts()) {
             if (start.isAfter(newest)) {
@@ -49,6 +49,15 @@ class PartitionsTest extends IntegrationTest {
             }
         }
         partitions.maintain(Instant.now());
+    }
+
+    private Duration offset() {
+        return props.periods().maintenanceOffset();
+    }
+
+    /** The time partition maintenance works from at the test's now. */
+    private Instant shifted() {
+        return now.minus(offset());
     }
 
     private Period periodOf(Instant instant) {
@@ -66,10 +75,7 @@ class PartitionsTest extends IntegrationTest {
     @Test
     void a_service_started_with_a_shorter_period_length_than_its_partitions_refuses_to_start_and_drops_none_of_them() {
         var before = partitionRepository.periodStarts();
-        var q = props.periods();
-        var shorter = new ReportingProperties(props.transfersTopic(), props.resultsTopic(), props.consumer(),
-            new ReportingProperties.Periods(Duration.ofMinutes(1), q.retention(), q.partitionsAhead(), q.maintenanceInterval(), q.lockTimeout()));
-        var restarted = new Partitions(partitionRepository, secondStats, shorter, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
+        var restarted = startedWith(Duration.ofMinutes(1), offset());
 
         assertThatThrownBy(restarted::afterPropertiesSet)
             .isInstanceOf(IllegalStateException.class)
@@ -78,11 +84,32 @@ class PartitionsTest extends IntegrationTest {
     }
 
     @Test
+    void a_service_started_with_a_maintenance_offset_below_zero_or_not_below_the_partitions_ahead_less_a_period_refuses_to_start_and_changes_no_partition() {
+        var before = partitionRepository.periodStarts();
+        var q = props.periods();
+
+        for (var offset : new Duration[] {Duration.ofMinutes(-1), q.partitionsAhead().minus(q.length())}) {
+            assertThatThrownBy(startedWith(q.length(), offset)::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("maintenance-offset " + offset)
+                .hasMessageContaining("partitions-ahead " + q.partitionsAhead());
+        }
+        assertThat(partitionRepository.periodStarts()).isEqualTo(before);
+    }
+
+    private Partitions startedWith(Duration length, Duration offset) {
+        var q = props.periods();
+        var other = new ReportingProperties(props.transfersTopic(), props.resultsTopic(), props.consumer(),
+            new ReportingProperties.Periods(length, q.retention(), q.partitionsAhead(), q.maintenanceInterval(), offset, q.lockTimeout()));
+        return new Partitions(partitionRepository, secondStats, other, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
+    }
+
+    @Test
     void a_started_service_has_a_partition_for_every_period_from_the_oldest_it_holds_to_the_time_ahead() {
         var starts = partitionRepository.periodStarts();
 
-        var oldest = periodOf(now.minus(props.periods().retention())).start();
-        var newest = periodOf(now.plus(props.periods().partitionsAhead())).start();
+        var oldest = periodOf(shifted().minus(props.periods().retention())).start();
+        var newest = periodOf(shifted().plus(props.periods().partitionsAhead())).start();
         assertThat(starts).first().isEqualTo(oldest);
         assertThat(starts).last().isEqualTo(newest);
         assertThat(starts).hasSize((int) (Duration.between(oldest, newest).dividedBy(props.periods().length()) + 1));
@@ -102,20 +129,32 @@ class PartitionsTest extends IntegrationTest {
     }
 
     @Test
-    void a_partition_is_dropped_once_its_whole_period_is_older_than_the_retention_and_the_next_one_stays() {
-        var oldest = periodOf(now.minus(props.periods().retention()));
+    void a_partition_ahead_is_created_once_the_time_less_the_maintenance_offset_reaches_its_start_less_the_time_ahead_not_before() {
+        var next = periodOf(shifted().plus(props.periods().partitionsAhead())).next();
+        var due = next.start().minus(props.periods().partitionsAhead()).plus(offset());
+
+        partitions.maintain(due.minusMillis(1));
+        assertThat(partitionRepository.periodStarts()).doesNotContain(next.start());
+
+        partitions.maintain(due);
+        assertThat(partitionRepository.periodStarts()).contains(next.start());
+    }
+
+    @Test
+    void a_partition_is_dropped_once_its_whole_period_is_older_than_the_retention_plus_the_maintenance_offset_and_the_next_one_stays() {
+        var oldest = periodOf(shifted().minus(props.periods().retention()));
         assertThat(partitionRepository.periodStarts()).contains(oldest.start(), oldest.end());
 
-        partitions.maintain(oldest.end().plus(props.periods().retention()).minusMillis(1));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()).minusMillis(1));
         assertThat(partitionRepository.periodStarts()).contains(oldest.start());
 
-        partitions.maintain(oldest.end().plus(props.periods().retention()));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()));
         assertThat(partitionRepository.periodStarts()).doesNotContain(oldest.start()).contains(oldest.end());
     }
 
     @Test
     void the_numbers_of_a_period_go_with_its_partition_and_the_next_period_keeps_its_own() {
-        var oldest = periodOf(now.minus(props.periods().retention()));
+        var oldest = periodOf(shifted().minus(props.periods().retention()));
         var inOldest = command(100, oldest.end().minusSeconds(1));
         var inNext = command(100, oldest.end());
         store(inOldest, inNext);
@@ -123,7 +162,7 @@ class PartitionsTest extends IntegrationTest {
         assertThat(seconds.sum(oldest).accepted()).isEqualTo(1);
 
         // Partway through a period, as maintenance always runs: the oldest period still held keeps all its seconds.
-        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(props.periods().length().dividedBy(2)));
+        partitions.maintain(oldest.end().plus(props.periods().retention()).plus(offset()).plus(props.periods().length().dividedBy(2)));
 
         assertThat(seconds.sum(oldest).accepted()).isZero();
         assertThat(seconds.sum(oldest).rejectionsByReason()).isEmpty();
@@ -134,7 +173,7 @@ class PartitionsTest extends IntegrationTest {
     @Test
     @DisplayName("an event read after its partition was dropped is kept outside the partitions only until the next maintenance")
     void an_event_read_after_its_partition_was_dropped_is_kept_outside_the_partitions_only_until_the_next_maintenance() {
-        var oldest = periodOf(now.minus(props.periods().retention()));
+        var oldest = periodOf(shifted().minus(props.periods().retention()));
         var tooLate = command(100, oldest.start().minusSeconds(1));
         var held = command(100, oldest.start());
         var beyondEveryPartition = command(100, now.plus(props.periods().partitionsAhead()).plus(Duration.ofDays(30)));
@@ -176,7 +215,7 @@ class PartitionsTest extends IntegrationTest {
         store(command(100, beyond.start().plusSeconds(1)));
         var failuresBefore = failures();
 
-        partitions.maintain(beyond.start().minus(props.periods().partitionsAhead()).plus(props.periods().length()));
+        partitions.maintain(beyond.start().minus(props.periods().partitionsAhead()).plus(props.periods().length()).plus(offset()));
 
         assertThat(partitionRepository.periodStarts()).doesNotContain(beyond.start()).contains(beyond.end());
         assertThat(failures() - failuresBefore).isEqualTo(1);

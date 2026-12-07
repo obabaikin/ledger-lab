@@ -98,7 +98,8 @@ public record GeneratorProperties(
     }
 
     public record Periods(
-        Duration length, Duration retention, Duration partitionsAhead, Duration maintenanceInterval, Duration lockTimeout, int unpartitionedDeleteBatch
+        Duration length, Duration retention, Duration partitionsAhead, Duration maintenanceInterval, Duration maintenanceOffset, Duration lockTimeout,
+        int unpartitionedDeleteBatch
     ) {
         /** Partitions are named to the minute of their period's start. */
         public Periods {

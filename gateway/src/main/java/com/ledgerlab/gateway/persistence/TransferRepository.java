@@ -172,38 +172,33 @@ public class TransferRepository {
     }
 
     public PeriodSummary summarize(Period period) {
-        var totals = jdbc.sql(
-            """
-            SELECT count(*) AS accepted,
-                   count(published_at) AS published,
-                   count(*) FILTER (WHERE status = :posted) AS posted,
-                   count(*) FILTER (WHERE status = :rejected) AS rejected
-            FROM transfers WHERE accepted_at >= :start AND accepted_at < :end
-            """)
-            .param("start", Sql.timestamptz(period.start()))
-            .param("end", Sql.timestamptz(period.end()))
-            .param("posted", TransferStatus.POSTED.name())
-            .param("rejected", TransferStatus.REJECTED.name())
-            .query().singleRow();
+        long accepted = 0;
+        long published = 0;
+        long posted = 0;
+        long rejected = 0;
         var reasons = new LinkedHashMap<String, Long>();
-        jdbc.sql(
+        var groups = jdbc.sql(
             """
-            SELECT reject_reason, count(*) AS n FROM transfers
-            WHERE accepted_at >= :start AND accepted_at < :end AND status = :rejected
-            GROUP BY reject_reason ORDER BY reject_reason
+            SELECT status, reject_reason, count(*) AS n, count(published_at) AS published
+            FROM transfers WHERE accepted_at >= :start AND accepted_at < :end
+            GROUP BY status, reject_reason ORDER BY status, reject_reason
             """)
             .param("start", Sql.timestamptz(period.start()))
             .param("end", Sql.timestamptz(period.end()))
-            .param("rejected", TransferStatus.REJECTED.name())
-            .query().listOfRows()
-            .forEach(row -> reasons.put((String) Objects.requireNonNull(row.get("reject_reason"), "reject_reason"), toLong(row, "n")));
-        return new PeriodSummary(
-            period.start(),
-            toLong(totals, "accepted"),
-            toLong(totals, "published"),
-            toLong(totals, "posted"),
-            toLong(totals, "rejected"),
-            reasons);
+            .query().listOfRows();
+        for (var group : groups) {
+            var n = toLong(group, "n");
+            accepted += n;
+            published += toLong(group, "published");
+            var status = TransferStatus.valueOf((String) Objects.requireNonNull(group.get("status"), "status"));
+            if (status == TransferStatus.POSTED) {
+                posted += n;
+            } else if (status == TransferStatus.REJECTED) {
+                rejected += n;
+                reasons.merge((String) Objects.requireNonNull(group.get("reject_reason"), "reject_reason"), n, Long::sum);
+            }
+        }
+        return new PeriodSummary(period.start(), accepted, published, posted, rejected, reasons);
     }
 
     public List<StatementLine> statementPage(Period period, @Nullable StatementCursor after, int limit) {
