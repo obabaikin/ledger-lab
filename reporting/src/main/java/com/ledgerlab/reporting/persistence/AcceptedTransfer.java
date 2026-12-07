@@ -1,4 +1,6 @@
 package com.ledgerlab.reporting.persistence;
 
-public record AcceptedTransfer(TransferKey key, long amountCents) {
+import org.apache.kafka.common.TopicPartition;
+
+public record AcceptedTransfer(TransferKey key, long amountCents, TopicPartition source) {
 }

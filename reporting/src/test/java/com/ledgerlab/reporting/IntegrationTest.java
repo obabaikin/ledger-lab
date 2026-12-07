@@ -13,6 +13,7 @@ import com.ledgerlab.reporting.persistence.TransferStatsRepository;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.UUID;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,25 +64,34 @@ abstract class IntegrationTest {
         return new TransferResultEvent(command.transferId(), TransferOutcome.REJECTED, reason, processedAt, command.acceptedAt());
     }
 
-    protected static AcceptedTransfer row(TransferCommand command) {
-        return new AcceptedTransfer(new TransferKey(command.acceptedAt(), command.transferId()), command.amountCents());
+    protected TopicPartition commandsPartition(int partition) {
+        return new TopicPartition(props.transfersTopic(), partition);
     }
 
-    protected static TransferOutcomeRow row(TransferResultEvent result) {
+    protected TopicPartition resultsPartition(int partition) {
+        return new TopicPartition(props.resultsTopic(), partition);
+    }
+
+    protected static AcceptedTransfer row(TransferCommand command, TopicPartition source) {
+        return new AcceptedTransfer(new TransferKey(command.acceptedAt(), command.transferId()), command.amountCents(), source);
+    }
+
+    protected static TransferOutcomeRow row(TransferResultEvent result, TopicPartition source) {
         return new TransferOutcomeRow(
             new TransferKey(result.acceptedAt(), result.transferId()),
             result.outcome().name(),
             result.rejectReason() == null ? null : result.rejectReason().name(),
-            result.processedAt());
+            result.processedAt(),
+            source);
     }
 
     protected void store(TransferCommand... commands) {
-        var rows = Arrays.stream(commands).map(IntegrationTest::row).toList();
+        var rows = Arrays.stream(commands).map(it -> row(it, commandsPartition(0))).toList();
         tx.executeWithoutResult(status -> seconds.add(transfers.writeAccepted(rows)));
     }
 
     protected void store(TransferResultEvent... results) {
-        var rows = Arrays.stream(results).map(IntegrationTest::row).toList();
+        var rows = Arrays.stream(results).map(it -> row(it, resultsPartition(0))).toList();
         tx.executeWithoutResult(status -> seconds.add(transfers.writeOutcomes(rows)));
     }
 }

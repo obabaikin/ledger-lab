@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.TreeMap;
@@ -40,42 +41,58 @@ public class SecondStatsRepository {
         }
     }
 
-    private record Rejection(Instant second, String reason) implements Comparable<Rejection> {
+    private record SecondKey(Instant second, String topic, int kafkaPartition) implements Comparable<SecondKey> {
+        private static final Comparator<SecondKey> ORDER = Comparator.comparing(SecondKey::second)
+            .thenComparing(SecondKey::topic)
+            .thenComparingInt(SecondKey::kafkaPartition);
+
         @Override
-        public int compareTo(Rejection other) {
-            var bySecond = second.compareTo(other.second);
-            return bySecond != 0 ? bySecond : reason.compareTo(other.reason);
+        public int compareTo(SecondKey other) {
+            return ORDER.compare(this, other);
         }
     }
 
-    /** Seconds and reasons go in one order in every batch: the consumers add to the same seconds at once. */
+    private record Rejection(SecondKey key, String reason) implements Comparable<Rejection> {
+        private static final Comparator<Rejection> ORDER = Comparator.comparing(Rejection::key).thenComparing(Rejection::reason);
+
+        @Override
+        public int compareTo(Rejection other) {
+            return ORDER.compare(this, other);
+        }
+    }
+
+    /** Rows go in one order in every batch: two instances may hold a partition at once during a rollout. */
     public void add(List<StatsChange> changes) {
         if (changes.isEmpty()) {
             return;
         }
-        var seconds = new TreeMap<Instant, Sums>();
+        var seconds = new TreeMap<SecondKey, Sums>();
         var rejections = new TreeMap<Rejection, Long>();
         for (var change : changes) {
-            var second = change.acceptedAt().truncatedTo(ChronoUnit.SECONDS);
-            seconds.computeIfAbsent(second, it -> new Sums()).add(change);
+            var key = new SecondKey(change.acceptedAt().truncatedTo(ChronoUnit.SECONDS), change.source().topic(), change.source().partition());
+            seconds.computeIfAbsent(key, it -> new Sums()).add(change);
             if (change.rejected() && change.rejectReason() != null) {
-                rejections.merge(new Rejection(second, change.rejectReason()), 1L, Long::sum);
+                rejections.merge(new Rejection(key, change.rejectReason()), 1L, Long::sum);
             }
         }
+        var keys = seconds.keySet();
         jdbc.sql(
             """
-            INSERT INTO second_stats AS s (second, accepted, commands_seen, posted, rejected, posted_amount_cents)
+            INSERT INTO second_counts AS s (second, topic, kafka_partition, accepted, commands_seen, posted, rejected, posted_amount_cents)
             SELECT * FROM unnest(
-                CAST(:seconds AS timestamptz[]), CAST(:accepted AS bigint[]), CAST(:commandsSeen AS bigint[]), CAST(:posted AS bigint[]),
+                CAST(:seconds AS timestamptz[]), CAST(:topics AS text[]), CAST(:kafkaPartitions AS int[]),
+                CAST(:accepted AS bigint[]), CAST(:commandsSeen AS bigint[]), CAST(:posted AS bigint[]),
                 CAST(:rejected AS bigint[]), CAST(:postedAmounts AS bigint[]))
-            ON CONFLICT (second) DO UPDATE SET
+            ON CONFLICT (second, topic, kafka_partition) DO UPDATE SET
                 accepted = s.accepted + EXCLUDED.accepted,
                 commands_seen = s.commands_seen + EXCLUDED.commands_seen,
                 posted = s.posted + EXCLUDED.posted,
                 rejected = s.rejected + EXCLUDED.rejected,
                 posted_amount_cents = s.posted_amount_cents + EXCLUDED.posted_amount_cents
             """)
-            .param("seconds", Sql.timestamptzArray(seconds.keySet()))
+            .param("seconds", Sql.timestamptzArray(keys.stream().map(SecondKey::second).toList()))
+            .param("topics", keys.stream().map(SecondKey::topic).toArray(String[]::new))
+            .param("kafkaPartitions", keys.stream().map(SecondKey::kafkaPartition).toArray(Integer[]::new))
             .param("accepted", column(seconds.values(), it -> it.accepted))
             .param("commandsSeen", column(seconds.values(), it -> it.commandsSeen))
             .param("posted", column(seconds.values(), it -> it.posted))
@@ -88,11 +105,15 @@ public class SecondStatsRepository {
         var reasons = new ArrayList<>(rejections.keySet());
         jdbc.sql(
             """
-            INSERT INTO second_rejections AS r (second, reject_reason, rejected)
-            SELECT * FROM unnest(CAST(:seconds AS timestamptz[]), CAST(:reasons AS text[]), CAST(:rejected AS bigint[]))
-            ON CONFLICT (second, reject_reason) DO UPDATE SET rejected = r.rejected + EXCLUDED.rejected
+            INSERT INTO second_reject_counts AS r (second, topic, kafka_partition, reject_reason, rejected)
+            SELECT * FROM unnest(
+                CAST(:seconds AS timestamptz[]), CAST(:topics AS text[]), CAST(:kafkaPartitions AS int[]),
+                CAST(:reasons AS text[]), CAST(:rejected AS bigint[]))
+            ON CONFLICT (second, topic, kafka_partition, reject_reason) DO UPDATE SET rejected = r.rejected + EXCLUDED.rejected
             """)
-            .param("seconds", Sql.timestamptzArray(reasons.stream().map(Rejection::second).toList()))
+            .param("seconds", Sql.timestamptzArray(reasons.stream().map(it -> it.key().second()).toList()))
+            .param("topics", reasons.stream().map(it -> it.key().topic()).toArray(String[]::new))
+            .param("kafkaPartitions", reasons.stream().map(it -> it.key().kafkaPartition()).toArray(Integer[]::new))
             .param("reasons", reasons.stream().map(Rejection::reason).toArray(String[]::new))
             .param("rejected", rejections.values().toArray(Long[]::new))
             .update();
