@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timezone
@@ -447,7 +448,7 @@ class ChartChangedTest(unittest.TestCase):
 
 
 class CommitsOwnTest(unittest.TestCase):
-    """What git says of a commit, by the commit's own files: its image tags and its chart's values."""
+    """What git says of a commit, by the commit's own files: its image tags."""
 
     RULE = Path(__file__).resolve().parents[1] / "ci" / "module-tag.sh"
 
@@ -490,43 +491,11 @@ class CommitsOwnTest(unittest.TestCase):
         with self.assertRaises(scenario.ScenarioError):
             scenario.module_tags(self.commit("no rule"), self.root)
 
-    def test_the_chart_s_values_are_read_as_they_are_at_the_commit(self):
-        (self.root / scenario.CHART / "values.yaml").write_text("releaseCheck:\n  settleSeconds: 60\n")
-        head = self.commit("values")
-        self.assertEqual(scenario.chart_values(self.base, self.root), {"releaseCheck": {"settleSeconds": 120}})
-        self.assertEqual(scenario.chart_values(head, self.root), {"releaseCheck": {"settleSeconds": 60}})
-
 
 class SteadyTest(unittest.TestCase):
-    """A check window of 240 s at 300 TPS: steady from 90 % of 72 000 accepted with every guarantee at 0."""
+    """A window of 240 s at 300 TPS: steady from 90 % of 72 000 accepted with every guarantee at 0."""
 
     KEPT = {">5s": 0, "503": 0, "pool timeouts": 0}
-
-    def test_the_window_is_the_slowest_rollout_and_the_settling(self):
-        values = {"releaseCheck": {"settleSeconds": 120},
-                  "services": {service: {"rolloutSeconds": 90} for service in scenario.SERVICES}}
-        values["services"]["gateway"]["rolloutSeconds"] = 150
-        self.assertEqual(scenario.check_window(values), 270)
-
-    def test_values_from_before_the_release_check_name_no_window(self):
-        self.assertIsNone(scenario.check_window({"services": {"gateway": {"tag": "g1"}}}))
-        self.assertIsNone(scenario.check_window({}))
-
-    def test_the_bank_is_watched_over_the_larger_window_of_what_it_runs_with_and_the_commit_s_chart(self):
-        def values(rollout):
-            return {"releaseCheck": {"settleSeconds": 120},
-                    "services": {service: {"rolloutSeconds": rollout} for service in scenario.SERVICES}}
-        self.assertEqual(scenario.steady_window(values(90), values(180)), 300)
-        self.assertEqual(scenario.steady_window(values(180), values(90)), 300)
-
-    def test_a_base_from_before_the_release_check_is_watched_over_the_commit_s_window(self):
-        chart = {"releaseCheck": {"settleSeconds": 120},
-                 "services": {service: {"rolloutSeconds": 90} for service in scenario.SERVICES}}
-        self.assertEqual(scenario.steady_window({"periodMinutes": 5}, chart), 210)
-
-    def test_no_window_named_anywhere_is_an_error_that_says_so(self):
-        with self.assertRaisesRegex(scenario.ScenarioError, "window"):
-            scenario.steady_window({}, {})
 
     def test_a_bank_at_its_speed_that_kept_the_guarantee_is_steady(self):
         ok, detail = scenario.steady_state(self.KEPT, 64800, 300, 240)
@@ -756,6 +725,11 @@ MONEY = 20000000000
 OTHER_PODS = (("kafka-0", "kafka"), ("postgres-0", "postgres"))
 
 
+# Real seconds: the images thread looks at the scenario's clock this often and is waited for this long at most.
+THREAD_POLL_SECONDS = 0.001
+THREAD_JOIN_SECONDS = 10
+
+
 class Result:
     def __init__(self, returncode=0, stdout="", stderr=""):
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
@@ -809,6 +783,7 @@ class FakeCluster:
         self.state = "RECONCILED"
         self.delete_fails = False
         self.also_replaced = set()
+        self.slow_from = 0
         self.slow_until = 0
         self.fails_at = None
         self.unchecked = set()
@@ -910,7 +885,7 @@ class FakeCluster:
         self.queries.append(promql)
         if "accepted" in promql:
             return float(TPS * int(re.search(r"\[(\d+)s\]", promql).group(1)))
-        return 7.0 if "le=" in promql and self.clock.now < self.slow_until else 0.0
+        return 7.0 if "le=" in promql and self.slow_from <= self.clock.now < self.slow_until else 0.0
 
     def money(self):
         self.money_reads.append(self.clock.now)
@@ -968,9 +943,34 @@ class FakeProcess:
         return 0
 
 
+class ImagesProcess(FakeProcess):
+    """flux.sh with ONLY_IMAGES=1 on the scenario's images thread: done once the scenario's clock, which its main thread
+    moves on by sleeping, has passed `ends`."""
+
+    def __init__(self, clock, cluster, ends):
+        super().__init__([])
+        self.stdout = self.lines(clock, cluster, ends)
+
+    @staticmethod
+    def lines(clock, cluster, ends):
+        # Imported on the main thread, no sleep of the scenario moves the clock meanwhile.
+        if threading.current_thread().name != scenario.IMAGES_THREAD:
+            clock.now = ends
+        while clock.now < ends:
+            time.sleep(THREAD_POLL_SECONDS)
+        cluster.events.append(("images", ends))
+        yield "images in the node\n"
+
+
+def images_thread():
+    return next((thread for thread in threading.enumerate() if thread.name == scenario.IMAGES_THREAD), None)
+
+
 class FakeSubprocess:
-    """git, helm and flux.sh: git knows each commit's image tags, ONLY_IMAGES=1 takes a while and moves nothing, the
-    other call moves the pointer and writes the tags of pointer_tags, by default those git gives the commit."""
+    """git, helm and flux.sh: git knows each commit's image tags, ONLY_IMAGES=1 takes IMAGES_SECONDS of the scenario's
+    clock and moves nothing, the other call moves the pointer and writes the tags of pointer_tags, by default those git
+    gives the commit. Every sleep of the scenario's main thread returns only once the images thread waits for a later
+    moment or has ended, so every run takes the same steps."""
 
     PIPE = subprocess.PIPE
     STDOUT = subprocess.STDOUT
@@ -983,7 +983,19 @@ class FakeSubprocess:
         self.flux_limits = []
         self.git_tags = {BASE_COMMIT: BASE_TAGS, COMMIT: head}
         self.pointer_tags = head
-        self.chart_values = CHECK_VALUES
+        self.images_end = None
+        clock.on_sleep.append(self.images_thread_parked)
+
+    def images_thread_parked(self, _):
+        importing = images_thread()
+        if importing is None or importing is threading.current_thread():
+            return
+        waited = 0.0
+        while importing.is_alive() and (self.images_end is None or self.clock.now >= self.images_end):
+            if waited > THREAD_JOIN_SECONDS:
+                raise AssertionError("the images thread neither waits for the clock nor ends")
+            time.sleep(THREAD_POLL_SECONDS)
+            waited += THREAD_POLL_SECONDS
 
     def run(self, argv, **_):
         if argv[0] == "git" and "rev-parse" in argv:
@@ -996,8 +1008,6 @@ class FakeSubprocess:
         if argv[0] == "sh" and argv[1].endswith(scenario.MODULE_TAG):
             service = [name for name, module in scenario.MODULES.items() if module == argv[2]][0]
             return Result(stdout=self.git_tags[argv[3]][service] + "\n")
-        if argv[:2] == ["helm", "template"]:
-            return Result(stdout="---\n# Source: values/templates/values.json\n" + json.dumps(self.chart_values) + "\n")
         if argv[0] == "git" and "describe" in argv:
             return Result(stdout=f"v-{argv[-1][:7]}\n")
         if argv[0] == "git" and "diff" in argv:
@@ -1011,9 +1021,8 @@ class FakeSubprocess:
         only_images = env.get(scenario.ONLY_IMAGES_ENV) == "1"
         self.flux_calls.append(("images" if only_images else "pointer", env.get(scenario.IMAGES_SOURCE_ENV)))
         if only_images:
-            self.clock.now += self.IMAGES_SECONDS
-            self.cluster.events.append(("images", self.clock.now))
-            return FakeProcess(["images in the node\n"])
+            self.images_end = self.clock.now + self.IMAGES_SECONDS
+            return ImagesProcess(self.clock, self.cluster, self.images_end)
         self.cluster.move_pointer(COMMIT, self.pointer_tags, self.chart_differs)
         return FakeProcess(["pointer moved\n"])
 
@@ -1093,20 +1102,36 @@ class ScenarioRunTest(unittest.TestCase):
         references = [line for line in self.output.splitlines() if scenario.BASE_GENERATOR_NOTE in line]
         self.assertEqual(len(references), 4, self.output)
 
-    def test_the_images_come_before_the_steady_bank_and_the_pointer_takes_them_from_the_node(self):
-        self.run_scenario()
+    def test_the_bank_is_watched_while_the_images_are_imported_and_the_pointer_takes_them_from_the_node(self):
+        code, checks = self.run_scenario()
+        self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
         self.assertEqual(self.fake_subprocess.flux_calls, [("images", None), ("pointer", scenario.IMAGES_ANY)])
         self.assertEqual([event for event, _ in self.cluster.events][:3],
-                         ["images", "first question to Prometheus", "pointer"])
+                         ["first question to Prometheus", "images", "pointer"])
+        moments = dict(self.cluster.events)
+        self.assertLess(moments["first question to Prometheus"], START + FakeSubprocess.IMAGES_SECONDS)
 
-    def test_the_pointer_moves_only_once_the_bank_has_kept_its_guarantee_for_a_check_s_window(self):
+    def test_the_pointer_moves_only_once_the_images_are_in_the_node_though_the_bank_was_steady_before(self):
+        self.run_scenario()
+        moments = dict(self.cluster.events)
+        self.assertGreaterEqual(moments["pointer"], moments["images"])
+        self.assertIn("stage a steady bank after the images", self.output)
+
+    def test_a_bank_steady_before_the_import_and_slowed_by_it_is_waited_for_after_the_images(self):
+        self.cluster.slow_from = START + 30
+        self.cluster.slow_until = START + FakeSubprocess.IMAGES_SECONDS + 60
+        code, checks = self.run_scenario()
+        self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
+        self.assertGreaterEqual(dict(self.cluster.events)["pointer"], START + FakeSubprocess.IMAGES_SECONDS + 60)
+
+    def test_the_pointer_moves_only_once_the_bank_has_kept_its_guarantee_for_the_steady_window(self):
         self.cluster.slow_until = START + 400
         code, checks = self.run_scenario()
         self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
         moved = [moment for event, moment in self.cluster.events if event == "pointer"]
         self.assertEqual(len(moved), 1)
         self.assertGreaterEqual(moved[0], START + 400)
-        self.assertTrue(any("[240s]" in query for query in self.cluster.queries))
+        self.assertTrue(any(f"[{scenario.STEADY_WINDOW_SECONDS}s]" in query for query in self.cluster.queries))
 
     def test_a_bank_that_never_gets_steady_fails_and_the_pointer_stays(self):
         self.cluster.slow_until = START + 10 * scenario.STEADY_TIMEOUT_SECONDS
@@ -1249,19 +1274,13 @@ class ScenarioRunTest(unittest.TestCase):
         code, checks = self.run_scenario(base="short")
         self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
 
-    def test_the_bank_is_watched_over_the_commit_s_window_when_it_is_the_larger(self):
-        self.fake_subprocess.chart_values = {
-            "releaseCheck": {"settleSeconds": 120},
-            "services": {service: {"rolloutSeconds": 180} for service in scenario.SERVICES}}
+    def test_the_bank_is_watched_over_two_minutes_whatever_the_release_checks_look_back(self):
+        self.cluster.values_now = dict(BANK_VALUES, releaseCheck={"settleSeconds": 600},
+                                       services={service: {"rolloutSeconds": 600} for service in scenario.SERVICES})
         code, checks = self.run_scenario()
         self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
-        self.assertTrue(all("[300s]" in query for query in self.cluster.queries), self.cluster.queries)
-
-    def test_a_base_from_before_the_release_check_is_watched_over_the_commit_s_window(self):
-        self.cluster.values_now = dict(BANK_VALUES, services={"gateway": {"tag": "g1"}})
-        code, checks = self.run_scenario()
-        self.assertEqual(code, 0, [check.line() for check in checks if not check.ok])
-        self.assertTrue(all("[240s]" in query for query in self.cluster.queries), self.cluster.queries)
+        self.assertEqual(scenario.STEADY_WINDOW_SECONDS, 120)
+        self.assertTrue(all("[120s]" in query for query in self.cluster.queries), self.cluster.queries)
 
     def test_reads_the_api_server_refuses_during_the_chain_and_after_the_kill_are_waited_out(self):
         self.cluster.fail_reads_after = {"pointer": 3, "crash": 2}
@@ -1524,7 +1543,7 @@ class WorkflowTest(unittest.TestCase):
     def test_the_state_collected_at_the_end_is_kept_beside_the_scenario_s_own(self):
         artifacts = self.one(r"scenario\.py run .*--artifacts \"([^\"]+)\"")
         collected = self.one(r"scenario\.py collect --artifacts \"([^\"]+)\"")
-        uploaded = self.one(r"^          path: (.+)$", self.job).replace("${{ runner.temp }}", "$RUNNER_TEMP")
+        uploaded = self.one(r"^          path: (.+/e2e-artifacts)$", self.job).replace("${{ runner.temp }}", "$RUNNER_TEMP")
         self.assertNotIn(collected, (artifacts, f"{artifacts}/cluster"))
         self.assertTrue(collected.startswith(f"{uploaded}/"), collected)
         self.assertEqual(artifacts, uploaded)

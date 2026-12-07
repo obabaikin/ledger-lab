@@ -1,11 +1,11 @@
-# The end-to-end bank: 5-minute periods for several verdicts per run; install-base.sh puts it in the Secret.
-periodMinutes: 5
+# The end-to-end bank: 3-minute periods for several verdicts per run; install-base.sh puts it in the Secret.
+periodMinutes: 3
 closing:
   settleDelay: 2m
   checkWait: 1m
   retryWait: 30s
-  # Spring reads one number and one unit: 5m30s is refused.
-  verdictDeadline: 330s
+  # Spring reads one number and one unit: 3m50s is refused.
+  verdictDeadline: 230s
 retentionHours: 1
 accounts:
   count: 10000

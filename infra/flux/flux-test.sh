@@ -313,7 +313,7 @@ opened='ended opened the last period that is over has finished closing and the r
 check "with every release of the bank at rest, the window opens" "$(RELEASES="$AT_REST" opening)" "$opened"
 check "the opening job reads the HelmReleases in the bank's namespace" \
   "$(grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls")" 1
-UPGRADING_LEDGER=$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')
+UPGRADING_LEDGER=$(printf '%b' "$AT_REST" | sed 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/')
 check "while a release is being upgraded through the whole pause, the window stays closed this hour and the job names it" \
   "$(RELEASES="$UPGRADING_LEDGER" opening)" \
   "ended closed skipped: a release is still being installed, ledger: the window stays closed this hour"
@@ -322,18 +322,18 @@ check "a release busy at the first read is read again after a pause of its own" 
     grep -c '^--namespace ledger-lab get helmreleases -o jsonpath=' "$work/calls"), $(grep -c '^sleep [0-9][0-9]*$' "$work/calls")" \
   "2, 1"
 # helm-controller's hourly look at an unchanged release: Reconciling True under a second.
-CONTROL_IN_SYNC_CHECK=$(echo "$AT_REST" | sed 's/^control;.*/control;2;2;True;UpgradeSucceeded;True\\n/')
+CONTROL_IN_SYNC_CHECK=$(printf '%b' "$AT_REST" | sed 's/^control;.*/control;2;2;True;UpgradeSucceeded;True\\n/')
 check "a release in its hourly reconciliation with nothing new, at rest at the next read, does not close the window" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$AT_REST" opening)" "$opened"
 check "another release only at work at the next read, not busy at the first, does not close the window either" \
-  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^ledger;.*/ledger;2;2;True;UpgradeSucceeded;True\\n/')" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(printf '%b' "$AT_REST" | sed 's/^ledger;.*/ledger;2;2;True;UpgradeSucceeded;True\\n/')" \
     opening)" "$opened"
 check "another release with a spec not yet taken at the next read, not busy at the first, keeps the window closed" \
-  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$(printf '%b' "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
 check "another release waiting for one before it at the next read, not busy at the first, keeps the window closed" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" \
-    RELEASES_LATER="$(echo "$AT_REST" | sed 's/^generator;.*/generator;3;2;False;DependencyNotReady;True\\n/')" opening)" \
+    RELEASES_LATER="$(printf '%b' "$AT_REST" | sed 's/^generator;.*/generator;3;2;False;DependencyNotReady;True\\n/')" opening)" \
   "ended closed skipped: a release is still being installed, generator: the window stays closed this hour"
 check "a release busy at the first read and at the next one keeps the window closed" \
   "$(RELEASES="$CONTROL_IN_SYNC_CHECK" RELEASES_LATER="$CONTROL_IN_SYNC_CHECK" opening)" \
@@ -349,13 +349,13 @@ if [ "$latest" -lt "$(life_of deploy-window-open)" ]; then within=shorter; else 
 check "the opening job's read of the periods and its pause before the second read of the releases end within its life" \
   "$within" shorter
 check "while a release's new spec is not yet taken by the controller, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
+  "$(RELEASES="$(printf '%b' "$AT_REST" | sed 's/^gateway;2;2;/gateway;3;2;/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
 check "while a release waits for one before it that is at work, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
+  "$(RELEASES="$(printf '%b' "$AT_REST" | sed -e 's/^ledger;.*/ledger;3;3;Unknown;Progressing;True\\n/' \
     -e 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening | cut -d' ' -f1,2)" "ended closed"
 check "between two releases of a chain, the next one waiting for one that is ready, the window stays closed" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening)" \
+  "$(RELEASES="$(printf '%b' "$AT_REST" | sed 's/^gateway;.*/gateway;3;2;False;DependencyNotReady;True\\n/')" opening)" \
   "ended closed skipped: a release is still being installed, gateway: the window stays closed this hour"
 # As left on k3d after a failed, rolled-back upgrade: waiting releases keep observedGeneration below generation.
 ROLLED_BACK='platform;9;9;True;UpgradeSucceeded;
@@ -367,7 +367,7 @@ control;9;8;False;DependencyNotReady;True'
 check "a release that failed and was rolled back is at rest, with the ones waiting for it: the window opens" \
   "$(RELEASES="$ROLLED_BACK" opening)" "$opened"
 check "while the releases' source cannot be read, the window stays closed this hour and the job names the release" \
-  "$(RELEASES="$(echo "$AT_REST" | sed 's/^platform;.*/platform;8;8;False;SourceNotReady;True\\n/')" opening)" \
+  "$(RELEASES="$(printf '%b' "$AT_REST" | sed 's/^platform;.*/platform;8;8;False;SourceNotReady;True\\n/')" opening)" \
   "ended closed skipped: a release is still being installed, platform: the window stays closed this hour"
 check "with no release of the bank yet, as before the first install, the window opens" "$(RELEASES='' opening)" "$opened"
 check "a check that cannot read the releases fails the job and leaves the window closed" \

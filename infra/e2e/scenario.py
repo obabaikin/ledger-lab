@@ -2,13 +2,13 @@
 """The end-to-end test against a bank that Flux deploys in k3d (infra/e2e/install-base.sh <commit>).
 
 Under the bank's steady load: a commit deployed over the bank as an earlier commit left it (--base, the step the server
-makes from one commit of main to the next) by moving the deploy pointer (infra/k3d/flux.sh), once the bank has kept its
-guarantee for as long as a release check looks back. The bank must run --base in full before that. The chain of
-releases must reach the commit one release after another; the services that changed are those whose image tag differs
-in git between the two commits, each by its commit's own infra/ci/module-tag.sh: the releases must set the commit's
-tags, the release check must be given to those services and pass, their pods and control's must be new and, with the
-chart unchanged, every other pod must be as it was (by uid and restarts). Without --base the commit is the one
-installed, and only the order of its chain is checked.
+makes from one commit of main to the next) by moving the deploy pointer (infra/k3d/flux.sh), once the commit's images
+are in the node and the bank has kept its guarantee for the last STEADY_WINDOW_SECONDS, watched while they are imported.
+The bank must run --base in full before that. The chain of releases must reach the commit one release after another;
+the services that changed are those whose image tag differs in git between the two commits, each by its commit's own
+infra/ci/module-tag.sh: the releases must set the commit's tags, the release check must be given to those services and
+pass, their pods and control's must be new and, with the chart unchanged, every other pod must be as it was (by uid and
+restarts). Without --base the commit is the one installed, and only the order of its chain is checked.
 Then ledger-0 and the gateway's pod are killed: after the chain, as a release check counts a pod killed in its window
 as a broken guarantee.
 Then every period the scenario crossed must be reconciled BALANCED under load (a share of the generator's steady speed
@@ -26,7 +26,7 @@ Usage: infra/e2e/scenario.py run|steady|collect [--base <commit>] [--commit <com
   run      the scenario; one PASS or FAIL line per check, exit 1 if any failed (the cluster's state then goes to
            --artifacts). --mode is what the caller decided (mode): a transition without --base, or an install with
            one, is refused before anything is touched
-  steady   waits until the bank has kept its guarantee under its steady load for a release check's window
+  steady   waits until the bank has kept its guarantee under its steady load for the last STEADY_WINDOW_SECONDS
   mode     how CI tests a commit against its parent: skip, transition or install
   collect  the cluster's state into --artifacts: logs of every pod (and its previous container), get, describe, events,
            Flux's objects, control's periods
@@ -43,6 +43,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -81,6 +82,8 @@ MUTATE_ENV = "E2E_MUTATE_SUM"
 PROMETHEUS_SERVICE = "prometheus:9090"
 ACCEPTED_QUERY = 'sum(increase(gateway_transfers_total{{outcome="accepted"}}[{r}s]))'
 STEADY_LOAD_SHARE = 0.9
+# A release check judges from its own upgrade's start, so the bank only has to be at speed and without errors.
+STEADY_WINDOW_SECONDS = 120
 STEADY_TIMEOUT_SECONDS = 900
 # Every wait gives up by this epoch second, so CI (.github/workflows/e2e.yml) still prints the report.
 DEADLINE_ENV = "E2E_DEADLINE"
@@ -95,6 +98,7 @@ REVISION_COMMIT_LENGTH = 12
 # Twice the longest chain measured on k3d (19 minutes).
 CHAIN_TIMEOUT_SECONDS = 2400
 ONLY_IMAGES_ENV = "ONLY_IMAGES"
+IMAGES_THREAD = "images"
 FLUX_KILL_AFTER_SECONDS = 10
 IMAGES_SOURCE_ENV = "IMAGES_SOURCE"
 IMAGES_ANY = "any"
@@ -269,22 +273,6 @@ def money_check(before, after, opening, mutate):
     detail = (f"before {before} cents, after {after}, opening total {opening}"
               + (f", expected {expected} ({MUTATE_ENV})" if mutate else ""))
     return Check("money on the accounts unchanged", after == expected and after == opening, detail)
-
-
-def check_window(values):
-    try:
-        rollout = max(int(values["services"][service]["rolloutSeconds"]) for service in SERVICES)
-        return rollout + int(values["releaseCheck"]["settleSeconds"])
-    except (KeyError, TypeError):
-        return None
-
-
-def steady_window(running, chart):
-    # The commit's chart tells the release checks their window, whatever the bank runs now.
-    windows = [window for window in (check_window(running), check_window(chart)) if window is not None]
-    if not windows:
-        raise ScenarioError("neither the bank's values nor the commit's chart name a release check's window")
-    return max(windows)
 
 
 def steady_state(broken, accepted, tps, window):
@@ -487,17 +475,6 @@ def module_tags(commit, root=ROOT):
                 for service, module in MODULES.items()}
 
 
-def chart_values(commit, root=ROOT):
-    with tempfile.TemporaryDirectory() as probe:
-        (Path(probe) / "templates").mkdir()
-        (Path(probe) / "Chart.yaml").write_text("apiVersion: v2\nname: values\nversion: 0.0.0\n", encoding="utf-8")
-        (Path(probe) / "templates" / "values.json").write_text("{{ toJson .Values }}\n", encoding="utf-8")
-        (Path(probe) / "values.yaml").write_text(
-            output(["git", "-C", str(root), "show", f"{commit}:{CHART}/values.yaml"]), encoding="utf-8")
-        printed = output(["helm", "template", "values", probe])
-    return json.loads(printed[printed.index("{"):])
-
-
 class Cluster:
     def __init__(self, args):
         self.cluster = args.cluster
@@ -616,7 +593,7 @@ class Scenario:
         self.tps = steady_tps(values["load"])
         self.base = self.commit_of(self.args.base) if self.args.base else None
         self.commit = self.commit_of(self.args.commit)
-        self.window = steady_window(values, chart_values(self.commit))
+        self.window = STEADY_WINDOW_SECONDS
         self.version = self.git("describe", "--tags", "--match", "v[0-9]*", "--long", "--always", self.commit)
         self.mutate = os.environ.get(MUTATE_ENV) == "1"
 
@@ -628,9 +605,9 @@ class Scenario:
                 say(f"{MUTATE_ENV}=1: the money is expected one cent higher, so this run must fail")
             if self.base:
                 self.stage("the bank runs the base", self.on_base)
-                # A build takes the processor from the bank.
-                self.stage("the commit's images", lambda: self.flux("images", {ONLY_IMAGES_ENV: "1"}))
-            self.stage("wait for a steady bank", self.steady)
+                self.images_while_steady()
+            else:
+                self.stage("wait for a steady bank", self.steady)
             self.started = time.time()
             self.money_before = self.k.money()[0]
             say(f"money on the accounts: {self.money_before} cents")
@@ -674,6 +651,26 @@ class Scenario:
             if time.time() > deadline:
                 raise ScenarioError(f"the bank is not steady {limit}: {detail}")
             time.sleep(POLL_SECONDS)
+
+    def images_while_steady(self):
+        failures = []
+
+        def images():
+            try:
+                self.stage("the commit's images", lambda: self.flux("images", {ONLY_IMAGES_ENV: "1"}))
+            except Exception as error:
+                failures.append(error)
+        importing = threading.Thread(target=images, name=IMAGES_THREAD, daemon=True)
+        importing.start()
+        try:
+            self.stage("wait for a steady bank", self.steady)
+        finally:
+            while importing.is_alive():
+                time.sleep(POLL_SECONDS)
+        if failures:
+            raise failures[0]
+        # A build or an import takes the processor from the bank: it must still be steady once they are done.
+        self.stage("a steady bank after the images", self.steady)
 
     def flux(self, name, env):
         argv = [str(FLUX), self.commit]

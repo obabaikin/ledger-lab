@@ -31,7 +31,9 @@ running one whose last end-to-end run passed `ReadyToDeploy` and that changes so
 answer leaves the pointer. Commits between are skipped; a commit pointed at before is never pointed at again, so an
 operator's move back stays and a failed chain is followed by the next ready commit. The job writes only `deploy`.
 Pointers are written at any minute but :19–:22, otherwise the run waits until :23 (`ANY_MINUTE=1` lifts it); it is
-started by `ReadyToDeploy` on main, with runs at :05 and :12 for lost events.
+started by `ReadyToDeploy` on main, with runs at :05 and :12 for lost events. `ReadyToDeploy` needs CI's tests and
+the end-to-end run; a pull request's CI pushes its images and its run names the tree it tested and its base's, so
+main skips the scenario for the same pair (`infra/ci/tested-on-pr.sh`) and deploys the images that run tested.
 
 **A deploy starts between :20 and :22 UTC**, after the hour's period closing (:00–:15; over 7 days every verdict came
 15.0 minutes after the period's end). The window opens only when `/api/bank/periods` shows the last period closed and
@@ -104,6 +106,8 @@ Alertmanager and kube-state-metrics 64 MiB each; the generator went from 1280 to
 - **Flux commit status and `repository_dispatch`**: built and dropped; needs a GitHub write token in the cluster and
   adds failure modes. Revisit if the minutes hold deploys back too long.
 - **No pointer written within :20–:55**: dropped, as GitHub ran the :05 and :12 schedules late or not at all.
+- **GitHub merge queue** to test each merge once: offered to organizations' repositories only, and this one is a
+  personal account's. Revisit when the repository moves to an organization.
 - **Kargo**: not measured; the queue is one tested script. Revisit if it starts to fail.
 - **Blue/green**: twice the bank's memory. **Pushing from CI**: a key outside the server or a runner on its node.
 - **GitHub as Flux's source in the end-to-end test**: a PR's merge commit is on no branch, so a bare repository is
