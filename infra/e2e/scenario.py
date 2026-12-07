@@ -8,8 +8,7 @@ The bank must run --base in full before that. The chain of releases must reach t
 the services that changed are those whose image tag differs in git between the two commits, each by its commit's own
 infra/ci/module-tag.sh: the releases must set the commit's tags, the release check must be given to those services and
 pass, their pods and control's must be new and, with the chart unchanged, every other pod must be as it was (by uid and
-restarts). Without --base the commit is the one
-installed, and only the order of its chain is checked.
+restarts). Without --base the commit is the one installed, and only the order of its chain is checked.
 Then ledger-0 and the gateway's pod are killed: after the chain, as a release check counts a pod killed in its window
 as a broken guarantee.
 Then every period the scenario crossed must be reconciled BALANCED under load (a share of the generator's steady speed
