@@ -37,9 +37,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class PeriodConductor {
 
-    /** A poll asks about the check, the clients' reconciliation (and starts it), reporting's numbers and the books. */
-    public static final int MOST_CALLS_IN_A_POLL = 6;
-
     private static final Logger log = LoggerFactory.getLogger(PeriodConductor.class);
 
     private final PeriodRepository periods;

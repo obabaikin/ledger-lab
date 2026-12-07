@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -217,18 +219,25 @@ class PartitionsTest extends IntegrationTest {
         var oldestHeld = periodOf(shifted().minus(periodsProperties.snapshotRetention()));
         var expired = oldestHeld.previous().start();
         var held = oldestHeld.start();
-        for (var start : new Instant[] {expired, held}) {
+        var next = oldestHeld.end();
+        for (var start : new Instant[] {expired, held, next}) {
             jdbc.sql("INSERT INTO account_snapshots (period_start, account_no, balance_cents) VALUES (:start, 1, 0)")
                 .param("start", Timestamp.from(start)).update();
             jdbc.sql("INSERT INTO period_checks (period_start, started_at, made_at, report) VALUES (:start, now(), now(), '{}')")
                 .param("start", Timestamp.from(start)).update();
         }
+        var heldExpires = oldestHeld.end().plus(periodsProperties.snapshotRetention()).plus(offset());
 
-        partitions.maintain(now);
+        partitions.maintain(heldExpires.minusMillis(1));
+        assertThat(snapshotAndCheckStarts()).containsExactlyInAnyOrder(held, next, held, next);
 
-        assertThat(jdbc.sql("SELECT period_start FROM account_snapshots WHERE account_no = 1 AND balance_cents = 0").query(Timestamp.class).list())
-            .extracting(Timestamp::toInstant).containsExactly(held);
-        assertThat(jdbc.sql("SELECT period_start FROM period_checks WHERE report = '{}'").query(Timestamp.class).list())
-            .extracting(Timestamp::toInstant).containsExactly(held);
+        partitions.maintain(heldExpires);
+        assertThat(snapshotAndCheckStarts()).containsExactly(next, next);
+    }
+
+    private List<Instant> snapshotAndCheckStarts() {
+        var snapshots = jdbc.sql("SELECT period_start FROM account_snapshots WHERE account_no = 1 AND balance_cents = 0").query(Timestamp.class).list();
+        var checks = jdbc.sql("SELECT period_start FROM period_checks WHERE report = '{}'").query(Timestamp.class).list();
+        return Stream.concat(snapshots.stream(), checks.stream()).map(Timestamp::toInstant).toList();
     }
 }
