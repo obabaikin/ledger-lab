@@ -34,7 +34,7 @@ periodMinutes: 60
 # Counted from the period's end. Control requires settleDelay < verdictDeadline < periodMinutes + 1m.
 closing:
   settleDelay: 10m
-  checkWait: 5m
+  checkWait: 2m
   retryWait: 5m
   verdictDeadline: 40m
 # Also the idempotency window and the Kafka retention (ADR 0022).
