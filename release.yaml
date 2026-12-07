@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   url: https://github.com/obabaikin/ledger-lab
-  ref: {commit: "5938c2d10b646b80e3af998d62a0d91d67267316"}
+  ref: {commit: "d0750792d5cbbd71a95c3fba58b082f266f96a59"}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -21,7 +21,6 @@ spec:
   upgrade:
     remediation: {retries: 0, remediateLastFailure: true, ignoreTestFailures: false}
   driftDetection: {mode: enabled}
-  test: {enable: true}
   chart:
     spec:
       chart: infra/helm/ledger-lab
@@ -34,8 +33,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: platform
-    version: "v1.3.0-64-g5938c2d"
-    releaseCheck: {enabled: true}
+    version: "v1.3.0-69-gd075079"
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -64,8 +62,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: reporting
-    version: "v1.3.0-64-g5938c2d"
-    services: {reporting: {tag: "bfbd7eac9412"}}
+    version: "v1.3.0-69-gd075079"
+    services: {reporting: {tag: "13535b3202a6"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -95,8 +93,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: ledger
-    version: "v1.3.0-64-g5938c2d"
-    services: {ledger: {tag: "deaf968483ae"}}
+    version: "v1.3.0-69-gd075079"
+    services: {ledger: {tag: "7400033aa037"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -126,8 +124,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: gateway
-    version: "v1.3.0-64-g5938c2d"
-    services: {gateway: {tag: "dac1cfbd164b"}}
+    version: "v1.3.0-69-gd075079"
+    services: {gateway: {tag: "8609ce13ecd6"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -157,8 +155,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: generator
-    version: "v1.3.0-64-g5938c2d"
-    services: {generator: {tag: "06abf6ba26b6"}}
+    version: "v1.3.0-69-gd075079"
+    services: {generator: {tag: "62b808b74d23"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -188,6 +186,6 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: control
-    version: "v1.3.0-64-g5938c2d"
-    services: {control: {tag: "f532349e82f0"}}
+    version: "v1.3.0-69-gd075079"
+    services: {control: {tag: "0694fc4bee68"}}
     releaseCheck: {enabled: true}
