@@ -10,18 +10,22 @@ trap 'rm -rf "$work"' EXIT
 export GITHUB_REPOSITORY=owner/bank
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-export ARTIFACTS="$work/artifacts" RUNS="$work/runs" CALLS="$work/calls"
+export ARTIFACTS="$work/artifacts" RUNS="$work/runs" CALLS="$work/calls" PULLS="$work/pulls"
 : >"$ARTIFACTS"
+: >"$PULLS"
 mkdir -p "$RUNS" "$work/bin"
 
-# ARTIFACTS: "<artifact name> <run id>" per line; RUNS/<id>: the run as GitHub's API gives it.
+# ARTIFACTS: "<artifact name> <run id>" per line; RUNS/<id>: the run as GitHub's API gives it;
+# PULLS: "<number> <head branch> <head commit> <state>" per pull request.
 cat >"$work/bin/gh" <<'STUB'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
 [ -z "${GH_FAILS:-}" ] || { echo "HTTP 502" >&2; exit 1; }
-name=""
+name="" head="" state="" query="" previous=""
 for argument in "$@"; do
   case "$argument" in name=*) name="${argument#name=}" ;; esac
+  case "$previous" in --head) head="$argument" ;; --state) state="$argument" ;; --jq) query="$argument" ;; esac
+  previous="$argument"
 done
 case "$*" in
   *actions/artifacts*)
@@ -29,6 +33,11 @@ case "$*" in
       $1 == name { printf "%s{\"name\": \"%s\", \"workflow_run\": {\"id\": %s}}", (n++ ? ", " : ""), $1, $2 }
       END { print "]}" }' "$ARTIFACTS" ;;
   *actions/runs/*) cat "$RUNS/${2##*/}" ;;
+  "pr list"*)
+    [ -z "${GH_PR_LIST_FAILS:-}" ] || { echo "HTTP 502" >&2; exit 1; }
+    awk -v head="$head" -v state="$state" 'BEGIN { printf "["; n = 0 }
+      $2 == head && $4 == state { printf "%s{\"number\": %s, \"headRefOid\": \"%s\"}", (n++ ? ", " : ""), $1, $3 }
+      END { print "]" }' "$PULLS" | jq -r "$query" ;;
   *) exit 2 ;;
 esac
 STUB
@@ -44,12 +53,13 @@ check() {
     failures=$((failures + 1))
   fi
 }
-# run <id> [<conclusion> [<event> [<workflow path> [<head repository>]]]]
+# run <id> [<conclusion> [<event> [<workflow path> [<head repository> [<pull requests>]]]]]
 run() {
+  pulls=${6:-'[{"number": 7}]'}
   cat >"$RUNS/$1" <<EOF
 {"id": $1, "path": "${4:-.github/workflows/e2e.yml}", "event": "${3:-pull_request}", "conclusion": "${2:-success}",
  "head_repository": {"full_name": "${5:-$GITHUB_REPOSITORY}"}, "repository": {"full_name": "$GITHUB_REPOSITORY"},
- "pull_requests": [{"number": 7}]}
+ "head_branch": "feature", "head_sha": "$feature_head", "pull_requests": $pulls}
 EOF
 }
 # leaves <artifact name of the commit> <run id>
@@ -72,6 +82,7 @@ main=$(git rev-parse HEAD)
 git checkout -q -b feature
 echo gateway >gateway.txt
 git add -A && git commit -qm feature
+feature_head=$(git rev-parse HEAD)
 # The pull request's run tests GitHub's merge of the branch into main; the merge on main is another commit.
 git checkout -q --detach "$main"
 git merge -q --no-ff -m "test merge" feature
@@ -89,6 +100,23 @@ leaves "$tested" 11
 check "main's merge of a pull request whose run passed its merge over the same main is found" "$(found "$merged")" \
   "0 PR #7 run 11"
 check "the commit is HEAD by default" "$(found)" "0 PR #7 run 11"
+
+# Once a pull request is merged, GitHub gives its runs with no pull_requests.
+run 11 success pull_request .github/workflows/e2e.yml "$GITHUB_REPOSITORY" "[]"
+{
+  echo "5 feature 0000000000000000000000000000000000000000 merged"
+  echo "6 feature $feature_head open"
+  echo "7 feature $feature_head merged"
+  echo "8 other $feature_head merged"
+} >"$PULLS"
+check "a merged pull request's run is named by its branch's merged pull request with the run's head" \
+  "$(found "$merged")" "0 PR #7 run 11"
+: >"$PULLS"
+check "a merged pull request's run that its branch does not name is found without a number" "$(found "$merged")" \
+  "0 PR #? run 11"
+check "a GitHub that does not list the branch's pull requests fails the call" \
+  "$(GH_PR_LIST_FAILS=1 found "$merged")" "2 "
+run 11
 
 git checkout -q -b later "$main"
 echo three >>ledger.txt
