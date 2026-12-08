@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   url: https://github.com/obabaikin/ledger-lab
-  ref: {commit: "d0750792d5cbbd71a95c3fba58b082f266f96a59"}
+  ref: {commit: "6f7009b4846155a673dbb144055b5f4e1169d611"}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -33,7 +33,7 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: platform
-    version: "v1.3.0-69-gd075079"
+    version: "v1.3.0-71-g6f7009b"
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -62,8 +62,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: reporting
-    version: "v1.3.0-69-gd075079"
-    services: {reporting: {tag: "13535b3202a6"}}
+    version: "v1.3.0-71-g6f7009b"
+    services: {reporting: {tag: "50c6fa5b37c8"}}
     releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -93,9 +93,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: ledger
-    version: "v1.3.0-69-gd075079"
+    version: "v1.3.0-71-g6f7009b"
     services: {ledger: {tag: "7400033aa037"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -124,9 +123,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: gateway
-    version: "v1.3.0-69-gd075079"
+    version: "v1.3.0-71-g6f7009b"
     services: {gateway: {tag: "8609ce13ecd6"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -155,9 +153,8 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: generator
-    version: "v1.3.0-69-gd075079"
+    version: "v1.3.0-71-g6f7009b"
     services: {generator: {tag: "62b808b74d23"}}
-    releaseCheck: {enabled: true}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -186,6 +183,5 @@ spec:
     - {kind: Secret, name: ledger-lab-values, optional: true}
   values:
     component: control
-    version: "v1.3.0-69-gd075079"
+    version: "v1.3.0-71-g6f7009b"
     services: {control: {tag: "0694fc4bee68"}}
-    releaseCheck: {enabled: true}
