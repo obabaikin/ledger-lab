@@ -39,6 +39,8 @@ abstract class IntegrationTest {
         jdbcTemplate.update("DELETE FROM transfer_stats");
         jdbcTemplate.update("DELETE FROM second_stats");
         jdbcTemplate.update("DELETE FROM second_rejections");
+        jdbcTemplate.update("DELETE FROM second_counts");
+        jdbcTemplate.update("DELETE FROM second_reject_counts");
     }
 
     protected Period currentPeriod() {
