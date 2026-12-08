@@ -41,6 +41,7 @@ class UnknownRejectReasonTest extends IntegrationTest {
         var transferId = UUID.randomUUID();
         var recordedBefore = unknownReasons(ResultEventReader.Listener.RECORDER);
         var notifiedBefore = unknownReasons(ResultEventReader.Listener.NOTIFIER);
+        awaitResultListenersHoldAllPartitions();
 
         try (var pool = Executors.newSingleThreadExecutor()) {
             var waiting = pool.submit(() -> submit(body(transferId), "PT5S"));
