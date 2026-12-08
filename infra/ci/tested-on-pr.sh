@@ -57,7 +57,7 @@ for run in $(printf '%s\n' "$artifacts" | jq -r '.artifacts[] | .workflow_run.id
     number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$(printf '%s\n' "$passed" | jq -r .head_branch)" \
       --state "$MERGED" --json number,headRefOid \
       --jq "map(select(.headRefOid == \"$(printf '%s\n' "$passed" | jq -r .head_sha)\")) | .[0].number // \"$UNKNOWN_PR\"") \
-      || exit "$FAILED"
+      || number="$UNKNOWN_PR"
   fi
   echo "PR #$number run $run"
   exit 0

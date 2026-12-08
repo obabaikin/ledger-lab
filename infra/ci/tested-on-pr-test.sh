@@ -114,8 +114,8 @@ check "a merged pull request's run is named by its branch's merged pull request 
 : >"$PULLS"
 check "a merged pull request's run that its branch does not name is found without a number" "$(found "$merged")" \
   "0 PR #? run 11"
-check "a GitHub that does not list the branch's pull requests fails the call" \
-  "$(GH_PR_LIST_FAILS=1 found "$merged")" "2 "
+check "a GitHub that does not list the branch's pull requests still finds the run, without a number" \
+  "$(GH_PR_LIST_FAILS=1 found "$merged")" "0 PR #? run 11"
 run 11
 
 git checkout -q -b later "$main"

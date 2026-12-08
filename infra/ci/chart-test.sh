@@ -427,7 +427,7 @@ check "the failures that make an alert are alerts.partitions.failures, in alerts
 refuses "no failures to make an alert" "alerts.partitions.failures must be above zero" --set alerts.partitions.failures=0
 check "the rule reads the failure counters the four services register" \
   "$(rules_of | sed -n 's/^.*__name__=~"(\([a-z|]*\))_partitions_failures_total".*$/\1/p' | tr '|' '\n' | sort | tr '\n' ' ')" \
-  "$(grep -rhoE 'FAILURES_METRIC = "[a-z]+\.partitions\.failures"' "$original/../../.." --include=Partitions.java |
+  "$(git -C "$original" grep -hoE 'FAILURES_METRIC = "[a-z]+\.partitions\.failures"' -- ':(top,glob)**/Partitions.java' |
     sed 's/^.*"\([a-z]*\)\..*$/\1/' | sort | tr '\n' ' ')"
 
 # promtool's clock starts at 00:00 UTC.
