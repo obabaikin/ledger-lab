@@ -108,6 +108,9 @@ data:
   {{- end }}
   {{- $memory := .Values.alerts.memory }}
   {{- $deploy := .Values.alerts.deploy }}
+  {{- $partitions := .Values.alerts.partitions }}
+  {{- $diskUsedGiB := include "ledger-lab.whole" (list "alerts.disk.nodeUsedGiB" .Values.alerts.disk.nodeUsedGiB false) | int64 }}
+  {{- $partitionFailures := include "ledger-lab.whole" (list "alerts.partitions.failures" $partitions.failures false) | int64 }}
   {{- $workers := `controller_runtime_active_workers{job="helm-controller", controller="helmrelease"}` }}
   {{- $condition := printf "%s{namespace=%s" (include "ledger-lab.releaseCondition" .) (.Release.Namespace | quote) }}
   {{- $windowJob := printf "namespace=%s, job_name=~%s" (.Values.flux.namespace | quote) ($deploy.windowJobs | quote) }}
@@ -159,6 +162,19 @@ data:
             expr: kube_job_failed{ {{- $windowJob }}, condition="true"} == 1 and on (namespace, job_name) time() - kube_job_status_start_time{ {{- $windowJob }}} < {{ include "ledger-lab.whole" (list "alerts.deploy.windowJobAlertSeconds" $deploy.windowJobAlertSeconds false) }}
             annotations:
               summary: "Job {{ "{{" }} $labels.job_name {{ "}}" }} of the deploy window failed: the window may be left as it was, open or closed"
+      - name: disk
+        rules:
+          - alert: NodeDiskUsedHigh
+            expr: node_filesystem_size_bytes{mountpoint="/"} - node_filesystem_avail_bytes{mountpoint="/"} > {{ include "ledger-lab.bytes" (printf "%dGi" $diskUsedGiB) }}
+            for: {{ .Values.alerts.heldFor }}
+            annotations:
+              summary: "The node's disk holds more than {{ $diskUsedGiB }} GiB: a cleanup may have stopped"
+      - name: partitions
+        rules:
+          - alert: PartitionMaintenanceFailing
+            expr: sum by (job) (increase({__name__=~"(ledger|gateway|reporting|generator)_partitions_failures_total"}[{{ $partitions.window }}])) >= {{ $partitionFailures }}
+            annotations:
+              summary: "The partition maintenance of {{ "{{" }} $labels.job {{ "}}" }} failed {{ $partitionFailures }} times or more in {{ $partitions.window }}: its partitions or expired rows may pile up"
       {{- if .Values.certManager.enabled }}
       - name: certificates
         rules:

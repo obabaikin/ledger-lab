@@ -346,6 +346,90 @@ node_alert='
 check "a node with less than 300 MiB available is an alert" "$(rules_give "$(node_test 299 "$node_alert")")" passed
 check "a node with 300 MiB available is no alert" "$(rules_give "$(node_test 300 '[]')")" passed
 
+GIBIBYTE=1073741824
+# disk_test <GiB used on /> <expected> [<eval time>] [<mountpoint>]
+disk_test() {
+  labels="device=\"/dev/sda1\", fstype=\"ext4\", mountpoint=\"${4:-/}\", job=\"node-exporter\""
+  cat <<EOF
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{$labels}'
+        values: '$((96 * GIBIBYTE))x10'
+      - series: 'node_filesystem_avail_bytes{$labels}'
+        values: '$(((96 - $1) * GIBIBYTE))x10'
+    alert_rule_test:
+      - eval_time: ${3:-5m}
+        alertname: NodeDiskUsedHigh
+        exp_alerts: $2
+EOF
+}
+disk_alert='
+          - exp_labels: {device: /dev/sda1, fstype: ext4, mountpoint: /, job: node-exporter}
+            exp_annotations: {summary: "The node'"'"'s disk holds more than 50 GiB: a cleanup may have stopped"}'
+check "a node whose disk holds more than 50 GiB for the 2 minutes of alerts.heldFor is an alert" \
+  "$(rules_give "$(disk_test 51 "$disk_alert")")" passed
+check "a node whose disk holds 50 GiB is no alert" "$(rules_give "$(disk_test 50 '[]')")" passed
+check "a disk above 50 GiB for less than alerts.heldFor is no alert yet" "$(rules_give "$(disk_test 51 '[]' 1m)")" passed
+check "a mount other than the node's root is no disk alert" "$(rules_give "$(disk_test 51 '[]' 5m /boot)")" passed
+check "the GiB the disk may hold is alerts.disk.nodeUsedGiB" \
+  "$(rules_give "$(disk_test 51 '[]')" --set alerts.disk.nodeUsedGiB=60)" passed
+refuses "a disk limit not in whole GiB" "alerts.disk.nodeUsedGiB must be a whole number" --set-json alerts.disk.nodeUsedGiB=50.5
+check "node-exporter names the node's root by mountpoint / as it reads the host's root at --path.rootfs" \
+  "$(render --show-only templates/exporters.yaml | grep -c -e '^            - --path.rootfs=/host/root$' \
+    -e '^            - {name: root, mountPath: /host/root, readOnly: true, mountPropagation: HostToContainer}$')" 2
+
+# failures_test <eval time> <expected> <job>[@<pod>]=<values> ..., the pod <job>-0 when none is named.
+failures_test() {
+  eval_time="$1"
+  expected="$2"
+  shift 2
+  echo "  - interval: 1m"
+  echo "    input_series:"
+  for series in "$@"; do
+    name="${series%%=*}"
+    job="${name%%@*}"
+    pod="${name#*@}"
+    [ "$pod" != "$name" ] || pod="$job-0"
+    echo "      - series: '${job}_partitions_failures_total{job=\"$job\", instance=\"$pod\"}'"
+    echo "        values: '${series#*=}'"
+  done
+  cat <<EOF
+    alert_rule_test:
+      - eval_time: $eval_time
+        alertname: PartitionMaintenanceFailing
+        exp_alerts: $expected
+EOF
+}
+failures_alert() {
+  echo "
+          - exp_labels: {job: $1}
+            exp_annotations:
+              summary: \"The partition maintenance of $1 failed ${2:-3} times or more in ${3:-30m}: its partitions or expired rows may pile up\""
+}
+check "a cleanup that fails at every minute's maintenance is an alert of its service" \
+  "$(rules_give "$(failures_test 40m "$(failures_alert reporting)" 'reporting=0+1x60' 'ledger=0x60')")" passed
+check "one or two failures, as a deploy gives, are no alert" \
+  "$(rules_give "$(failures_test 40m '[]' 'gateway=0x20 1x5 2x40')")" passed
+check "three failures in 30 minutes are an alert" \
+  "$(rules_give "$(failures_test 40m "$(failures_alert gateway)" 'gateway=0x20 1x5 3x40')")" passed
+check "three failures spread over more than 30 minutes are no alert" \
+  "$(rules_give "$(failures_test 60m '[]' 'gateway=0x5 1x20 2x20 3x20')")" passed
+check "the failures of two pods of one service add up" \
+  "$(rules_give "$(failures_test 40m "$(failures_alert gateway)" 'gateway@gateway-0=0x20 2x40' \
+    'gateway@gateway-1=0x20 1x40')")" passed
+for service in ledger gateway reporting generator; do
+  check "a stopped cleanup of $service is an alert" \
+    "$(rules_give "$(failures_test 40m "$(failures_alert $service)" "$service=0+1x60")")" passed
+done
+check "the failures that make an alert are alerts.partitions.failures, in alerts.partitions.window" \
+  "$(rules_give "$(failures_test 40m "$(failures_alert gateway 2 10m)" 'gateway=0x35 2x40')" \
+    --set alerts.partitions.failures=2 --set alerts.partitions.window=10m)" passed
+refuses "no failures to make an alert" "alerts.partitions.failures must be above zero" --set alerts.partitions.failures=0
+check "the rule reads the failure counters the four services register" \
+  "$(rules_of | sed -n 's/^.*__name__=~"(\([a-z|]*\))_partitions_failures_total".*$/\1/p' | tr '|' '\n' | sort | tr '\n' ' ')" \
+  "$(grep -rhoE 'FAILURES_METRIC = "[a-z]+\.partitions\.failures"' "$original/../../.." --include=Partitions.java |
+    sed 's/^.*"\([a-z]*\)\..*$/\1/' | sort | tr '\n' ' ')"
+
 # promtool's clock starts at 00:00 UTC.
 deploy_test() {
   cat <<EOF
@@ -601,6 +685,9 @@ for reason in InstallFailed UpgradeFailed TestFailed RollbackSucceeded RollbackF
     deploy-failed
 done
 check "an alert of Prometheus is mailed as an alert" "$(receiver_of alertname=NodeMemoryLow)" alerts
+check "the disk's alert is mailed as an alert" "$(receiver_of alertname=NodeDiskUsedHigh)" alerts
+check "the partition maintenance's alert is mailed as an alert" \
+  "$(receiver_of alertname=PartitionMaintenanceFailing job=gateway)" alerts
 check "helm-controller's metric gone missing is mailed as an alert" "$(receiver_of alertname=DeployMetricMissing)" alerts
 urgent_severity=$(rules_of | sed -n '/alert: DeployStalled$/,/alert: /s/^ *severity: //p')
 check "a stalled release is mailed as one that waits for a hand" \
