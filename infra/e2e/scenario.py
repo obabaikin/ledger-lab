@@ -94,6 +94,7 @@ READY = "Ready"
 STATUS_TRUE = "True"
 STOPPED = (("Stalled", "True"), ("Remediated", "True"), ("TestSuccess", "False"))
 HOOK_SUCCEEDED = "Succeeded"
+HOOK_ENDED = (HOOK_SUCCEEDED, "Failed")
 REVISION_COMMIT_LENGTH = 12
 # Twice the longest chain measured on k3d (19 minutes).
 CHAIN_TIMEOUT_SECONDS = 2400
@@ -324,11 +325,22 @@ def named(releases):
     return {release["metadata"]["name"]: release for release in releases}
 
 
+def checked(release):
+    return bool((((release.get("spec") or {}).get("values") or {}).get("releaseCheck") or {}).get("enabled"))
+
+
+def hook_phases(release):
+    return {hook: (state or {}).get("phase") for hook, state in (latest(release).get("testHooks") or {}).items()}
+
+
 def on_commit(release, commit):
     # Flux names such a chart <version>+<12 chars of the commit>.<n>.
     state = condition(release, READY)
     mark = f"+{commit[:REVISION_COMMIT_LENGTH]}."
-    return mark in latest(release).get("chartVersion", "") and state is not None and state.get("status") == STATUS_TRUE
+    ready = mark in latest(release).get("chartVersion", "") and state is not None and state.get("status") == STATUS_TRUE
+    # Flux may show the release Ready a moment before it records the test's result.
+    phases = hook_phases(release)
+    return ready and (not checked(release) or (bool(phases) and all(phase in HOOK_ENDED for phase in phases.values())))
 
 
 def reached(releases, commit):
@@ -394,12 +406,10 @@ def expected_checked(updated, chart_differs):
 
 def release_check_checks(releases, expected):
     by_name = named(releases)
-    assigned = {name for name in CHAIN
-                if (((by_name.get(name, {}).get("spec") or {}).get("values") or {}).get("releaseCheck") or {}).get("enabled")}
+    assigned = {name for name in CHAIN if checked(by_name.get(name, {}))}
     failed = {}
     for name in sorted(assigned):
-        hooks = latest(by_name[name]).get("testHooks") or {}
-        phases = {hook: (state or {}).get("phase") for hook, state in hooks.items()}
+        phases = hook_phases(by_name[name])
         if not phases or any(phase != HOOK_SUCCEEDED for phase in phases.values()):
             failed[name] = phases or "no test ran"
     return [Check("release check given to the releases that changed", assigned == expected,
