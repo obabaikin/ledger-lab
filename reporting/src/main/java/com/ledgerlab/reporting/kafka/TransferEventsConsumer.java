@@ -10,6 +10,8 @@ import com.ledgerlab.reporting.persistence.TransferStatsRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,12 +53,14 @@ public class TransferEventsConsumer {
 
     @KafkaListener(topics = "${reporting.transfers-topic}", batch = "true")
     @Transactional
-    public void onCommands(List<String> payloads) {
+    public void onCommands(List<ConsumerRecord<String, String>> records) {
         var rows = new ArrayList<AcceptedTransfer>();
-        for (var payload : payloads) {
+        for (var record : records) {
+            var payload = record.value();
             TransferCommand command = parsed(payload, () -> commandReader.readValue(payload));
             if (command != null) {
-                rows.add(new AcceptedTransfer(new TransferKey(command.acceptedAt(), command.transferId()), command.amountCents()));
+                rows.add(new AcceptedTransfer(
+                    new TransferKey(command.acceptedAt(), command.transferId()), command.amountCents(), source(record)));
             }
         }
         seconds.add(transfers.writeAccepted(rows));
@@ -64,10 +68,10 @@ public class TransferEventsConsumer {
 
     @KafkaListener(topics = "${reporting.results-topic}", batch = "true")
     @Transactional
-    public void onResults(List<String> payloads) {
+    public void onResults(List<ConsumerRecord<String, String>> records) {
         var rows = new ArrayList<TransferOutcomeRow>();
-        for (var payload : payloads) {
-            var row = parsed(payload, () -> readResult(payload));
+        for (var record : records) {
+            var row = parsed(record.value(), () -> readResult(record));
             if (row != null) {
                 rows.add(row);
             }
@@ -77,12 +81,17 @@ public class TransferEventsConsumer {
     }
 
     /** Tolerant reader (ADR 0011): a reject reason this service does not know yet is kept as text. */
-    private TransferOutcomeRow readResult(String payload) {
-        var tree = objectMapper.readTree(payload);
+    private TransferOutcomeRow readResult(ConsumerRecord<String, String> record) {
+        var tree = objectMapper.readTree(record.value());
         TransferResultEvent event = resultReader.readValue(tree);
         var reasonNode = tree.get(REJECT_REASON_FIELD);
         var reason = reasonNode == null || reasonNode.isNull() ? null : reasonNode.asString();
-        return new TransferOutcomeRow(new TransferKey(event.acceptedAt(), event.transferId()), event.outcome().name(), reason, event.processedAt());
+        return new TransferOutcomeRow(
+            new TransferKey(event.acceptedAt(), event.transferId()), event.outcome().name(), reason, event.processedAt(), source(record));
+    }
+
+    private static TopicPartition source(ConsumerRecord<String, String> record) {
+        return new TopicPartition(record.topic(), record.partition());
     }
 
     private <T> @Nullable T parsed(String payload, Supplier<T> read) {

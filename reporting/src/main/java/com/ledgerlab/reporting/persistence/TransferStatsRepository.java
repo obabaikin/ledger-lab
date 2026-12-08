@@ -1,9 +1,11 @@
 package com.ledgerlab.reporting.persistence;
 
 import com.ledgerlab.common.TransferOutcome;
-import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
+import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -26,21 +28,24 @@ public class TransferStatsRepository {
         if (rows.isEmpty()) {
             return List.of();
         }
-        var ordered = lockOrdered(rows, AcceptedTransfer::key);
+        var byKey = lockOrdered(rows, AcceptedTransfer::key);
+        var ordered = byKey.values();
         return jdbc.sql(
             """
             INSERT INTO transfer_stats AS s (accepted_at, transfer_id, amount_cents)
             SELECT * FROM unnest(CAST(:acceptedAts AS timestamptz[]), CAST(:transferIds AS uuid[]), CAST(:amounts AS bigint[]))
             ON CONFLICT (accepted_at, transfer_id) DO UPDATE SET amount_cents = EXCLUDED.amount_cents WHERE s.amount_cents IS NULL
-            RETURNING s.accepted_at, s.amount_cents, s.outcome
+            RETURNING s.accepted_at, s.transfer_id, s.amount_cents, s.outcome
             """)
             .param("acceptedAts", Sql.timestamptzArray(ordered.stream().map(it -> it.key().acceptedAt()).toList()))
             .param("transferIds", ordered.stream().map(it -> it.key().transferId().toString()).toArray(String[]::new))
             .param("amounts", ordered.stream().map(AcceptedTransfer::amountCents).toArray(Long[]::new))
             .query((rs, rowNum) -> {
                 var outcome = rs.getString("outcome");
+                var acceptedAt = Sql.instant(rs, "accepted_at");
                 return new StatsChange(
-                    Sql.instant(rs, "accepted_at"),
+                    acceptedAt,
+                    Objects.requireNonNull(byKey.get(new TransferKey(acceptedAt, rs.getObject("transfer_id", UUID.class)))).source(),
                     outcome == null,
                     true,
                     false,
@@ -55,7 +60,8 @@ public class TransferStatsRepository {
         if (rows.isEmpty()) {
             return List.of();
         }
-        var ordered = lockOrdered(rows, TransferOutcomeRow::key);
+        var byKey = lockOrdered(rows, TransferOutcomeRow::key);
+        var ordered = byKey.values();
         return jdbc.sql(
             """
             INSERT INTO transfer_stats AS s (accepted_at, transfer_id, outcome, reject_reason, processed_at)
@@ -65,7 +71,7 @@ public class TransferStatsRepository {
             ON CONFLICT (accepted_at, transfer_id) DO UPDATE
                 SET outcome = EXCLUDED.outcome, reject_reason = EXCLUDED.reject_reason, processed_at = EXCLUDED.processed_at
                 WHERE s.outcome IS NULL
-            RETURNING s.accepted_at, s.amount_cents, s.outcome, s.reject_reason
+            RETURNING s.accepted_at, s.transfer_id, s.amount_cents, s.outcome, s.reject_reason
             """)
             .param("acceptedAts", Sql.timestamptzArray(ordered.stream().map(it -> it.key().acceptedAt()).toList()))
             .param("transferIds", ordered.stream().map(it -> it.key().transferId().toString()).toArray(String[]::new))
@@ -76,8 +82,10 @@ public class TransferStatsRepository {
                 var amount = rs.getLong("amount_cents");
                 var createdByThisResult = rs.wasNull();
                 var outcome = rs.getString("outcome");
+                var acceptedAt = Sql.instant(rs, "accepted_at");
                 return new StatsChange(
-                    Sql.instant(rs, "accepted_at"),
+                    acceptedAt,
+                    Objects.requireNonNull(byKey.get(new TransferKey(acceptedAt, rs.getObject("transfer_id", UUID.class)))).source(),
                     createdByThisResult,
                     false,
                     POSTED.equals(outcome),
@@ -90,9 +98,9 @@ public class TransferStatsRepository {
 
     // Commands and results of the same transfers may be written by several instances at once: one lock order. One
     // statement also cannot write a row twice, and a redelivery can bring a transfer twice in one batch.
-    private static <T> Collection<T> lockOrdered(List<T> rows, Function<T, TransferKey> key) {
+    private static <T> SortedMap<TransferKey, T> lockOrdered(List<T> rows, Function<T, TransferKey> key) {
         var ordered = new TreeMap<TransferKey, T>();
         rows.forEach(row -> ordered.putIfAbsent(key.apply(row), row));
-        return ordered.values();
+        return ordered;
     }
 }

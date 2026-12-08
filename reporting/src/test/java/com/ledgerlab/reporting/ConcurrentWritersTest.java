@@ -86,8 +86,8 @@ class ConcurrentWritersTest extends IntegrationTest {
         assertThat(seconds.sum(ended).accepted()).isEqualTo((long) SECONDS * (1 + 2 * ROUNDS));
     }
 
-    private static StatsChange accepted(Instant second) {
-        return new StatsChange(second, true, true, false, false, 0, null);
+    private StatsChange accepted(Instant second) {
+        return new StatsChange(second, commandsPartition(0), true, true, false, false, 0, null);
     }
 
     private static Callable<Void> afterBarrier(CyclicBarrier barrier, Runnable write) {
