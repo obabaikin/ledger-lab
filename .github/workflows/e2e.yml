@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.changed.outputs.mode }}
       tested: ${{ steps.tested.outputs.tested }}

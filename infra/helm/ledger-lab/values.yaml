@@ -147,6 +147,13 @@ alerts:
     windowJobs: deploy-window-.+
     # A failed window Job stays until the next one fails; it alerts for the hour until the next run.
     windowJobAlertSeconds: 3600
+  disk:
+    # Data, images, k3s and the OS hold about 34 GiB and do not grow: more means a cleanup stopped.
+    nodeUsedGiB: 50
+  partitions:
+    # Maintenance runs every minute: a stopped cleanup fails about 30 times in the window, a deploy once or twice.
+    failures: 3
+    window: 30m
 
 flux:
   namespace: flux-system

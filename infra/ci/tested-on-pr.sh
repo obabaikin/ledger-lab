@@ -11,6 +11,8 @@ ARTIFACT_PREFIX=tested
 ARTIFACTS_READ=100
 PASSED=success
 PULL_REQUEST=pull_request
+MERGED=merged
+UNKNOWN_PR="?"
 # Not 1: a failure that set -e turns into an exit must never read as "not tested".
 NOT_FOUND=3
 FAILED=2
@@ -43,15 +45,22 @@ artifacts=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f 
 for run in $(printf '%s\n' "$artifacts" | jq -r '.artifacts[] | .workflow_run.id' | sort -u); do
   details=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run") || exit "$FAILED"
   # Only this repository's own pull requests: a fork's run may carry a workflow of its own.
-  found=$(printf '%s\n' "$details" | jq -r --arg path "$E2E_WORKFLOW" --arg passed "$PASSED" \
+  passed=$(printf '%s\n' "$details" | jq -c --arg path "$E2E_WORKFLOW" --arg passed "$PASSED" \
     --arg event "$PULL_REQUEST" --arg repository "$GITHUB_REPOSITORY" '
       select(.path == $path and .event == $event and .conclusion == $passed
-             and .head_repository.full_name == $repository and .repository.full_name == $repository)
-      | "PR #\(.pull_requests[0].number // "?") run \(.id)"')
-  if [ -n "$found" ]; then
-    echo "$found"
-    exit 0
+             and .head_repository.full_name == $repository and .repository.full_name == $repository)')
+  [ -n "$passed" ] || continue
+  number=$(printf '%s\n' "$passed" | jq -r '.pull_requests[0].number // empty')
+  if [ -z "$number" ]; then
+    # GitHub empties a run's pull_requests once its pull request is merged; the branch's merged one with the run's head
+    # is the run's.
+    number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$(printf '%s\n' "$passed" | jq -r .head_branch)" \
+      --state "$MERGED" --json number,headRefOid \
+      --jq "map(select(.headRefOid == \"$(printf '%s\n' "$passed" | jq -r .head_sha)\")) | .[0].number // \"$UNKNOWN_PR\"") \
+      || number="$UNKNOWN_PR"
   fi
+  echo "PR #$number run $run"
+  exit 0
 done
 echo "no passed e2e run of a pull request tested $artifact" >&2
 exit "$NOT_FOUND"

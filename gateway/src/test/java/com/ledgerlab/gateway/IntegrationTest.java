@@ -1,11 +1,14 @@
 package com.ledgerlab.gateway;
 
+import static org.awaitility.Awaitility.await;
+
 import com.ledgerlab.common.RejectReason;
 import com.ledgerlab.common.TransferOutcome;
 import com.ledgerlab.common.TransferResultEvent;
 import com.ledgerlab.gateway.domain.Period;
 import com.ledgerlab.gateway.domain.TransferStatus;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -26,6 +29,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.ObjectMapper;
@@ -38,6 +42,9 @@ import tools.jackson.databind.ObjectMapper;
 abstract class IntegrationTest {
 
     protected static final String TRANSFERS_PATH = "/v2/transfers";
+    private static final int RESULT_PARTITIONS = 2;
+
+    private static final Duration LISTENERS_ASSIGNED_WITHIN = Duration.ofSeconds(30);
 
     private static final ParameterizedTypeReference<Map<String, Object>> JSON_OBJECT = new ParameterizedTypeReference<>() {
     };
@@ -53,7 +60,7 @@ abstract class IntegrationTest {
 
         @Bean
         NewTopic resultsTopic(GatewayProperties props) {
-            return new NewTopic(props.resultsTopic(), 2, (short) 1);
+            return new NewTopic(props.resultsTopic(), RESULT_PARTITIONS, (short) 1);
         }
     }
 
@@ -62,12 +69,22 @@ abstract class IntegrationTest {
     @Autowired ObjectMapper objectMapper;
     @Autowired GatewayProperties props;
     @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired KafkaListenerEndpointRegistry listeners;
 
     @BeforeEach
     void emptyBank() {
         jdbcTemplate.update("DELETE FROM transfers");
         jdbcTemplate.update("DELETE FROM transfer_keys");
         jdbcTemplate.update("DELETE FROM periods");
+    }
+
+    // A cached context is paused while another class runs and restarts its listeners when taken up again: a result
+    // sent before the recorder rejoins its group is recorded after the woken request has stopped reading.
+    protected void awaitResultListenersHoldAllPartitions() {
+        await().atMost(LISTENERS_ASSIGNED_WITHIN).until(() -> listeners.getAllListenerContainers().stream().allMatch(listener -> {
+            var assigned = listener.getAssignedPartitions();
+            return assigned != null && assigned.size() == RESULT_PARTITIONS;
+        }));
     }
 
     protected static Map<String, Object> body() {

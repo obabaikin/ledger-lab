@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,11 @@ class ResultHandlingTest extends IntegrationTest {
     @Autowired ResultWaiters waiters;
     @Autowired MeterRegistry registry;
     @Autowired TransferService service;
+
+    @BeforeEach
+    void listenersReady() {
+        awaitResultListenersHoldAllPartitions();
+    }
 
     @Test
     void a_result_from_the_ledger_becomes_the_transfer_status() throws Exception {

@@ -123,17 +123,13 @@ public class SecondStatsRepository {
         return seconds.stream().map(sum).toArray(Long[]::new);
     }
 
-    /** Reads the old and the new tables: while second_counts replaces second_stats, a second's numbers may be in either. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PeriodStats sum(Period period) {
         var reasons = new LinkedHashMap<String, Long>();
         jdbc.sql(
             """
-            SELECT reject_reason, sum(rejected) AS rejected FROM (
-                SELECT reject_reason, rejected FROM second_rejections WHERE second >= :start AND second < :end
-                UNION ALL
-                SELECT reject_reason, rejected FROM second_reject_counts WHERE second >= :start AND second < :end
-            ) r
+            SELECT reject_reason, sum(rejected) AS rejected FROM second_reject_counts
+            WHERE second >= :start AND second < :end
             GROUP BY reject_reason ORDER BY reject_reason
             """)
             .param("start", Sql.timestamptz(period.start()))
@@ -149,13 +145,8 @@ public class SecondStatsRepository {
                    coalesce(sum(posted), 0) AS posted,
                    coalesce(sum(rejected), 0) AS rejected,
                    coalesce(sum(posted_amount_cents), 0) AS posted_amount_cents
-            FROM (
-                SELECT accepted, commands_seen, posted, rejected, posted_amount_cents FROM second_stats
-                WHERE second >= :start AND second < :end
-                UNION ALL
-                SELECT accepted, commands_seen, posted, rejected, posted_amount_cents FROM second_counts
-                WHERE second >= :start AND second < :end
-            ) s
+            FROM second_counts
+            WHERE second >= :start AND second < :end
             """)
             .param("start", Sql.timestamptz(period.start()))
             .param("end", Sql.timestamptz(period.end()))
@@ -172,8 +163,6 @@ public class SecondStatsRepository {
     }
 
     public void deleteBefore(Instant periodStart) {
-        jdbc.sql("DELETE FROM second_stats WHERE second < :start").param("start", Sql.timestamptz(periodStart)).update();
-        jdbc.sql("DELETE FROM second_rejections WHERE second < :start").param("start", Sql.timestamptz(periodStart)).update();
         jdbc.sql("DELETE FROM second_counts WHERE second < :start").param("start", Sql.timestamptz(periodStart)).update();
         jdbc.sql("DELETE FROM second_reject_counts WHERE second < :start").param("start", Sql.timestamptz(periodStart)).update();
     }
