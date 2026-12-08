@@ -558,6 +558,13 @@ class ChainTest(unittest.TestCase):
         self.assertFalse(scenario.on_commit(release("gateway", ready="Unknown"), COMMIT))
         self.assertFalse(scenario.on_commit(release("gateway", ready="False"), COMMIT))
 
+    def test_a_checked_release_ready_before_its_test_s_result_is_recorded_has_not(self):
+        self.assertFalse(scenario.on_commit(release("gateway", checked=True), COMMIT))
+        self.assertFalse(scenario.on_commit(release("gateway", checked=True, hooks=["Running"]), COMMIT))
+
+    def test_a_checked_release_with_its_test_s_result_recorded_has_reached_it(self):
+        self.assertTrue(scenario.on_commit(release("gateway", checked=True, hooks=["Succeeded"]), COMMIT))
+
     def test_a_release_never_installed_has_not(self):
         self.assertFalse(scenario.on_commit({"metadata": {"name": "gateway"}}, COMMIT))
 
