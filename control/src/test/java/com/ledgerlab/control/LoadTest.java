@@ -15,6 +15,7 @@ import com.ledgerlab.control.load.GeneratorDidNotAnswerException;
 import com.ledgerlab.control.load.LoadAbovePromise;
 import com.ledgerlab.control.load.LoadRepository;
 import com.ledgerlab.control.load.LoadService;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -421,6 +423,46 @@ class LoadTest extends IntegrationTest {
 
         told.read();
         assertThat(gauge.value()).isZero();
+    }
+
+    private AnnotationConfigApplicationContext startedWithoutSchedule(LoadRepository pulses, MeterRegistry registry) {
+        var context = new AnnotationConfigApplicationContext();
+        context.registerBean(LoadRepository.class, () -> pulses);
+        context.registerBean(ControlProperties.class, () -> props);
+        context.registerBean(MeterRegistry.class, () -> registry);
+        context.register(LoadAbovePromise.class);
+        context.refresh();
+        return context;
+    }
+
+    @Test
+    void the_load_above_the_promise_is_a_number_right_after_the_start_before_the_first_read_on_schedule() {
+        var pulses = mock(LoadRepository.class);
+        when(pulses.aboveNow(anyInt(), any())).thenReturn(false);
+        var registry = new SimpleMeterRegistry();
+
+        try (var started = startedWithoutSchedule(pulses, registry)) {
+            assertThat(started.isRunning()).isTrue();
+            assertThat(registry.get(LoadAbovePromise.METRIC).gauge().value()).isZero();
+        }
+    }
+
+    @Test
+    void pulses_not_read_at_the_start_are_told_as_unknown_and_control_starts() {
+        var pulses = mock(LoadRepository.class);
+        when(pulses.aboveNow(anyInt(), any()))
+            .thenThrow(new DataAccessResourceFailureException("the database is away"))
+            .thenReturn(true);
+        var registry = new SimpleMeterRegistry();
+
+        try (var started = startedWithoutSchedule(pulses, registry)) {
+            var gauge = registry.get(LoadAbovePromise.METRIC).gauge();
+            assertThat(started.isRunning()).isTrue();
+            assertThat(gauge.value()).isNaN();
+
+            started.getBean(LoadAbovePromise.class).read();
+            assertThat(gauge.value()).isOne();
+        }
     }
 
     @Test
