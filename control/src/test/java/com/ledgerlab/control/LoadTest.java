@@ -29,9 +29,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -412,7 +414,7 @@ class LoadTest extends IntegrationTest {
     }
 
     @Test
-    void until_the_pulses_are_first_read_the_load_above_the_promise_is_told_as_unknown_not_as_within_it() {
+    void a_read_that_has_not_happened_yet_is_told_as_unknown_not_as_within_the_promise() {
         var pulses = mock(LoadRepository.class);
         when(pulses.aboveNow(anyInt(), any())).thenReturn(false);
         var registry = new SimpleMeterRegistry();
@@ -425,8 +427,13 @@ class LoadTest extends IntegrationTest {
         assertThat(gauge.value()).isZero();
     }
 
+    private final AtomicReference<Double> toldOnceEveryBeanIsMade = new AtomicReference<>();
+
     private AnnotationConfigApplicationContext startedWithoutSchedule(LoadRepository pulses, MeterRegistry registry) {
         var context = new AnnotationConfigApplicationContext();
+        // Runs before the context starts what Boot's web server is started with, and before it tells it is refreshed.
+        context.registerBean(SmartInitializingSingleton.class,
+            () -> () -> toldOnceEveryBeanIsMade.set(registry.get(LoadAbovePromise.METRIC).gauge().value()));
         context.registerBean(LoadRepository.class, () -> pulses);
         context.registerBean(ControlProperties.class, () -> props);
         context.registerBean(MeterRegistry.class, () -> registry);
@@ -443,6 +450,7 @@ class LoadTest extends IntegrationTest {
 
         try (var started = startedWithoutSchedule(pulses, registry)) {
             assertThat(started.isRunning()).isTrue();
+            assertThat(toldOnceEveryBeanIsMade.get()).isZero();
             assertThat(registry.get(LoadAbovePromise.METRIC).gauge().value()).isZero();
         }
     }
