@@ -61,7 +61,7 @@ gateway:
     max-concurrent: 2000
   admission:
     max-concurrent: 1500
-    wait: 1s
+    wait: 2s
   accept:
     batch-size: 200
     # As many writers as connections would undo the batching.
