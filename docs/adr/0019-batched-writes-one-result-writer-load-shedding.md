@@ -21,7 +21,7 @@ only moved the queue to the next. Above its limit the gateway took requests unti
   to `gateway.accept.batch-size` (200). A batch takes period locks in one order (ADR 0009) and inserts
   in key order (opposite orders deadlocked); each request gets its own answer. Only refused data is
   retried row by row; after `gateway.accept.answer-timeout` (5 s) the answer is 5xx.
-- **Overload is shed at the edge**: beyond `gateway.inflight.max-concurrent` (2000) open submissions
+- **Overload is shed at the edge**: beyond `gateway.inflight.max-concurrent` (2500) open submissions
   `503 busy` at once, below Tomcat's 3500 connections; the insert bound (ADR 0006) sits inside.
 
 ## Consequences

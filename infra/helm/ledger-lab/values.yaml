@@ -217,7 +217,7 @@ services:
     terminationGraceSeconds: 40
     preStopSeconds: 5
     # The server has no room for more while the gateway is replaced.
-    memory: 1618Mi
+    memory: 1768Mi
     # Heap = memory - this, fixed: the JVM took about 290 MiB outside the heap and malloc more under load.
     nativeReserve: 550Mi
     # Replaces the image's options whole; the JIT keeps its code through a quiet hour.
