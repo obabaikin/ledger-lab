@@ -58,7 +58,7 @@ gateway:
   close-lock-timeout: 5s
   inflight:
     # About 0.3 MB each in a database stall (measured).
-    max-concurrent: 2000
+    max-concurrent: 2500
   admission:
     max-concurrent: 1500
     wait: 2s
