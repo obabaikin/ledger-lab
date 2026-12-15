@@ -158,6 +158,83 @@ alerts:
 flux:
   namespace: flux-system
 
+# The only metrics Prometheus stores from the services and exporters; each is a regular expression over the whole name.
+storedMetrics:
+  - gateway_transfers_total
+  - ledger_transfers_total
+  - gateway_transfer_latency_seconds_(bucket|count|sum|max)
+  - gateway_accept_commit_seconds_(count|sum|max)
+  - gateway_outbox_age_seconds_(count|sum|max)
+  - ledger_credit_delay_seconds_(count|sum|max)
+  - ledger_results_age_seconds_(count|sum|max)
+  - ledger_duplicates_total
+  - ledger_kafka_assigned_partitions
+  - (ledger|gateway|reporting|generator)_partitions_failures_total
+  - generator_responses_total
+  - control_chaos_events_total
+  - control_load_above_promise
+  - http_server_requests_seconds_count
+  - hikaricp_connections(_max|_active|_pending|_timeout_total)?
+  - hikaricp_connections_acquire_seconds_(count|sum|max)
+  - kafka_consumer_fetch_manager_records_lag_max
+  - process_start_time_seconds
+  - process_cpu_usage
+  - jvm_gc_pause_seconds_(count|sum|max)
+  - jvm_gc_(live|max)_data_size_bytes
+  - jvm_memory_usage_after_gc
+  - pg_postmaster_start_time_seconds
+  - pg_stat_checkpointer_.+
+  - pg_stat_bgwriter_.+
+  - pg_stat_database_(xact_commit|xact_rollback|blks_read|blks_hit|deadlocks|temp_bytes)
+  - pg_stat_activity_(count|max_tx_duration)
+  - pg_locks_count
+  - node_memory_MemAvailable_bytes
+  - node_filesystem_(size|avail)_bytes
+  - node_disk_(flush_requests|flush_requests_time_seconds|reads_completed|writes_completed|read_time_seconds|write_time_seconds|read_bytes|written_bytes|io_time_seconds)_total
+  - node_cpu_seconds_total
+  - node_load1
+  - node_pressure_.+
+  - kube_pod_(labels|created|deletion_timestamp)
+  - kube_pod_status_(phase|ready)
+  - kube_pod_container_status_(restarts_total|last_terminated_reason|terminated_reason|ready)
+  - kube_pod_container_resource_(limits|requests)
+  - kube_job_(failed|created|status_start_time)
+  - flux_helmrelease_condition
+  - certmanager_certificate_expiration_timestamp_seconds
+
+# The services' management.metrics: a meter or its histogram is not made at all when no stored metric needs it. A key
+# is a prefix of meter names, the longest wins.
+serviceMetrics:
+  enable:
+    kafka: false
+    kafka.consumer.fetch.manager.records.lag.max: true
+    application: false
+    disk: false
+    executor.completed: false
+    executor.pool: false
+    executor.queue.remaining: false
+    jdbc.connections: false
+    jvm.buffer.count: false
+    jvm.buffer.total.capacity: false
+    jvm.classes: false
+    jvm.compilation: false
+    jvm.info: false
+    jvm.threads.daemon: false
+    jvm.threads.peak: false
+    jvm.threads.started: false
+    process.cpu.time: false
+    process.files.max: false
+    process.uptime: false
+    system.cpu.count: false
+    system.load.average: false
+    tasks.scheduled.execution.active: false
+    tomcat.sessions: false
+  distribution:
+    percentiles-histogram:
+      gateway.accept.commit: false
+      generator.send.latency: false
+      ledger.credit.delay: false
+
 exporters:
   scrapeInterval: 5s
   scrapeTimeout: 4s
@@ -169,7 +246,6 @@ exporters:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
     port: 9187
     memory: 64Mi
-    statementsLimit: 100
   # For HelmRelease conditions, the deploy window Jobs and the pods a release replaced, which no Flux or kubelet metric
   # shows.
   kubeState:

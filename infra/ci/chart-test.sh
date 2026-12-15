@@ -480,6 +480,41 @@ check "of helm-controller's metrics Prometheus keeps the busy workers alone" "$w
   controller_runtime_active_workers
 check "the deploy's two rules read that metric of the job helm-controller" \
   "$(rules_of | grep -c "$workers_metric{job=\"helm-controller\", controller=\"helmrelease\"}")" 2
+prometheus_config() { render --set certManager.enabled=true --show-only templates/prometheus-config.yaml; }
+stored_regex=$(render --show-only templates/prometheus-config.yaml |
+  sed -n '/^      - job_name: pods$/,/^      - job_name: exporters$/s/^ *regex: "\(.*|.*\)"$/\1/p')
+check "the services, the exporters and cert-manager keep the one list of stored metrics" \
+  "$(prometheus_config | grep -cxF "            regex: \"$stored_regex\"")" 3
+# The metric names read as PromQL by the rules, the release check and the end-to-end run, and by control's page.
+read_metrics() {
+  {
+    prometheus_config | sed -n '/^  rules.yml: |$/,$p' | grep 'expr:'
+    grep -hoE "\"[^\"]*[{[][^\"]*\"|'[^']*[{[][^']*'" "$original/files/release_check.py" "$original/../../e2e/scenario.py" |
+      grep -E '=~?"|s\]'
+    grep -hoE '"[^"]*"' "$original/../../../control/src/main/java/com/ledgerlab/control/metrics/BankMetrics.java"
+  } | python3 -c '
+import re, sys
+text = re.sub(r"\b(by|on|without|ignoring|group_left|group_right)\s*\([^)]*\)", "", sys.stdin.read())
+names = {alternative + suffix
+         for alternatives, suffix in re.findall(r"__name__=~\\?\"\(([a-z|]+)\)(_[a-z_]+)\\?\"", text)
+         for alternative in alternatives.split("|")}
+text = re.sub(r"__name__=~\\?\"[^\"]*\"", "", text)
+names.update(re.findall(r"(?<![\w.$-])([a-z][a-z0-9]*(?:_[a-zA-Z0-9]+)+)(?=\s*[{[]|\s+[-<>]|\s*\)|\s*$|\"|\x27)", text, re.M))
+print("\n".join(sorted(names - {"histogram_quantile", "max_over_time", "sum_over_time"})))'
+}
+kube_state_allowed=$(render --show-only templates/kube-state-metrics.yaml | sed -n 's/^ *- --metric-allowlist=//p' |
+  tr ',' '\n')
+check "kube-state-metrics makes the stored metrics of pods and jobs and the HelmRelease condition, no other" \
+  "$(echo "$kube_state_allowed" | grep -cxE 'kube_pod_\(labels\|created\|deletion_timestamp\)|kube_job_.+|flux_helmrelease_condition');$(
+    echo "$kube_state_allowed" | grep -cvE '^(kube_|flux_helmrelease_condition$)' || true)" "3;0"
+check "the names read include the release check's, the rules' and control's" \
+  "$(read_metrics | grep -cxE 'kube_pod_deletion_timestamp|node_memory_MemAvailable_bytes|ledger_kafka_assigned_partitions')" 3
+check "Prometheus stores every metric that is read" \
+  "$(read_metrics | python3 -c '
+import re, sys
+kept = [re.compile(regex) for regex in re.findall(r"^ +regex: \"?(.+?)\"?$", sys.argv[1], re.M)]
+print(" ".join(name for name in sys.stdin.read().split() if not any(regex.fullmatch(name) for regex in kept)))' \
+    "$(prometheus_config | sed -n '/metric_relabel_configs:/,/action: keep/p')")" ""
 missing_test() {
   cat <<EOF
   - interval: 15s

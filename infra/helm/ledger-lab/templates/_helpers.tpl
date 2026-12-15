@@ -121,3 +121,14 @@ one release. Takes (list $root "platform" | "<service>"); "true" or "".
 {{- end }}
 {{- if or (eq $component "") (eq $component $part) }}true{{ end }}
 {{- end }}
+
+{{- /* The stored metrics kube-state-metrics makes, so that it makes no other. */}}
+{{- define "ledger-lab.kubeStateMetrics" -}}
+{{- $names := list }}
+{{- range .Values.storedMetrics }}
+{{- if or (hasPrefix "kube_" .) (hasPrefix (include "ledger-lab.releaseCondition" $) .) }}
+{{- $names = append $names . }}
+{{- end }}
+{{- end }}
+{{- join "," $names }}
+{{- end }}
