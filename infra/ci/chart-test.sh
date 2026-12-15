@@ -480,7 +480,7 @@ check "of helm-controller's metrics Prometheus keeps the busy workers alone" "$w
   controller_runtime_active_workers
 check "the deploy's two rules read that metric of the job helm-controller" \
   "$(rules_of | grep -c "$workers_metric{job=\"helm-controller\", controller=\"helmrelease\"}")" 2
-prometheus_config() { render --set certManager.enabled=true --show-only templates/prometheus-config.yaml "$@"; }
+prometheus_config() { render --set certManager.enabled=true --show-only templates/prometheus-config.yaml; }
 stored_regex=$(render --show-only templates/prometheus-config.yaml |
   sed -n '/^      - job_name: pods$/,/^      - job_name: exporters$/s/^ *regex: "\(.*|.*\)"$/\1/p')
 check "the services, the exporters and cert-manager keep the one list of stored metrics" \
