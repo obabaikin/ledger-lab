@@ -27,6 +27,11 @@ spec:
             - --path.sysfs=/host/sys
             - --path.rootfs=/host/root
             - --web.listen-address=:{{ $exporters.node.port }}
+            - --web.disable-exporter-metrics
+            - --collector.disable-defaults
+            {{- range list "cpu" "diskstats" "filesystem" "loadavg" "meminfo" "pressure" }}
+            - --collector.{{ . }}
+            {{- end }}
           ports:
             - {name: metrics, containerPort: {{ $exporters.node.port }}}
           securityContext:
@@ -77,9 +82,9 @@ spec:
             # The database's start time, by which the release check tells a restart of postgres in its window.
             - --collector.postmaster
             - --collector.stat_checkpointer
-            - --collector.stat_statements
-            - --collector.stat_statements.include_query
-            - --collector.stat_statements.limit={{ $exporters.postgres.statementsLimit }}
+            {{- range list "settings" "roles" "stat_user_tables" "statio_user_tables" }}
+            - --no-collector.{{ . }}
+            {{- end }}
           env:
             - {name: DATA_SOURCE_URI, value: "postgres:5432/ledgerlab?sslmode=disable"}
             - {name: DATA_SOURCE_USER, value: monitor}

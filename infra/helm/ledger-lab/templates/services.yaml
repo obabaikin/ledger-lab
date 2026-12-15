@@ -89,6 +89,7 @@ spec:
           env:
             - {name: SERVER_PORT, value: {{ $service.port | quote }}}
             - {name: MANAGEMENT_SERVER_PORT, value: {{ $root.Values.managementPort | quote }}}
+            - {name: SPRING_APPLICATION_JSON, value: {{ dict "management" (dict "metrics" (dict "enable" $root.Values.serviceMeters)) | toJson | quote }}}
             - {name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/ledgerlab?reWriteBatchedInserts=true"}
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom:
