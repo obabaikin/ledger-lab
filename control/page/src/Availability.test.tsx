@@ -61,6 +61,16 @@ describe('service levels', () => {
     expect(bars[0]).toHaveAccessibleName(en.availability.slowTransfersOn(utcDayAndMonth(day(10)), '50'))
   })
 
+  it('keep a day with a few slow transfers visible against a large budget, and a day without any flat', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    const target = view.posting.targets[0]!
+    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...target, days: [{ day: day(1), count: 3 }, { day: day(0), count: 0 }] }, view.posting.targets[1]!] } }} />)
+
+    const bars = within(screen.getByTestId('slo-posting-0')).getAllByTestId('day-bar')
+    expect(bars.map((b) => b.getAttribute('height'))).toEqual(['2', '0'])
+  })
+
   it('say not measured before the first judged transfer, without a budget, and since when transfers are counted while the window is short', () => {
     const view = bank()
     const posting = {
@@ -91,11 +101,12 @@ describe('service levels', () => {
     }
   })
 
-  it('fill the budget bar to its share and cap it at the whole bar when the SLO is missed', () => {
+  it('show slow of allowed transfers, fill the budget bar to its share and cap it at the whole bar when the SLO is missed', () => {
     const view = bank()
-    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: 0.94, budgetUsed: 1.2 }, view.posting.targets[1]!] } }} />)
+    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, within: 940_000, share: 0.94, budgetUsed: 1.2 }, view.posting.targets[1]!] } }} />)
 
-    expect(screen.getByTestId('slo-posting-0-used')).toHaveTextContent('120 %')
+    expect(screen.getByTestId('slo-posting-0-used')).toHaveTextContent(en.availability.usedTransfers('60,000', '50,000'))
+    expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent(en.availability.usedTransfers('200', '10,000'))
     expect(within(screen.getByTestId('slo-posting-0')).getByRole('meter')).toHaveAttribute('aria-valuenow', '1')
   })
 

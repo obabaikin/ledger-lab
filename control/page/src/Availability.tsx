@@ -7,7 +7,6 @@ import { t } from './texts'
 const VALUE_DIGITS = 4
 const AVAILABILITY_TARGET_DIGITS = 1
 const POSTING_TARGET_DIGITS = 0
-const BUDGET_DIGITS = 0
 const BUSY_DIGITS = 2
 const WARN_FROM = 0.5
 const BAD_ABOVE = 0.9
@@ -15,6 +14,7 @@ const MS_PER_DAY = 86_400_000
 const BAR_WIDTH = 10
 const BAR_GAP = 2
 const BARS_HEIGHT = 40
+const MIN_BAR_HEIGHT = 2
 const SLO: Section = 'slo'
 const SLO_URL = `${REPOSITORY_URL}/blob/main/docs/guides/slo.md`
 
@@ -53,6 +53,7 @@ function DayBars(props: { days: Day[]; windowDays: number; budget: number; label
   const today = Math.floor(props.now / MS_PER_DAY) * MS_PER_DAY
   const width = windowDays * (BAR_WIDTH + BAR_GAP)
   const y = (value: number) => BARS_HEIGHT - (top === 0 ? 0 : (value / top) * BARS_HEIGHT)
+  const barTop = (value: number) => (value > 0 ? Math.min(y(value), BARS_HEIGHT - MIN_BAR_HEIGHT) : y(value))
   return (
     <div className={`dayBars ${props.state}`}>
       <svg viewBox={`0 0 ${width} ${BARS_HEIGHT}`} preserveAspectRatio="none">
@@ -62,7 +63,7 @@ function DayBars(props: { days: Day[]; windowDays: number; budget: number; label
           if (value === undefined) return null
           const label = props.label(utcDayAndMonth(day), count(value))
           return (
-            <rect key={day} data-testid="day-bar" x={i * (BAR_WIDTH + BAR_GAP)} y={y(value)} width={BAR_WIDTH} height={BARS_HEIGHT - y(value)} aria-label={label}>
+            <rect key={day} data-testid="day-bar" x={i * (BAR_WIDTH + BAR_GAP)} y={barTop(value)} width={BAR_WIDTH} height={BARS_HEIGHT - barTop(value)} aria-label={label}>
               <title>{label}</title>
             </rect>
           )
@@ -122,6 +123,7 @@ const sloWindow = (level: { since: string | null; windowDays: number }) =>
 function postingCards(posting: Posting) {
   return posting.targets.map((target, index) => {
     const goal = percent(target.target, POSTING_TARGET_DIGITS)
+    const budget = posting.judged * (1 - target.target)
     return (
       <Card
         key={target.thresholdMs}
@@ -129,10 +131,10 @@ function postingCards(posting: Posting) {
         title={t.availability.postingTitle(target.thresholdMs / MS_PER_SECOND)}
         level={postingLevel(target)}
         sub={t.availability.ofTransfers(goal, sloWindow(posting))}
-        usedText={target.budgetUsed === null ? '' : percent(target.budgetUsed, BUDGET_DIGITS)}
+        usedText={t.availability.usedTransfers(count(posting.judged - target.within), count(Math.floor(budget)))}
         days={target.days}
         windowDays={posting.windowDays}
-        budget={posting.judged * (1 - target.target)}
+        budget={budget}
         dayLabel={t.availability.slowTransfersOn}
       />
     )

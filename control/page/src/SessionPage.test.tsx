@@ -132,7 +132,7 @@ describe('the open page', () => {
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.postingTitle(3))
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9700 %')
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowDays(30)))
-    expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent('2 %')
+    expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent(en.availability.usedTransfers('200', '10,000'))
     expect(screen.getByTestId('posting-split')).toHaveTextContent(en.availability.postingSplit('12,000', '3,400'))
     expect(screen.getByText(en.availability.ruleSummary).closest('details')).not.toHaveAttribute('open')
     expect(screen.getByRole('link', { name: en.availability.howMeasured })).toHaveAttribute(
