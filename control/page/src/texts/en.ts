@@ -238,6 +238,7 @@ export const en = {
     windowDays: (days: number) => `${days} d`,
     windowSince: (date: string) => `since ${date}`,
     usedRequests: (used: string, budget: string) => `${used} / ${budget} requests`,
+    usedTransfers: (used: string, budget: string) => `${used} / ${budget} transfers`,
     budgetUsed: 'Error budget used',
     health: {
       ok: 'On track',
