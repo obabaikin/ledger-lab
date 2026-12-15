@@ -502,6 +502,11 @@ text = re.sub(r"__name__=~\\?\"[^\"]*\"", "", text)
 names.update(re.findall(r"(?<![\w.$-])([a-z][a-z0-9]*(?:_[a-zA-Z0-9]+)+)(?=\s*[{[]|\s+[-<>]|\s*\)|\s*$|\"|\x27)", text, re.M))
 print("\n".join(sorted(names - {"histogram_quantile", "max_over_time", "sum_over_time"})))'
 }
+kube_state_allowed=$(render --show-only templates/kube-state-metrics.yaml | sed -n 's/^ *- --metric-allowlist=//p' |
+  tr ',' '\n')
+check "kube-state-metrics makes the stored metrics of pods and jobs and the HelmRelease condition, no other" \
+  "$(echo "$kube_state_allowed" | grep -cxE 'kube_pod_\(labels\|created\|deletion_timestamp\)|kube_job_.+|flux_helmrelease_condition');$(
+    echo "$kube_state_allowed" | grep -cvE '^(kube_|flux_helmrelease_condition$)' || true)" "3;0"
 check "the names read include the release check's, the rules' and control's" \
   "$(read_metrics | grep -cxE 'kube_pod_deletion_timestamp|node_memory_MemAvailable_bytes|ledger_kafka_assigned_partitions')" 3
 check "Prometheus stores every metric that is read" \

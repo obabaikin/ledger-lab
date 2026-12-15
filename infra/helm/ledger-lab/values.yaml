@@ -202,11 +202,38 @@ storedMetrics:
   - flux_helmrelease_condition
   - certmanager_certificate_expiration_timestamp_seconds
 
-# Micrometer meters by name prefix (management.metrics.enable), the most specific prefix wins: the Kafka clients' own
-# meters cost the services CPU on every scrape.
-serviceMeters:
-  kafka: false
-  kafka.consumer.fetch.manager.records.lag.max: true
+# The services' management.metrics: a meter or its histogram is not made at all when no stored metric needs it. A key
+# is a prefix of meter names, the longest wins.
+serviceMetrics:
+  enable:
+    kafka: false
+    kafka.consumer.fetch.manager.records.lag.max: true
+    application: false
+    disk: false
+    executor.completed: false
+    executor.pool: false
+    executor.queue.remaining: false
+    jdbc.connections: false
+    jvm.buffer.count: false
+    jvm.buffer.total.capacity: false
+    jvm.classes: false
+    jvm.compilation: false
+    jvm.info: false
+    jvm.threads.daemon: false
+    jvm.threads.peak: false
+    jvm.threads.started: false
+    process.cpu.time: false
+    process.files.max: false
+    process.uptime: false
+    system.cpu.count: false
+    system.load.average: false
+    tasks.scheduled.execution.active: false
+    tomcat.sessions: false
+  distribution:
+    percentiles-histogram:
+      gateway.accept.commit: false
+      generator.send.latency: false
+      ledger.credit.delay: false
 
 exporters:
   scrapeInterval: 5s
