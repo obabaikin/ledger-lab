@@ -12,13 +12,16 @@ import java.lang.reflect.UndeclaredThrowableException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +34,7 @@ public class TransferBatcher {
 
     public static final String WRITER_THREAD = "accept-writer-";
     public static final String COMMIT_METRIC = "gateway.accept.commit";
+    public static final String JOINED_METRIC = "gateway.accept.joined";
     private static final Duration STOP_WAIT = Duration.ofSeconds(5);
     private static final double[] BATCH_PERCENTILES = {0.5, 0.99};
     private static final Duration SHORTEST_COMMIT = Duration.ofMillis(1);
@@ -40,11 +44,13 @@ public class TransferBatcher {
 
     private final Function<List<TransferRequest>, List<AcceptOutcome>> writeBatch;
     private final LinkedBlockingQueue<Pending> queue = new LinkedBlockingQueue<>();
+    private final ConcurrentHashMap<UUID, Pending> inProgress = new ConcurrentHashMap<>();
     private final int maxBatch;
     private final Duration answerTimeout;
     private final DistributionSummary batchSizes;
     private final Timer commits;
     private final Counter refusedAsStopping;
+    private final Counter joined;
     private final List<Thread> writers;
 
     private volatile boolean stopping = false;
@@ -74,6 +80,9 @@ public class TransferBatcher {
             .maximumExpectedValue(LONGEST_COMMIT)
             .register(registry);
         this.refusedAsStopping = Counter.builder("gateway.transfers").tag("outcome", "stopping").register(registry);
+        this.joined = Counter.builder(JOINED_METRIC)
+            .description("repeats that waited for the write of their first copy instead of being written again")
+            .register(registry);
         this.writers = IntStream.range(0, props.accept().writers())
             .mapToObj(index -> Thread.ofPlatform().name(WRITER_THREAD + index).daemon().unstarted(this::write))
             .toList();
@@ -101,12 +110,38 @@ public class TransferBatcher {
         }
     }
 
+    /**
+     * A repeat of a submission this instance is writing waits for that write instead of taking a place of its own.
+     *
+     * @return the first copy's transfer, or null when there is no write to wait for or it failed: then accept it as usual
+     */
+    public @Nullable Transfer joinWrite(TransferRequest request) throws InterruptedException {
+        var pending = inProgress.get(request.transferId());
+        if (pending == null) {
+            return null;
+        }
+        if (!pending.request().equals(request)) {
+            throw new IdempotencyConflictException(request.transferId());
+        }
+        joined.increment();
+        try {
+            return pending.result().get(answerTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (ExecutionException e) {
+            return null;
+        } catch (TimeoutException e) {
+            throw new AcceptTimeoutException(request.transferId(), answerTimeout);
+        }
+    }
+
     public Transfer accept(TransferRequest request) throws InterruptedException {
         var pending = new Pending(request);
+        track(pending);
         queue.put(pending);
         // After the put, not before: a stop that emptied the queue just before it would leave this request to its timeout.
         if (stopping && queue.remove(pending)) {
-            throw refusedAsStopping();
+            var refused = refusedAsStopping();
+            pending.result().completeExceptionally(refused);
+            throw refused;
         }
         try {
             return pending.result().get(answerTimeout.toNanos(), TimeUnit.NANOSECONDS);
@@ -118,8 +153,21 @@ public class TransferBatcher {
                 case null, default -> throw new UndeclaredThrowableException(e.getCause());
             }
         } catch (TimeoutException e) {
-            throw new AcceptTimeoutException(answerTimeout);
+            throw new AcceptTimeoutException(request.transferId(), answerTimeout);
+        } finally {
+            // The writer may wake this thread before its own removal runs: a repeat after this answer takes the usual way.
+            if (pending.result().isDone()) {
+                inProgress.remove(request.transferId(), pending);
+            }
         }
+    }
+
+    // The latest copy replaces a failed one whose entry is not removed yet, so later repeats wait for this write.
+    @SuppressWarnings("FutureReturnValueIgnored") // the removal throws nothing that could go unseen
+    private void track(Pending pending) {
+        var transferId = pending.request().transferId();
+        inProgress.put(transferId, pending);
+        pending.result().whenComplete((transfer, failure) -> inProgress.remove(transferId, pending));
     }
 
     private GatewayStoppingException refusedAsStopping() {

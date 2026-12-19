@@ -290,6 +290,16 @@
               }
             },
             "description" : "With error \"busy\" (too many transfers in progress) or \"stopping\" (this instance is shutting down): the transfer was not taken; retry with the same key after Retry-After. Any other 5xx leaves the transfer unknown."
+          },
+          "504" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "With error \"accept-timeout\": the bank did not write the transfer in time; it may still be written, so it is unknown; retry with the same key."
           }
         },
         "summary" : "Submit a transfer",

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class StoredMetricsTest extends IntegrationTest {
 
     @Test
-    void the_gateway_publishes_the_pool_wait_and_the_scheduled_task_times() {
+    void the_gateway_publishes_the_pool_wait_the_scheduled_task_times_and_the_joined_repeats() {
         var metrics = http.getForEntity("/actuator/prometheus", String.class).getBody();
 
         assertThat(metrics).contains(
@@ -17,6 +17,7 @@ class StoredMetricsTest extends IntegrationTest {
             "hikaricp_connections_pending",
             "hikaricp_connections_active",
             "tasks_scheduled_execution_seconds_count",
-            "tasks_scheduled_execution_seconds_max");
+            "tasks_scheduled_execution_seconds_max",
+            "gateway_accept_joined_total");
     }
 }

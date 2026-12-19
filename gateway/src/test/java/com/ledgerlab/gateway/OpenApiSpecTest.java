@@ -2,6 +2,7 @@ package com.ledgerlab.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ledgerlab.gateway.api.GatewayErrors;
 import com.ledgerlab.gateway.api.OpenApiConfig;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -39,6 +40,15 @@ class OpenApiSpecTest extends IntegrationTest {
 
         assertThat(schema.get("required").values()).extracting(JsonNode::asString)
             .containsExactlyInAnyOrderElementsOf(schema.get("properties").propertyNames());
+    }
+
+    @Test
+    @DisplayName("a submission documents 504 accept-timeout with the error body")
+    void a_submission_documents_504_accept_timeout_with_the_error_body() {
+        var timeout = liveSpec(OpenApiConfig.BANK_GROUP).get("paths").get(TRANSFERS_PATH).get("post").get("responses").get("504");
+
+        assertThat(timeout.get("description").asString()).contains(GatewayErrors.ACCEPT_TIMEOUT);
+        assertThat(timeout.findValue("$ref").asString()).endsWith("/ApiError");
     }
 
     private JsonNode liveSpec(String group) {

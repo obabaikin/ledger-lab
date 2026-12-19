@@ -11,6 +11,7 @@ import com.ledgerlab.gateway.domain.TransferStatus;
 import com.ledgerlab.gateway.service.AcceptOutcome;
 import com.ledgerlab.gateway.service.AcceptTimeoutException;
 import com.ledgerlab.gateway.service.GatewayStoppingException;
+import com.ledgerlab.gateway.service.IdempotencyConflictException;
 import com.ledgerlab.gateway.service.TransferBatcher;
 import com.ledgerlab.gateway.service.TransferRequest;
 import com.ledgerlab.gateway.service.TransferService;
@@ -69,6 +70,22 @@ class TransferBatcherTest {
 
     private static TransferRequest request() {
         return new TransferRequest(UUID.randomUUID(), 1, 2, 100);
+    }
+
+    private double joined() {
+        return registry.counter(TransferBatcher.JOINED_METRIC).count();
+    }
+
+    /** As the controller submits: a repeat waits for the write of its first copy, otherwise it is accepted. */
+    private Transfer submit(TransferRequest request) throws InterruptedException {
+        var joined = batcher.joinWrite(request);
+        return joined != null ? joined : batcher.accept(request);
+    }
+
+    private Future<Transfer> heldFirstCopy(TransferRequest request) throws InterruptedException {
+        var first = pool.submit(() -> batcher.accept(request));
+        firstHeld.await(5, TimeUnit.SECONDS);
+        return first;
     }
 
     private static List<AcceptOutcome> allAccepted(List<TransferRequest> requests) {
@@ -220,5 +237,102 @@ class TransferBatcherTest {
         assertThatThrownBy(() -> batcher.accept(request())).isInstanceOf(GatewayStoppingException.class);
         assertThat(calls).isEmpty();
         assertThat(countedAsStopping()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a repeat during the write of its first copy gets that copy's answer and is not written again")
+    void a_repeat_during_the_write_of_its_first_copy_gets_that_copys_answer_and_is_not_written_again() throws Exception {
+        answering(TransferBatcherTest::allAccepted);
+        batcher();
+        var request = request();
+        var first = heldFirstCopy(request);
+
+        var repeat = pool.submit(() -> submit(request));
+        Thread.sleep(GATHER_MILLIS);
+        releaseFirst.countDown();
+
+        assertThat(repeat.get(5, TimeUnit.SECONDS)).isSameAs(first.get(5, TimeUnit.SECONDS));
+        assertThat(calls).containsExactly(1);
+        assertThat(joined()).isEqualTo(1);
+    }
+
+    @Test
+    void a_repeat_with_a_different_body_during_the_write_of_its_first_copy_is_an_idempotency_conflict() throws Exception {
+        answering(TransferBatcherTest::allAccepted);
+        batcher();
+        var request = request();
+        var first = heldFirstCopy(request);
+
+        var differentBody = new TransferRequest(request.transferId(), request.fromAccount(), request.toAccount(), request.amountCents() + 1);
+
+        assertThatThrownBy(() -> submit(differentBody)).isInstanceOf(IdempotencyConflictException.class);
+        assertThat(joined()).isZero();
+        first.cancel(true);
+    }
+
+    @Test
+    void a_repeat_whose_first_copy_failed_to_be_written_goes_the_usual_way_and_is_written() throws Exception {
+        answering(requests -> {
+            if (calls.size() == 1) {
+                throw new CannotCreateTransactionException("no connection");
+            }
+            return allAccepted(requests);
+        });
+        batcher();
+        var request = request();
+        var first = heldFirstCopy(request);
+
+        var repeat = pool.submit(() -> submit(request));
+        Thread.sleep(GATHER_MILLIS);
+        releaseFirst.countDown();
+
+        assertThatThrownBy(() -> first.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(CannotCreateTransactionException.class);
+        assertThat(repeat.get(5, TimeUnit.SECONDS).transferId()).isEqualTo(request.transferId());
+        assertThat(calls).containsExactly(1, 1);
+    }
+
+    @Test
+    void a_repeat_after_the_write_of_its_first_copy_finished_has_nothing_to_join() throws Exception {
+        answering(TransferBatcherTest::allAccepted);
+        batcher();
+        var request = request();
+        releaseFirst.countDown();
+        batcher.accept(request);
+
+        assertThat(batcher.joinWrite(request)).isNull();
+        assertThat(joined()).isZero();
+    }
+
+    @Test
+    @DisplayName("a repeat waits for the first copy's write within its own answer timeout counted from its arrival, not from the first copy's")
+    void a_repeat_waits_within_its_own_answer_timeout_counted_from_its_arrival_not_from_the_first_copys() throws Exception {
+        var answerTimeout = Duration.ofSeconds(1);
+        var repeatArrivesAfter = Duration.ofMillis(600);
+        answering(TransferBatcherTest::allAccepted);
+        batcher(answerTimeout);
+        var request = request();
+        var first = heldFirstCopy(request);
+        Thread.sleep(repeatArrivesAfter.toMillis());
+
+        var repeat = pool.submit(() -> submit(request));
+        // Past the first copy's timeout, well within the repeat's own.
+        Thread.sleep(answerTimeout.minus(repeatArrivesAfter).plusMillis(GATHER_MILLIS).toMillis());
+        releaseFirst.countDown();
+
+        assertThatThrownBy(() -> first.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(AcceptTimeoutException.class);
+        assertThat(repeat.get(5, TimeUnit.SECONDS).transferId()).isEqualTo(request.transferId());
+        assertThat(calls).containsExactly(1);
+    }
+
+    @Test
+    void a_repeat_whose_first_copy_is_not_written_within_the_answer_timeout_gets_an_accept_timeout() throws Exception {
+        answering(TransferBatcherTest::allAccepted);
+        batcher(Duration.ofMillis(200));
+        var request = request();
+        var first = heldFirstCopy(request);
+
+        assertThatThrownBy(() -> submit(request)).isInstanceOf(AcceptTimeoutException.class);
+        assertThatThrownBy(() -> first.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(AcceptTimeoutException.class);
+        assertThat(joined()).isEqualTo(1);
     }
 }
