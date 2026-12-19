@@ -96,6 +96,7 @@ public class Partitions implements InitializingBean {
     public void maintain(Instant now) {
         var shifted = now.minus(props.maintenanceOffset());
         createMissing(shifted);
+        setAnalyzeScaleFactor();
         dropExpired(shifted);
         measure(now);
     }
@@ -114,6 +115,12 @@ public class Partitions implements InitializingBean {
                 // Each in its own transaction: one that cannot be created leaves the others in place.
                 attempt("create", missing.start(), () -> partitions.create(missing, props.lockTimeout()));
             }
+        }
+    }
+
+    private void setAnalyzeScaleFactor() {
+        for (var start : partitions.periodStartsWithoutAnalyzeScaleFactor()) {
+            attempt("set the analyze scale factor of", start, () -> partitions.setAnalyzeScaleFactor(start, props.lockTimeout()));
         }
     }
 

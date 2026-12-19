@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -212,5 +213,24 @@ class PartitionsTest extends IntegrationTest {
 
         partitions.maintain(current.end().plus(props.periods().retention()).plus(offset()));
         assertThat(gauge(Partitions.UNPARTITIONED_ROWS_METRIC)).isZero();
+    }
+
+    @Test
+    void a_new_partition_and_one_created_ahead_before_the_setting_both_wait_for_their_rows_to_double_before_autoanalyze() {
+        var createdAhead = periodOf(shifted().plus(props.periods().partitionsAhead()));
+        jdbcTemplate.execute("ALTER TABLE %s RESET (autovacuum_analyze_scale_factor)".formatted(PartitionRepository.name(createdAhead.start())));
+        var next = createdAhead.next();
+
+        partitions.maintain(next.start().minus(props.periods().partitionsAhead()).plus(offset()));
+
+        assertThat(partitionRepository.periodStarts()).contains(next.start());
+        assertThat(reloptions(createdAhead.start())).contains(PartitionRepository.ANALYZE_SCALE_FACTOR_OPTION);
+        assertThat(reloptions(next.start())).contains(PartitionRepository.ANALYZE_SCALE_FACTOR_OPTION);
+    }
+
+    private List<String> reloptions(Instant periodStart) {
+        return jdbcTemplate.queryForList(
+            "SELECT unnest(reloptions) FROM pg_class WHERE relname = ? AND relnamespace = to_regnamespace(current_schema())",
+            String.class, PartitionRepository.name(periodStart));
     }
 }

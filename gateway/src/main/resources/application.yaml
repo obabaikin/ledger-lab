@@ -89,6 +89,8 @@ gateway:
     unpartitioned-delete-batch: 10000
   latency:
     slo-thresholds: 3s, 5s
+  scheduled-tasks:
+    slow-after: 10s
 
 springdoc:
   # Otherwise every error handler is added to every operation.

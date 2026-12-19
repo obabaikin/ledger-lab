@@ -17,6 +17,10 @@ public class PartitionRepository {
     public static final String TABLE = "transfer_stats";
     public static final String DEFAULT_PARTITION = TABLE + "_default";
 
+    // Autoanalyze of the partition being written ran every few minutes and added to the disk's busiest minutes; at 1.0
+    // it waits for the rows to double.
+    public static final String ANALYZE_SCALE_FACTOR_OPTION = "autovacuum_analyze_scale_factor=1.0";
+
     private static final String MAINTENANCE_LOCK = "reporting.partition-maintenance";
     private static final String NAME_PREFIX = TABLE + "_p";
     private static final DateTimeFormatter NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm").withZone(ZoneOffset.UTC);
@@ -74,14 +78,41 @@ public class PartitionRepository {
     /** Both take the table's strongest lock and queue everyone behind them, so they give up after the timeout. */
     public void create(Period period, Duration lockTimeout) {
         limitLockWait(lockTimeout);
-        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"
-            .formatted(name(period.start()), TABLE, period.start(), period.end()))
+        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s') WITH (%s)"
+            .formatted(name(period.start()), TABLE, period.start(), period.end(), ANALYZE_SCALE_FACTOR_OPTION))
             .update();
     }
 
     public void drop(Instant periodStart, Duration lockTimeout) {
         limitLockWait(lockTimeout);
         jdbc.sql("DROP TABLE IF EXISTS " + name(periodStart)).update();
+    }
+
+    /** Partitions created before the setting existed; each changed one costs a catalog update, so the others are left. */
+    public List<Instant> periodStartsWithoutAnalyzeScaleFactor() {
+        return jdbc.sql(
+            """
+            SELECT child.relname
+            FROM pg_inherits i
+            JOIN pg_class child ON child.oid = i.inhrelid
+            JOIN pg_class parent ON parent.oid = i.inhparent
+            JOIN pg_namespace n ON n.oid = parent.relnamespace
+            WHERE parent.relname = :table AND n.nspname = current_schema()
+              AND NOT coalesce(:option = ANY(child.reloptions), false)
+            """)
+            .param("table", TABLE)
+            .param("option", ANALYZE_SCALE_FACTOR_OPTION)
+            .query(String.class)
+            .list()
+            .stream()
+            .flatMap(name -> periodStart(name).stream())
+            .sorted()
+            .toList();
+    }
+
+    public void setAnalyzeScaleFactor(Instant periodStart, Duration lockTimeout) {
+        limitLockWait(lockTimeout);
+        jdbc.sql("ALTER TABLE %s SET (%s)".formatted(name(periodStart), ANALYZE_SCALE_FACTOR_OPTION)).update();
     }
 
     private void limitLockWait(Duration lockTimeout) {
@@ -97,7 +128,7 @@ public class PartitionRepository {
         return jdbc.sql("SELECT count(*) FROM " + DEFAULT_PARTITION).query(Long.class).single();
     }
 
-    static String name(Instant periodStart) {
+    public static String name(Instant periodStart) {
         return NAME_PREFIX + NAME_TIME.format(periodStart);
     }
 

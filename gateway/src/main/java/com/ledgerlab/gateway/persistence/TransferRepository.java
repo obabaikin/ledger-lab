@@ -171,7 +171,10 @@ public class TransferRepository {
             .list();
     }
 
+    // Parallel workers add their own reads and temporary files in the minutes the disk is busiest. Called within a
+    // transaction, so the setting ends with it and does not stay on the pooled connection.
     public PeriodSummary summarize(Period period) {
+        jdbc.sql("SET LOCAL max_parallel_workers_per_gather = 0").update();
         long accepted = 0;
         long published = 0;
         long posted = 0;

@@ -41,6 +41,8 @@ reporting:
     # Partition work runs this long after each hour starts: away from the hour's own work, after the :20 rollouts, apart from the other services.
     maintenance-offset: 51m
     lock-timeout: 2s
+  scheduled-tasks:
+    slow-after: 10s
 
 springdoc:
   override-with-generic-response: false

@@ -51,7 +51,8 @@ public class PeriodService {
     }
 
     public PeriodSummary summarize(Instant periodStart) {
-        return transfers.summarize(heldPeriod(periodStart));
+        var period = heldPeriod(periodStart);
+        return Objects.requireNonNull(tx.execute(status -> transfers.summarize(period)), "summary");
     }
 
     /** Only a closed period has a statement: before that, rows may still commit behind the cursor. */
