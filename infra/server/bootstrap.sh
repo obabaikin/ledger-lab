@@ -1,5 +1,6 @@
 #!/bin/sh
-# Prepares the server over SSH: key-only SSH, a host firewall, security updates, k3s, a kubeconfig.
+# Prepares the server over SSH: key-only SSH, a host firewall, security updates, no hourly cache drop, a weekly trim
+# instead of discard on every delete, k3s, a kubeconfig.
 # Usage: SERVER=<server ip> infra/server/bootstrap.sh. Safe to run again: changes only what differs.
 set -eu
 
@@ -21,6 +22,15 @@ TRAEFIK_CONFIG=/var/lib/rancher/k3s/server/manifests/traefik-config.yaml
 FIREWALL_RULES=/etc/ledger-lab/firewall.nft
 FIREWALL_UNIT=/etc/systemd/system/ledger-lab-firewall.service
 FIREWALL_REVERT_SECONDS=120
+# The image drops the page cache and trims the disk every hour: each run stalled commits and left postgres reading from disk.
+IMAGE_HOURLY_JOBS="/etc/cron.hourly/free /etc/cron.hourly/fstrim"
+REMOVED_JOBS_DIR=/etc/ledger-lab/removed/cron.hourly
+REPORT_SCRIPT=/usr/local/lib/ledger-lab/daily-report.py
+REPORT_UNIT=/etc/systemd/system/ledger-lab-daily-report.service
+REPORT_TIMER=/etc/systemd/system/ledger-lab-daily-report.timer
+FSTAB=/etc/fstab
+FSTAB_BEFORE_NODISCARD=/etc/ledger-lab/fstab.before-nodiscard
+FSTRIM_DROP_IN=/etc/systemd/system/fstrim.timer.d/50-ledger-lab.conf
 
 # Stays open while sshd reloads: a way back in if the new config locks keys out.
 SOCKET_DIR="$(mktemp -d)"
@@ -61,6 +71,36 @@ esac
 remote "dpkg -s unattended-upgrades >/dev/null 2>&1 \
   || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q unattended-upgrades)"
 put "$HERE/apt-unattended-upgrades.conf" "$APT_DROP_IN" || true
+
+# Moved, not deleted: mv back restores a job.
+for job in $IMAGE_HOURLY_JOBS; do
+  if remote "test -e '$job'"; then
+    remote "mkdir -p '$REMOVED_JOBS_DIR' && mv '$job' '$REMOVED_JOBS_DIR/'"
+    echo "moved $job to $REMOVED_JOBS_DIR"
+  fi
+done
+
+report_changed=false
+put "$HERE/daily-report.py" "$REPORT_SCRIPT" && report_changed=true
+put "$HERE/ledger-lab-daily-report.service" "$REPORT_UNIT" && report_changed=true
+put "$HERE/ledger-lab-daily-report.timer" "$REPORT_TIMER" && report_changed=true
+if [ "$report_changed" = true ] || ! remote "systemctl is-enabled --quiet ledger-lab-daily-report.timer"; then
+  remote "chmod 755 '$REPORT_SCRIPT' && systemctl daemon-reload && systemctl enable --now --quiet ledger-lab-daily-report.timer"
+fi
+
+remote "cat '$FSTAB'" >"$SOCKET_DIR/fstab.now"
+awk -f "$HERE/fstab-nodiscard.awk" "$SOCKET_DIR/fstab.now" >"$SOCKET_DIR/fstab.wanted"
+if ! cmp -s "$SOCKET_DIR/fstab.now" "$SOCKET_DIR/fstab.wanted"; then
+  remote "mkdir -p '$(dirname "$FSTAB_BEFORE_NODISCARD")' && cp -n '$FSTAB' '$FSTAB_BEFORE_NODISCARD'"
+  put "$SOCKET_DIR/fstab.wanted" "$FSTAB" || true
+fi
+if remote "findmnt -no OPTIONS /" | tr ',' '\n' | grep -qx discard; then
+  remote "mount -o remount,nodiscard /"
+  echo "root filesystem remounted without discard"
+fi
+if put "$HERE/fstrim-weekly.conf" "$FSTRIM_DROP_IN" || ! remote "systemctl is-enabled --quiet fstrim.timer"; then
+  remote "systemctl daemon-reload && systemctl enable --quiet fstrim.timer && systemctl restart fstrim.timer"
+fi
 
 firewall_changed=false
 put "$HERE/firewall.nft" "$FIREWALL_RULES" && firewall_changed=true

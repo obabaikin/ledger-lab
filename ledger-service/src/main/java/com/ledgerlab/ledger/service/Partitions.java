@@ -3,7 +3,6 @@ package com.ledgerlab.ledger.service;
 import com.ledgerlab.ledger.domain.Period;
 import com.ledgerlab.ledger.persistence.PartitionRepository;
 import com.ledgerlab.ledger.persistence.PartitionedTable;
-import com.ledgerlab.ledger.persistence.PeriodRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -30,12 +29,13 @@ public class Partitions implements InitializingBean {
     public static final String AHEAD_METRIC = "ledger.partitions.ahead";
     public static final String UNPARTITIONED_ROWS_METRIC = "ledger.partitions.default.rows";
     public static final String FAILURES_METRIC = "ledger.partitions.failures";
+    public static final String FAILURES_DESCRIPTION =
+        "Partitions that could not be created, changed or dropped and expired rows, balances and checks that could not be deleted; tried again at the next run";
     public static final String TABLE_TAG = "table";
 
     private static final Logger log = LoggerFactory.getLogger(Partitions.class);
 
     private final PartitionRepository partitions;
-    private final PeriodRepository periods;
     private final PeriodsProperties props;
     private final Clock clock;
     private final TransactionTemplate tx;
@@ -45,19 +45,17 @@ public class Partitions implements InitializingBean {
 
     public Partitions(
         PartitionRepository partitions,
-        PeriodRepository periods,
         PeriodsProperties props,
         Clock clock,
         TransactionTemplate tx,
         MeterRegistry registry
     ) {
         this.partitions = partitions;
-        this.periods = periods;
         this.props = props;
         this.clock = clock;
         this.tx = tx;
         this.failures = Counter.builder(FAILURES_METRIC)
-            .description("Partitions that could not be created or dropped and expired rows that could not be deleted; tried again at the next maintenance")
+            .description(FAILURES_DESCRIPTION)
             .register(registry);
         for (var table : PartitionedTable.values()) {
             var partitionsAhead = new AtomicLong();
@@ -111,9 +109,9 @@ public class Partitions implements InitializingBean {
         var shifted = now.minus(props.maintenanceOffset());
         for (var table : PartitionedTable.values()) {
             createMissing(table, shifted);
+            setAnalyzeScaleAhead(table, now);
             dropExpired(table, shifted);
         }
-        deleteChecksBefore(Period.containing(shifted.minus(props.snapshotRetention()), props.length()).start());
         measure(now);
     }
 
@@ -140,6 +138,15 @@ public class Partitions implements InitializingBean {
         }
     }
 
+    /** Partitions created ahead before the scale was set at creation get it before their period begins. */
+    private void setAnalyzeScaleAhead(PartitionedTable table, Instant now) {
+        for (var start : partitions.periodStartsWithOtherAnalyzeScale(table)) {
+            if (start.isAfter(now)) {
+                attempt("change", table, start, () -> partitions.setAnalyzeScale(table, start, props.lockTimeout()));
+            }
+        }
+    }
+
     private void dropExpired(PartitionedTable table, Instant shifted) {
         var horizon = shifted.minus(props.retention());
         for (var start : partitions.periodStarts(table)) {
@@ -159,15 +166,6 @@ public class Partitions implements InitializingBean {
         } catch (DataAccessException e) {
             failures.increment();
             log.warn("Could not delete the rows of {} outside partitions from before {}", table.tableName(), oldestHeld, e);
-        }
-    }
-
-    private void deleteChecksBefore(Instant oldestHeld) {
-        try {
-            periods.deleteChecksBefore(oldestHeld);
-        } catch (DataAccessException e) {
-            failures.increment();
-            log.warn("Could not delete the balances and checks of the periods from before {}", oldestHeld, e);
         }
     }
 

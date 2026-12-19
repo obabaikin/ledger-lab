@@ -24,6 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 public class PeriodRepository {
 
     private static final String CHECK_LOCK_PREFIX = "ledger.period-check.";
+    private static final String SNAPSHOT_CLEANUP_LOCK = "ledger.snapshot-cleanup";
     private static final String STARTED_AT = "startedAt";
     private static final String MADE_AT = "madeAt";
 
@@ -37,6 +38,11 @@ public class PeriodRepository {
 
     public void limitStatements(Duration timeout) {
         jdbc.sql("SET LOCAL statement_timeout = '" + timeout.toMillis() + "ms'").update();
+    }
+
+    /** Parallel workers of a whole-period read each spill their own temporary files and crowd the disk the bank writes to. */
+    public void withoutParallelWorkers() {
+        jdbc.sql("SET LOCAL max_parallel_workers_per_gather = 0").update();
     }
 
     public TransferCounts countTransfers(Period period) {
@@ -249,6 +255,20 @@ public class PeriodRepository {
                 examples.add(rs.getObject("transfer_id", UUID.class));
             });
         return new InvalidJournal(total[0], examples);
+    }
+
+    public boolean tryLockSnapshotCleanup() {
+        return jdbc.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
+            .param("name", SNAPSHOT_CLEANUP_LOCK)
+            .query(Boolean.class)
+            .single();
+    }
+
+    public Optional<Instant> oldestSnapshotBefore(Instant periodStart) {
+        return jdbc.sql("SELECT period_start FROM account_snapshots WHERE period_start < :start ORDER BY period_start LIMIT 1")
+            .param("start", Sql.timestamptz(periodStart))
+            .query((rs, rowNum) -> Sql.instant(rs, "period_start"))
+            .optional();
     }
 
     public void deleteChecksBefore(Instant periodStart) {

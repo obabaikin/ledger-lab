@@ -219,7 +219,7 @@ class PeriodCheckTest extends IntegrationTest {
         onePostingInANewBank();
         check();
 
-        assertThat(checker.check(period)).isFalse();
+        assertThat(checker.check(period)).isEmpty();
 
         assertThat(jdbc.sql("SELECT count(*) FROM period_checks").query(Long.class).single()).isEqualTo(1);
     }

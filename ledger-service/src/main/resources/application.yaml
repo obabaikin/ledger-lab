@@ -60,6 +60,16 @@ ledger:
     snapshot-retention: 48h
     # One long delete would hold up partition changes and the inserts behind them.
     unpartitioned-delete-batch: 10000
+  snapshot-cleanup:
+    # At night, away from the hour's checks and rollouts; the second run takes what the first left.
+    cron: "0 45 3,4 * * *"
+    zone: UTC
+    chunk: 3h
+    chunks-per-run: 8
+    # Between chunks the disk serves the bank's writes.
+    pause: 5s
+  scheduled-tasks:
+    slow-after: 10s
   pool:
     opening-balance-cents: 10000000000
     hot-accounts: 5

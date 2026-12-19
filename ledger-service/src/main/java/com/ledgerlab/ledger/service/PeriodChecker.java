@@ -10,6 +10,7 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,14 +37,15 @@ public class PeriodChecker {
         this.duration = Timer.builder(DURATION_METRIC).description("Time the check of a period took, from its start until it was kept").register(registry);
     }
 
-    /** REPEATABLE_READ: every query reads one snapshot of a bank that keeps booking. */
+    /** REPEATABLE_READ: every query reads one snapshot of a bank that keeps booking. Empty when another made the check or is making it. */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public boolean check(Period period) {
+    public Optional<Duration> check(Period period) {
         if (!periods.tryLockCheck(period.start()) || periods.findCheck(period.start()).isPresent()) {
-            return false;
+            return Optional.empty();
         }
         var startedAt = clock.instant();
         periods.limitStatements(reconciliation.checkTimeout());
+        periods.withoutParallelWorkers();
         var comparable = periods.hasSnapshot(period.previous().start());
         periods.snapshotBalancesAtEndOf(period);
         var accounts = comparable
@@ -63,7 +65,8 @@ public class PeriodChecker {
             accounts.examples(),
             startedAt,
             madeAt));
-        duration.record(Duration.between(startedAt, madeAt));
-        return true;
+        var took = Duration.between(startedAt, madeAt);
+        duration.record(took);
+        return Optional.of(took);
     }
 }

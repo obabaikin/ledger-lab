@@ -9,6 +9,7 @@ public final class GatewayErrors {
     public static final String IDEMPOTENCY_CONFLICT = "idempotency-conflict";
     public static final String BUSY = "busy";
     public static final String STOPPING = "stopping";
+    public static final String ACCEPT_TIMEOUT = "accept-timeout";
 
     private GatewayErrors() {
     }

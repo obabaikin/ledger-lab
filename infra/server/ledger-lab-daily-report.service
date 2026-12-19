@@ -1,0 +1,10 @@
+[Unit]
+Description=ledger-lab daily report of refusals and disk stalls (reads Prometheus)
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/ledger-lab/daily-report.py
+# The report must not compete with the bank for the disk it measures.
+Nice=19
+IOSchedulingClass=idle

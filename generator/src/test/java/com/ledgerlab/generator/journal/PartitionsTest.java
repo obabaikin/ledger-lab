@@ -122,6 +122,36 @@ class PartitionsTest extends IntegrationTest {
         return new Partitions(partitionRepository, other, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
     }
 
+    private String settingsOf(PartitionedTable table, Instant periodStart) {
+        return jdbcTemplate.queryForObject(
+            "SELECT coalesce(array_to_string(reloptions, ','), '') FROM pg_class WHERE relname = ? AND relnamespace = CAST(current_schema() AS regnamespace)",
+            String.class, PartitionRepository.name(table, periodStart));
+    }
+
+    @ParameterizedTest
+    @EnumSource(PartitionedTable.class)
+    void a_new_partition_is_analyzed_by_autovacuum_only_once_its_rows_have_doubled(PartitionedTable table) {
+        var next = periodOf(shifted().plus(props.periods().partitionsAhead())).next();
+
+        partitions.maintain(next.start().minus(props.periods().partitionsAhead()).plus(offset()));
+
+        assertThat(settingsOf(table, next.start())).contains(PartitionRepository.ANALYZE_SCALE_SETTING);
+    }
+
+    @ParameterizedTest
+    @EnumSource(PartitionedTable.class)
+    void a_partition_ahead_created_before_the_setting_gets_it_at_the_next_maintenance(PartitionedTable table) {
+        var ahead = periodOf(shifted().plus(props.periods().partitionsAhead()));
+        tx.executeWithoutResult(status -> partitionRepository.drop(table, ahead.start(), props.periods().lockTimeout()));
+        jdbcTemplate.execute("CREATE TABLE %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"
+            .formatted(PartitionRepository.name(table, ahead.start()), table.tableName(), ahead.start(), ahead.end()));
+        assertThat(settingsOf(table, ahead.start())).isEmpty();
+
+        partitions.maintain(now);
+
+        assertThat(settingsOf(table, ahead.start())).isEqualTo(PartitionRepository.ANALYZE_SCALE_SETTING);
+    }
+
     @Test
     void maintenance_at_the_same_time_changes_nothing() {
         var before = partitionRepository.periodStarts(PartitionedTable.INTENTS);

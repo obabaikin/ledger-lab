@@ -36,12 +36,23 @@ public class TransferRepository {
         this.jdbc = jdbc;
     }
 
+    public static final String DELETE_EXPIRED_KEYS_OF = """
+        DELETE FROM transfer_keys WHERE transfer_id = ANY(CAST(:ids AS uuid[])) AND accepted_at < :keysSince
+        """;
+
     // The row is written only for a key this statement took, so a repeated key never gets a second row. Keys go in one
     // order in every batch: opposite orders deadlock on each other's uncommitted inserts, and Postgres fails one batch.
+    // An expired key is deleted first, in the same transaction, so the insert takes it as new with DO NOTHING and needs
+    // no conflict target, whichever unique constraint the key has.
     public List<Transfer> insertAllIfAbsent(List<TransferRequest> requests, Instant keysSince) {
         if (requests.isEmpty()) {
             return List.of();
         }
+        var ids = requests.stream().map(it -> it.transferId().toString()).toArray(String[]::new);
+        jdbc.sql(DELETE_EXPIRED_KEYS_OF)
+            .param("ids", ids)
+            .param("keysSince", Sql.timestamptz(keysSince))
+            .update();
         return jdbc.sql(
             """
             WITH requested AS (
@@ -51,7 +62,7 @@ public class TransferRepository {
             ), taken AS (
                 INSERT INTO transfer_keys AS k (transfer_id, accepted_at)
                 SELECT transfer_id, clock_timestamp() FROM requested ORDER BY transfer_id
-                ON CONFLICT (transfer_id) DO UPDATE SET accepted_at = EXCLUDED.accepted_at WHERE k.accepted_at < :keysSince
+                ON CONFLICT DO NOTHING
                 RETURNING k.transfer_id, k.accepted_at
             )
             INSERT INTO transfers (accepted_at, transfer_id, from_account, to_account, amount_cents, status)
@@ -59,11 +70,10 @@ public class TransferRepository {
             FROM taken JOIN requested USING (transfer_id)
             RETURNING *
             """)
-            .param("ids", requests.stream().map(it -> it.transferId().toString()).toArray(String[]::new))
+            .param("ids", ids)
             .param("froms", requests.stream().map(TransferRequest::fromAccount).toArray(Integer[]::new))
             .param("tos", requests.stream().map(TransferRequest::toAccount).toArray(Integer[]::new))
             .param("amounts", requests.stream().map(TransferRequest::amountCents).toArray(Long[]::new))
-            .param("keysSince", Sql.timestamptz(keysSince))
             .param("status", TransferStatus.ACCEPTED.name())
             .query((rs, rowNum) -> toTransfer(rs))
             .list();
@@ -171,7 +181,10 @@ public class TransferRepository {
             .list();
     }
 
+    // Parallel workers add their own reads and temporary files in the minutes the disk is busiest. Called within a
+    // transaction, so the setting ends with it and does not stay on the pooled connection.
     public PeriodSummary summarize(Period period) {
+        jdbc.sql("SET LOCAL max_parallel_workers_per_gather = 0").update();
         long accepted = 0;
         long published = 0;
         long posted = 0;

@@ -3,6 +3,7 @@ package com.ledgerlab.gateway.api;
 import com.ledgerlab.gateway.GatewayProperties;
 import com.ledgerlab.gateway.domain.Transfer;
 import com.ledgerlab.gateway.persistence.TransferKey;
+import com.ledgerlab.gateway.service.AcceptTimeoutException;
 import com.ledgerlab.gateway.service.GatewayBusyException;
 import com.ledgerlab.gateway.service.GatewayStoppingException;
 import com.ledgerlab.gateway.service.IdempotencyConflictException;
@@ -89,6 +90,10 @@ public class TransferController {
         description = "With error \"" + GatewayErrors.BUSY + "\" (too many transfers in progress) or \"" + GatewayErrors.STOPPING
             + "\" (this instance is shutting down): the transfer was not taken; retry with the same key after Retry-After. Any other 5xx leaves the transfer unknown.",
         content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(
+        responseCode = "504",
+        description = "With error \"" + GatewayErrors.ACCEPT_TIMEOUT + "\": the bank did not write the transfer in time; it may still be written, so it is unknown; retry with the same key.",
+        content = @Content(schema = @Schema(implementation = ApiError.class)))
     @PostMapping(version = ApiVersioning.PATH_VERSION)
     public ResponseEntity<TransferResponse> submit(
         @Valid @RequestBody SubmitTransferRequest request,
@@ -102,8 +107,9 @@ public class TransferController {
         var transferId = Objects.requireNonNull(request.transferId(), "transferId of a validated request");
         var future = wait == null ? null : waiters.register(transferId);
         try {
-            var transfer = admission.admit(() -> batcher.accept(
-                new TransferRequest(transferId, request.fromAccount(), request.toAccount(), request.amountCents())));
+            var accepting = new TransferRequest(transferId, request.fromAccount(), request.toAccount(), request.amountCents());
+            var joined = batcher.joinWrite(accepting);
+            var transfer = joined != null ? joined : admission.admit(() -> batcher.accept(accepting));
             if (transfer.status().isFinal() || future == null || wait == null) {
                 return respond(transfer);
             }
@@ -162,6 +168,12 @@ public class TransferController {
     public ResponseEntity<ApiError> idempotencyConflict(IdempotencyConflictException e) {
         log.info("{}", e.getMessage());
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(new ApiError(GatewayErrors.IDEMPOTENCY_CONFLICT));
+    }
+
+    @ExceptionHandler(AcceptTimeoutException.class)
+    public ResponseEntity<ApiError> acceptTimeout(AcceptTimeoutException e) {
+        log.warn("{}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT).body(new ApiError(GatewayErrors.ACCEPT_TIMEOUT));
     }
 
     @ExceptionHandler(GatewayBusyException.class)

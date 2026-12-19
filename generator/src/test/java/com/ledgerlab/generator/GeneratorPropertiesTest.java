@@ -16,7 +16,7 @@ class GeneratorPropertiesTest {
     void a_work_mem_below_postgres_minimum_stops_the_start() {
         var belowMinimum = GeneratorProperties.Reconciliation.MIN_WORK_MEM.toBytes() - 1;
 
-        assertThatThrownBy(() -> new GeneratorProperties.Reconciliation(Duration.ofSeconds(60), DataSize.ofBytes(belowMinimum), 20, 16))
+        assertThatThrownBy(() -> new GeneratorProperties.Reconciliation(Duration.ofSeconds(60), DataSize.ofBytes(belowMinimum), 20, 16, Duration.ofMillis(50)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("work-mem");
     }

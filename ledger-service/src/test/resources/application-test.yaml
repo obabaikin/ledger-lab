@@ -19,6 +19,10 @@ ledger:
   periods:
     # Below the rows a test leaves outside the partitions, so they go in more than one batch.
     unpartitioned-delete-batch: 1
+  snapshot-cleanup:
+    # Tests run the clean-up themselves.
+    cron: "-"
+    pause: 10ms
   pool:
     opening-balance-cents: 1000000
     hot-accounts: 2

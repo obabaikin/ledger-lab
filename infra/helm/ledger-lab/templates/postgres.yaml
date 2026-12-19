@@ -1,4 +1,5 @@
 {{- if include "ledger-lab.renders" (list . "platform") -}}
+{{- $pgdata := "/var/lib/postgresql/data/pgdata" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -42,12 +43,39 @@ spec:
       labels: {{- include "ledger-lab.labels" (dict "name" "postgres") | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.postgres.terminationGraceSeconds }}
+      initContainers:
+        # ALTER SYSTEM writes there, and those settings would outlive restarts unseen in the chart's values.
+        - name: clear-auto-conf
+          image: {{ .Values.postgres.image }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              conf="$PGDATA/postgresql.auto.conf"
+              if [ -s "$conf" ]; then
+                echo "emptying $conf:"
+                cat "$conf"
+                : >"$conf"
+              fi
+          env:
+            - {name: PGDATA, value: {{ $pgdata }}}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            {{- include "ledger-lab.restricted" . | nindent 12 }}
+          resources:
+            limits: {memory: {{ .Values.initMemory }}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
-          args: ["-c", "shared_buffers={{ .Values.postgres.sharedBuffers }}", "-c", "max_connections={{ .Values.postgres.maxConnections }}",
-                 "-c", "shared_preload_libraries={{ .Values.postgres.preloadLibraries }}", "-c", "log_min_duration_statement={{ .Values.postgres.logMinDuration }}",
-                 "-c", "log_parameter_max_length=0"]
+          args:
+            {{- range $name, $value := .Values.postgres.settings }}
+            - -c
+            - {{ printf "%s=%v" $name $value | quote }}
+            {{- end }}
           env:
             - name: POSTGRES_DB
               value: ledgerlab
@@ -56,8 +84,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef: {name: db-passwords, key: postgres}
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
+            - {name: PGDATA, value: {{ $pgdata }}}
           ports:
             - containerPort: 5432
           lifecycle:

@@ -139,7 +139,7 @@ abstract class IntegrationTest {
     protected PeriodCheck check(Period checked) {
         bankJdbc.sql("DELETE FROM period_checks WHERE period_start = :start").param("start", Timestamp.from(checked.start())).update();
         bankJdbc.sql("DELETE FROM account_snapshots WHERE period_start = :start").param("start", Timestamp.from(checked.start())).update();
-        assertThat(periodChecker.check(checked)).isTrue();
+        assertThat(periodChecker.check(checked)).isPresent();
         return periodRepository.findCheck(checked.start()).orElseThrow();
     }
 

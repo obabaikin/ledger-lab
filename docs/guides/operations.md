@@ -77,7 +77,7 @@ Limits in MiB during the gateway's swap:
 
 | | MiB |
 |---|---|
-| The chart's pods: services 5,208, Kafka 1,268, Postgres 1,296, Prometheus 512, Alertmanager 64, three exporters 64 each | 8,540 |
+| The chart's pods: services 5,208, Kafka 1,268, Postgres 1,346, Prometheus 462, Alertmanager 64, three exporters 64 each | 8,540 |
 | The second gateway pod | 1,768 |
 | Flux's four controllers | 284 |
 | Traefik 256, cert-manager 320 | 576 |
