@@ -121,6 +121,8 @@ data:
   {{- $memory := .Values.alerts.memory }}
   {{- $deploy := .Values.alerts.deploy }}
   {{- $partitions := .Values.alerts.partitions }}
+  {{- $tempFiles := .Values.alerts.tempFiles }}
+  {{- $tempFilesGiB := include "ledger-lab.whole" (list "alerts.tempFiles.maxGiB" $tempFiles.maxGiB false) | int64 }}
   {{- $diskUsedGiB := include "ledger-lab.whole" (list "alerts.disk.nodeUsedGiB" .Values.alerts.disk.nodeUsedGiB false) | int64 }}
   {{- $partitionFailures := include "ledger-lab.whole" (list "alerts.partitions.failures" $partitions.failures false) | int64 }}
   {{- $workers := `controller_runtime_active_workers{job="helm-controller", controller="helmrelease"}` }}
@@ -181,6 +183,10 @@ data:
             for: {{ .Values.alerts.heldFor }}
             annotations:
               summary: "The node's disk holds more than {{ $diskUsedGiB }} GiB: a cleanup may have stopped"
+          - alert: PostgresTempFilesHigh
+            expr: sum(increase(pg_stat_database_temp_bytes[{{ $tempFiles.window }}])) > {{ include "ledger-lab.bytes" (printf "%dGi" $tempFilesGiB) }}
+            annotations:
+              summary: "Postgres wrote more than {{ $tempFilesGiB }} GiB of temporary files in {{ $tempFiles.window }}: a query sorts or hashes on disk"
       - name: partitions
         rules:
           - alert: PartitionMaintenanceFailing

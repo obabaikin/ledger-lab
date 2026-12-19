@@ -82,7 +82,7 @@ spec:
             # The database's start time, by which the release check tells a restart of postgres in its window.
             - --collector.postmaster
             - --collector.stat_checkpointer
-            {{- range list "settings" "roles" "stat_user_tables" "statio_user_tables" }}
+            {{- range $exporters.postgres.disabledCollectors }}
             - --no-collector.{{ . }}
             {{- end }}
           env:
