@@ -4,5 +4,5 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties("ledger.scheduled-tasks")
-public record ScheduledTasksProperties(Duration slowThreshold) {
+public record ScheduledTasksProperties(Duration slowAfter) {
 }

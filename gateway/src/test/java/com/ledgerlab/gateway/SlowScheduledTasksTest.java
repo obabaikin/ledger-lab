@@ -46,6 +46,6 @@ class SlowScheduledTasksTest {
 
         assertThat(output.getAll().lines().filter(line -> line.contains("Scheduled task"))).singleElement().satisfies(line -> assertThat(line)
             .contains("Job.runSlowly")
-            .contains(SLOW_AFTER.plusMillis(1).toMillis() + " ms"));
+            .contains("took %d ms, over %d ms".formatted(SLOW_AFTER.plusMillis(1).toMillis(), SLOW_AFTER.toMillis())));
     }
 }

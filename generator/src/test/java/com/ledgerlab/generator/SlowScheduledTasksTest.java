@@ -35,7 +35,7 @@ class SlowScheduledTasksTest {
         run(THRESHOLD.plusSeconds(1));
 
         assertThat(output.getOut().split(SLOW_LINE, -1)).hasSize(2);
-        assertThat(output.getOut()).contains(SLOW_LINE + THRESHOLD.plusSeconds(1).toMillis() + " ms");
+        assertThat(output.getOut()).contains(SLOW_LINE + "%d ms, over %d ms".formatted(THRESHOLD.plusSeconds(1).toMillis(), THRESHOLD.toMillis()));
     }
 
     @Test

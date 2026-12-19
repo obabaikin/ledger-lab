@@ -69,7 +69,7 @@ ledger:
     # Between chunks the disk serves the bank's writes.
     pause: 5s
   scheduled-tasks:
-    slow-threshold: 10s
+    slow-after: 10s
   pool:
     opening-balance-cents: 10000000000
     hot-accounts: 5

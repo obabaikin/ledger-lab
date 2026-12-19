@@ -38,7 +38,7 @@ class SlowScheduledTaskLogTest {
     void a_run_longer_than_the_threshold_is_logged_once_with_its_task_and_duration(CapturedOutput output) throws Exception {
         run(THRESHOLD.plusMillis(1));
 
-        assertThat(output.getAll().lines().filter(line -> line.contains("Scheduled task Job.deleteOldRows took 10001 ms"))).hasSize(1);
+        assertThat(output.getAll().lines().filter(line -> line.contains("Scheduled task Job.deleteOldRows took 10001 ms, over 10000 ms"))).hasSize(1);
     }
 
     @Test

@@ -42,7 +42,8 @@ public class TransferRepository {
 
     // The row is written only for a key this statement took, so a repeated key never gets a second row. Keys go in one
     // order in every batch: opposite orders deadlock on each other's uncommitted inserts, and Postgres fails one batch.
-    // The key's exclusion constraint allows no DO UPDATE, so an expired key is deleted first, in the same transaction.
+    // An expired key is deleted first, in the same transaction, so the insert takes it as new with DO NOTHING and needs
+    // no conflict target, whichever unique constraint the key has.
     public List<Transfer> insertAllIfAbsent(List<TransferRequest> requests, Instant keysSince) {
         if (requests.isEmpty()) {
             return List.of();

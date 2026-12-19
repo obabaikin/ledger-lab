@@ -233,8 +233,8 @@ class IdempotencyWindowTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("two batches taking the same expired keys in opposite orders get one new transfer per key, without a deadlock")
-    void two_batches_taking_the_same_expired_keys_in_opposite_orders_get_one_new_transfer_per_key_without_a_deadlock() throws Exception {
+    @DisplayName("two batches taking the same expired keys in opposite orders both get the same transfer and one new row per key, without an error")
+    void two_batches_taking_the_same_expired_keys_in_opposite_orders_both_get_the_same_transfer_and_one_new_row_per_key_without_an_error() throws Exception {
         for (var round = 0; round < ROUNDS; round++) {
             var batch = Stream.generate(() -> requestFor(acceptedAt(justPastTheWindow()))).limit(KEYS_PER_BATCH).toList();
             var start = new CountDownLatch(1);
@@ -285,7 +285,7 @@ class IdempotencyWindowTest extends IntegrationTest {
     }
 
     @Test
-    void accepting_finds_the_expired_keys_of_a_batch_through_the_hash_index() {
+    void accepting_finds_the_expired_keys_of_a_batch_through_the_key_index() {
         jdbcTemplate.execute("ALTER TABLE transfer_keys SET (autovacuum_enabled = false)");
         try {
             insertKeysInOrderFrom(justPastTheWindow().minus(Duration.ofHours(1)), KEYS_FOR_THE_PLAN);
@@ -298,7 +298,7 @@ class IdempotencyWindowTest extends IntegrationTest {
                 .query(String.class)
                 .list());
 
-            assertThat(plan).contains("transfer_keys_transfer_id_excl").doesNotContain("Seq Scan");
+            assertThat(plan).contains("transfer_keys_pkey").doesNotContain("Seq Scan");
         } finally {
             jdbcTemplate.execute("ALTER TABLE transfer_keys RESET (autovacuum_enabled)");
             jdbcTemplate.update("DELETE FROM transfer_keys");

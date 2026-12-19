@@ -11,7 +11,7 @@ import org.springframework.test.context.TestPropertySource;
 
 /** The scheduler reports every run to the log's handler: with no threshold, the frequent jobs show up at once. */
 @ExtendWith(OutputCaptureExtension.class)
-@TestPropertySource(properties = "ledger.scheduled-tasks.slow-threshold=-1ms")
+@TestPropertySource(properties = "ledger.scheduled-tasks.slow-after=-1ms")
 class SlowScheduledTaskLogWiringTest extends IntegrationTest {
 
     @Test

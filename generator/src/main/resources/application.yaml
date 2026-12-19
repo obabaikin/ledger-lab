@@ -91,7 +91,7 @@ generator:
     flush-interval: 1s
     settle: 10s
   scheduled-tasks:
-    slow-run: 10s
+    slow-after: 10s
   profile:
     duplicate-share: 0.02
     duplicate-delays: 0ms, 50ms, 1s

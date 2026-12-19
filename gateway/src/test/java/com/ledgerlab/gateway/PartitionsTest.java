@@ -228,6 +228,16 @@ class PartitionsTest extends IntegrationTest {
         assertThat(reloptions(next.start())).contains(PartitionRepository.ANALYZE_SCALE_FACTOR_OPTION);
     }
 
+    @Test
+    void the_current_partition_created_before_the_setting_is_left_without_it() {
+        var current = periodOf(now);
+        jdbcTemplate.execute("ALTER TABLE %s RESET (autovacuum_analyze_scale_factor)".formatted(PartitionRepository.name(current.start())));
+
+        partitions.maintain(now);
+
+        assertThat(reloptions(current.start())).doesNotContain(PartitionRepository.ANALYZE_SCALE_FACTOR_OPTION);
+    }
+
     private List<String> reloptions(Instant periodStart) {
         return jdbcTemplate.queryForList(
             "SELECT unnest(reloptions) FROM pg_class WHERE relname = ? AND relnamespace = to_regnamespace(current_schema())",

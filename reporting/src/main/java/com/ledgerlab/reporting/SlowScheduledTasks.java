@@ -37,7 +37,8 @@ public class SlowScheduledTasks implements ObservationHandler<ScheduledTaskObser
         }
         var took = Duration.ofNanos(clock.monotonicTime() - start.nanos());
         if (took.compareTo(slowAfter) > 0) {
-            log.warn("Scheduled task {}.{} took {} ms", context.getTargetClass().getSimpleName(), context.getMethod().getName(), took.toMillis());
+            log.warn("Scheduled task {}.{} took {} ms, over {} ms", context.getTargetClass().getSimpleName(), context.getMethod().getName(),
+                took.toMillis(), slowAfter.toMillis());
         }
     }
 

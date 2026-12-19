@@ -96,7 +96,7 @@ public class Partitions implements InitializingBean {
     public void maintain(Instant now) {
         var shifted = now.minus(props.maintenanceOffset());
         createMissing(shifted);
-        setAnalyzeScaleFactor();
+        setAnalyzeScaleFactorAhead(now);
         dropExpired(shifted);
         measure(now);
     }
@@ -118,9 +118,12 @@ public class Partitions implements InitializingBean {
         }
     }
 
-    private void setAnalyzeScaleFactor() {
+    /** Partitions created ahead before the scale factor was set at creation get it before their period begins. */
+    private void setAnalyzeScaleFactorAhead(Instant now) {
         for (var start : partitions.periodStartsWithoutAnalyzeScaleFactor()) {
-            attempt("set the analyze scale factor of", start, () -> partitions.setAnalyzeScaleFactor(start, props.lockTimeout()));
+            if (start.isAfter(now)) {
+                attempt("set the analyze scale factor of", start, () -> partitions.setAnalyzeScaleFactor(start, props.lockTimeout()));
+            }
         }
     }
 

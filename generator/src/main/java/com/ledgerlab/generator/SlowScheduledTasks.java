@@ -21,7 +21,7 @@ public class SlowScheduledTasks implements ObservationHandler<ScheduledTaskObser
     private final Clock clock;
 
     public SlowScheduledTasks(Properties props, Clock clock) {
-        this.threshold = props.slowRun();
+        this.threshold = props.slowAfter();
         this.clock = clock;
     }
 
@@ -49,6 +49,6 @@ public class SlowScheduledTasks implements ObservationHandler<ScheduledTaskObser
     }
 
     @ConfigurationProperties("generator.scheduled-tasks")
-    public record Properties(Duration slowRun) {
+    public record Properties(Duration slowAfter) {
     }
 }

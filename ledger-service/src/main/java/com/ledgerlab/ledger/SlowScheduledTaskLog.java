@@ -22,7 +22,7 @@ public class SlowScheduledTaskLog implements ObservationHandler<ScheduledTaskObs
     private final Clock clock;
 
     public SlowScheduledTaskLog(ScheduledTasksProperties props, Clock clock) {
-        this.threshold = props.slowThreshold();
+        this.threshold = props.slowAfter();
         this.clock = clock;
     }
 
@@ -39,7 +39,7 @@ public class SlowScheduledTaskLog implements ObservationHandler<ScheduledTaskObs
         }
         var took = Duration.between(startedAt, clock.instant());
         if (took.compareTo(threshold) > 0) {
-            log.warn("Scheduled task {}.{} took {} ms, above {} ms",
+            log.warn("Scheduled task {}.{} took {} ms, over {} ms",
                 ClassUtils.getUserClass(context.getTargetClass()).getSimpleName(), context.getMethod().getName(), took.toMillis(), threshold.toMillis());
         }
     }

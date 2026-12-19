@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Deletes the balances and checks of old periods at night, a few hours of them at a time, so the deletes leave the disk to the bank. */
@@ -63,7 +64,7 @@ public class SnapshotCleanup {
                 log.info("Deleted the balances and checks from before {} in {} chunks", oldestHeld, chunks);
             }
             return chunks;
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
             failures.increment();
             log.warn("Could not delete the balances and checks of the periods from before {}; the next run goes on", oldestHeld, e);
             return 0;
