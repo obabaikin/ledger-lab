@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks flux-values.sh and deploy.sh without a cluster, on a scratch server.env of placeholders and stub
+# Checks flux-values.sh, deploy.sh and bootstrap.sh's fstab filter without a cluster, on a scratch server.env of placeholders and stub
 # kubectl and helm that answer as the cluster.
 # Needs helm and python3.
 set -eu
@@ -277,6 +277,15 @@ check "a kubectl that fails otherwise: deploy.sh calls no helm" "$(helm_calls)" 
 check "a kubectl that fails otherwise: deploy.sh passes kubectl's error on" \
   "$(grep -c 'cannot tell whether Flux deploys the cluster: Unable to connect' "$work/deploy.err")" 1
 check "without DEPLOY_MAIL_TO deploy.sh exits 1 before the cluster" "$(deploy none "$work/no-mail") $(helm_calls)" "1 0"
+
+nodiscard() { printf '%s\n' "$1" | awk -f "$HERE/fstab-nodiscard.awk"; }
+check "the root line loses discard among other options" \
+  "$(nodiscard 'UUID=1 / ext4 defaults,discard,errors=remount-ro 0 1')" 'UUID=1 / ext4 defaults,errors=remount-ro 0 1'
+check "a root line with discard alone gets defaults" "$(nodiscard 'UUID=1 / ext4 discard 0 1')" 'UUID=1 / ext4 defaults 0 1'
+check "a root line without discard stays byte for byte" \
+  "$(nodiscard 'UUID=1   /   ext4   defaults   0 1')" 'UUID=1   /   ext4   defaults   0 1'
+check "another mount keeps its discard" "$(nodiscard '/dev/sdb1 /data ext4 discard 0 2')" '/dev/sdb1 /data ext4 discard 0 2'
+check "a commented-out root line stays" "$(nodiscard '# UUID=1 / ext4 discard 0 1')" '# UUID=1 / ext4 discard 0 1'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"

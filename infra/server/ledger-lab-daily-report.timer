@@ -1,0 +1,9 @@
+[Unit]
+Description=ledger-lab daily report at 03:33, away from the hour's start, the 5-minute marks and :17
+
+[Timer]
+OnCalendar=*-*-* 03:33:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
