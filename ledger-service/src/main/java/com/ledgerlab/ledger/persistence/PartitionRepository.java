@@ -16,6 +16,8 @@ public class PartitionRepository {
 
     private static final String MAINTENANCE_LOCK = "ledger.partition-maintenance";
     private static final String NAME_INFIX = "_p";
+    // Analyzed at every tenth of its rows, a filling partition was read again and again; the planner needs no fresher numbers.
+    private static final double ANALYZE_SCALE_FACTOR = 1.0;
     private static final DateTimeFormatter NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm").withZone(ZoneOffset.UTC);
 
     private final JdbcClient jdbc;
@@ -71,9 +73,37 @@ public class PartitionRepository {
     /** Both take the table's strongest lock and queue everyone behind them, so they give up after the timeout. */
     public void create(PartitionedTable table, Period period, Duration lockTimeout) {
         limitLockWait(lockTimeout);
-        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"
-            .formatted(name(table, period.start()), table.tableName(), period.start(), period.end()))
+        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s') WITH (autovacuum_analyze_scale_factor = %s)"
+            .formatted(name(table, period.start()), table.tableName(), period.start(), period.end(), ANALYZE_SCALE_FACTOR))
             .update();
+    }
+
+    public List<Instant> periodStartsWithOtherAnalyzeScale(PartitionedTable table) {
+        return jdbc.sql(
+            """
+            SELECT child.relname
+            FROM pg_inherits i
+            JOIN pg_class child ON child.oid = i.inhrelid
+            JOIN pg_class parent ON parent.oid = i.inhparent
+            JOIN pg_namespace n ON n.oid = parent.relnamespace
+            WHERE parent.relname = :table AND n.nspname = current_schema()
+              AND NOT EXISTS (
+                  SELECT 1 FROM pg_options_to_table(child.reloptions) o
+                  WHERE o.option_name = 'autovacuum_analyze_scale_factor' AND CAST(o.option_value AS float8) = :factor)
+            """)
+            .param("table", table.tableName())
+            .param("factor", ANALYZE_SCALE_FACTOR)
+            .query(String.class)
+            .list()
+            .stream()
+            .flatMap(name -> periodStart(table, name).stream())
+            .sorted()
+            .toList();
+    }
+
+    public void setAnalyzeScale(PartitionedTable table, Instant periodStart, Duration lockTimeout) {
+        limitLockWait(lockTimeout);
+        jdbc.sql("ALTER TABLE %s SET (autovacuum_analyze_scale_factor = %s)".formatted(name(table, periodStart), ANALYZE_SCALE_FACTOR)).update();
     }
 
     public void drop(PartitionedTable table, Instant periodStart, Duration lockTimeout) {

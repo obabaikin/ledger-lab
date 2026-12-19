@@ -48,6 +48,7 @@ public class PeriodService {
     public PeriodReconciliation reconciliation(Instant periodStart) {
         var period = endedPeriod(periodStart);
         periods.limitStatements(reconciliation.countStatementTimeout());
+        periods.withoutParallelWorkers();
         var counts = periods.countTransfers(period);
         return new PeriodReconciliation(
             period.start(),

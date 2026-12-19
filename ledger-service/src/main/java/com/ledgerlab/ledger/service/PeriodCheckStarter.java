@@ -27,9 +27,7 @@ public class PeriodCheckStarter {
         }
         Thread.ofVirtual().name("period-check-" + period.start()).start(() -> {
             try {
-                if (checker.check(period)) {
-                    log.info("Checked the period from {}", period.start());
-                }
+                checker.check(period).ifPresent(took -> log.info("Checked the period from {} in {} ms", period.start(), took.toMillis()));
             } catch (RuntimeException e) {
                 log.error("The check of the period from {} failed; the next request starts it again", period.start(), e);
             } finally {

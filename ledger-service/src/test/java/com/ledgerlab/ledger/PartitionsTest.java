@@ -13,11 +13,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
-import java.util.stream.Stream;
+import java.time.format.DateTimeFormatter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +36,10 @@ class PartitionsTest extends IntegrationTest {
     @Autowired MeterRegistry registry;
     @Autowired JdbcClient jdbc;
     @Autowired TransactionTemplate tx;
+
+    private static final String ANALYZE_AFTER_DOUBLING = "1.0";
+    private static final String NOT_SET = "";
+    private static final DateTimeFormatter PARTITION_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm").withZone(ZoneOffset.UTC);
 
     private final Instant now = Instant.now();
 
@@ -121,7 +123,7 @@ class PartitionsTest extends IntegrationTest {
         var p = periodsProperties;
         var other = new PeriodsProperties(length, p.retention(), p.partitionsAhead(), p.maintenanceInterval(), offset, p.lockTimeout(), p.snapshotRetention(),
             p.unpartitionedDeleteBatch());
-        return new Partitions(partitionRepository, periodRepository, other, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
+        return new Partitions(partitionRepository, other, Clock.fixed(now, ZoneOffset.UTC), tx, new SimpleMeterRegistry());
     }
 
     @Test
@@ -214,30 +216,38 @@ class PartitionsTest extends IntegrationTest {
         assertThat(gauge(Partitions.UNPARTITIONED_ROWS_METRIC, PartitionedTable.JOURNAL_ENTRIES)).isZero();
     }
 
-    @Test
-    void maintenance_deletes_the_balances_and_checks_of_periods_older_than_their_retention_plus_the_maintenance_offset_and_keeps_the_rest() {
-        var oldestHeld = periodOf(shifted().minus(periodsProperties.snapshotRetention()));
-        var expired = oldestHeld.previous().start();
-        var held = oldestHeld.start();
-        var next = oldestHeld.end();
-        for (var start : new Instant[] {expired, held, next}) {
-            jdbc.sql("INSERT INTO account_snapshots (period_start, account_no, balance_cents) VALUES (:start, 1, 0)")
-                .param("start", Timestamp.from(start)).update();
-            jdbc.sql("INSERT INTO period_checks (period_start, started_at, made_at, report) VALUES (:start, now(), now(), '{}')")
-                .param("start", Timestamp.from(start)).update();
-        }
-        var heldExpires = oldestHeld.end().plus(periodsProperties.snapshotRetention()).plus(offset());
+    @ParameterizedTest
+    @EnumSource(PartitionedTable.class)
+    void a_new_partition_and_one_created_ahead_without_it_are_analyzed_only_after_their_rows_doubled(PartitionedTable table) {
+        var ahead = periodOf(shifted().plus(periodsProperties.partitionsAhead()));
+        var next = ahead.next();
+        tx.executeWithoutResult(status -> partitionRepository.drop(table, ahead.start(), periodsProperties.lockTimeout()));
+        jdbc.sql("CREATE TABLE %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"
+            .formatted(partitionName(table, ahead.start()), table.tableName(), ahead.start(), ahead.end())).update();
+        assertThat(analyzeScale(table, ahead.start())).isEqualTo(NOT_SET);
 
-        partitions.maintain(heldExpires.minusMillis(1));
-        assertThat(snapshotAndCheckStarts()).containsExactlyInAnyOrder(held, next, held, next);
+        partitions.maintain(next.start().minus(periodsProperties.partitionsAhead()).plus(offset()));
 
-        partitions.maintain(heldExpires);
-        assertThat(snapshotAndCheckStarts()).containsExactly(next, next);
+        assertThat(analyzeScale(table, ahead.start())).isEqualTo(ANALYZE_AFTER_DOUBLING);
+        assertThat(analyzeScale(table, next.start())).isEqualTo(ANALYZE_AFTER_DOUBLING);
     }
 
-    private List<Instant> snapshotAndCheckStarts() {
-        var snapshots = jdbc.sql("SELECT period_start FROM account_snapshots WHERE account_no = 1 AND balance_cents = 0").query(Timestamp.class).list();
-        var checks = jdbc.sql("SELECT period_start FROM period_checks WHERE report = '{}'").query(Timestamp.class).list();
-        return Stream.concat(snapshots.stream(), checks.stream()).map(Timestamp::toInstant).toList();
+    private static String partitionName(PartitionedTable table, Instant periodStart) {
+        return table.tableName() + "_p" + PARTITION_TIME.format(periodStart);
+    }
+
+    private String analyzeScale(PartitionedTable table, Instant periodStart) {
+        return jdbc.sql(
+            """
+            SELECT coalesce(o.option_value, :notSet)
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN LATERAL pg_options_to_table(c.reloptions) o ON o.option_name = 'autovacuum_analyze_scale_factor'
+            WHERE c.relname = :name AND n.nspname = current_schema()
+            """)
+            .param("name", partitionName(table, periodStart))
+            .param("notSet", NOT_SET)
+            .query(String.class)
+            .single();
     }
 }
