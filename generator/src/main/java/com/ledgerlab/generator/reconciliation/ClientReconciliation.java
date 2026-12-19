@@ -55,7 +55,7 @@ public class ClientReconciliation {
         }
     }
 
-    private long readStatement(Period period, StatementComparison comparison) {
+    private long readStatement(Period period, StatementComparison comparison) throws InterruptedException {
         var what = "The statement of the period from " + period.start();
         var cursors = new HashSet<String>();
         Long entryCount = null;
@@ -67,17 +67,21 @@ public class ClientReconciliation {
                 throw new BadGatewayAnswerException(what + " changed its totals between pages: entryCount " + entryCount + ", then " + page.entryCount());
             }
             entryCount = page.entryCount();
-            try {
-                comparison.add(page.items());
-            } catch (DuplicateKeyException e) {
-                throw new BadGatewayAnswerException(what + " lists a transfer twice");
-            }
+            comparison.add(page.items());
             lines += page.items().size();
             after = page.next();
             if (after != null && !cursors.add(after)) {
                 throw new BadGatewayAnswerException(what + " pages back to " + after);
             }
+            if (after != null) {
+                Thread.sleep(props.pagePause());
+            }
         } while (after != null);
+        try {
+            comparison.index();
+        } catch (DuplicateKeyException e) {
+            throw new BadGatewayAnswerException(what + " lists a transfer twice");
+        }
         if (lines != entryCount) {
             throw new BadGatewayAnswerException(what + " is incomplete: " + lines + " lines, entryCount " + entryCount);
         }

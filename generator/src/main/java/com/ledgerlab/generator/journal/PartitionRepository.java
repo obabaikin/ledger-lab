@@ -15,6 +15,9 @@ public class PartitionRepository {
 
     private static final String MAINTENANCE_LOCK = "generator.partition-maintenance";
     private static final String NAME_INFIX = "_p";
+    // A partition fills from empty within its hour: at the default share autovacuum analyzed it again and again as it grew;
+    // at 1.0, once its rows have doubled.
+    static final String ANALYZE_SCALE_SETTING = "autovacuum_analyze_scale_factor=1.0";
     private static final DateTimeFormatter NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm").withZone(ZoneOffset.UTC);
 
     private final JdbcClient jdbc;
@@ -70,9 +73,36 @@ public class PartitionRepository {
     /** Both take the table's strongest lock and queue everyone behind them, so they give up after the timeout. */
     public void create(PartitionedTable table, Period period, Duration lockTimeout) {
         limitLockWait(lockTimeout);
-        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')"
-            .formatted(name(table, period.start()), table.tableName(), period.start(), period.end()))
+        jdbc.sql("CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s') WITH (%s)"
+            .formatted(name(table, period.start()), table.tableName(), period.start(), period.end(), ANALYZE_SCALE_SETTING))
             .update();
+    }
+
+    /** Partitions created before their storage settings were. */
+    public List<Instant> periodStartsWithoutSettings(PartitionedTable table) {
+        return jdbc.sql(
+            """
+            SELECT child.relname
+            FROM pg_inherits i
+            JOIN pg_class child ON child.oid = i.inhrelid
+            JOIN pg_class parent ON parent.oid = i.inhparent
+            JOIN pg_namespace n ON n.oid = parent.relnamespace
+            WHERE parent.relname = :table AND n.nspname = current_schema()
+              AND NOT coalesce(child.reloptions, '{}') @> ARRAY[CAST(:setting AS text)]
+            """)
+            .param("table", table.tableName())
+            .param("setting", ANALYZE_SCALE_SETTING)
+            .query(String.class)
+            .list()
+            .stream()
+            .flatMap(name -> periodStart(table, name).stream())
+            .sorted()
+            .toList();
+    }
+
+    public void applySettings(PartitionedTable table, Instant periodStart, Duration lockTimeout) {
+        limitLockWait(lockTimeout);
+        jdbc.sql("ALTER TABLE %s SET (%s)".formatted(name(table, periodStart), ANALYZE_SCALE_SETTING)).update();
     }
 
     public void drop(PartitionedTable table, Instant periodStart, Duration lockTimeout) {

@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -425,6 +426,25 @@ class ReconciliationTest extends IntegrationTest {
         }));
 
         assertFailed(ReconciliationFailure.BAD_GATEWAY_ANSWER);
+    }
+
+    @Test
+    void the_pages_of_a_statement_are_asked_for_no_closer_together_than_the_page_pause() {
+        for (var i = 0; i < 4; i++) {
+            agreed(next());
+        }
+        var askedAt = new CopyOnWriteArrayList<Long>();
+        bankBehaves(FakeGateway.with().statementPage(1).tamperStatement((request, page) -> {
+            askedAt.add(System.nanoTime());
+            return page;
+        }));
+
+        assertThat(report().balanced()).isTrue();
+
+        assertThat(askedAt).hasSize(4);
+        for (var i = 1; i < askedAt.size(); i++) {
+            assertThat(Duration.ofNanos(askedAt.get(i) - askedAt.get(i - 1))).isGreaterThanOrEqualTo(props.reconciliation().pagePause());
+        }
     }
 
     @Test

@@ -75,7 +75,8 @@ final class StatementComparison implements AutoCloseable {
             .formatted(LINES, ACCEPTED_IN_PERIOD, NOT_IN_STATEMENT);
 
     private static final List<String> RESTORE = List.of(
-        "DROP TABLE IF EXISTS " + LINES, "RESET statement_timeout", "RESET enable_nestloop", "RESET enable_mergejoin", "RESET work_mem");
+        "DROP TABLE IF EXISTS " + LINES, "RESET statement_timeout", "RESET enable_nestloop", "RESET enable_mergejoin", "RESET work_mem",
+        "RESET max_parallel_workers_per_gather");
 
     private final JdbcTemplate template;
     private final JdbcClient jdbc;
@@ -91,11 +92,13 @@ final class StatementComparison implements AutoCloseable {
             template.execute("SET enable_nestloop = off");
             template.execute("SET enable_mergejoin = off");
             template.execute("SET work_mem = '" + workMem.toKilobytes() + "kB'");
+            // Parallel workers add their reads and temporary files all at once, in the minutes the bank needs the disk.
+            template.execute("SET max_parallel_workers_per_gather = 0");
             template.execute("DROP TABLE IF EXISTS " + LINES);
             template.execute(
                 """
                 CREATE TEMP TABLE statement_lines (
-                    transfer_id   uuid    PRIMARY KEY,
+                    transfer_id   uuid    NOT NULL,
                     from_account  integer NOT NULL,
                     to_account    integer NOT NULL,
                     amount_cents  bigint  NOT NULL,
@@ -124,6 +127,11 @@ final class StatementComparison implements AutoCloseable {
                 statement.setString(5, Sql.nullableName(line.status()));
                 statement.setString(6, Sql.nullableName(line.rejectReason()));
             });
+    }
+
+    /** One build after the load writes less than an index kept up through every insert. */
+    void index() {
+        template.execute("CREATE UNIQUE INDEX ON " + LINES + " (transfer_id)");
     }
 
     ClientReconciliationReport report(Period period, UnknownResolved unknownResolved, int exampleLimit) {

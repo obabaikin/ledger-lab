@@ -62,7 +62,7 @@ public class PeriodReconciliations implements DisposableBean {
 
     private PeriodReconciliation timed(Period period) {
         var started = clock.instant();
-        var result = run(period);
+        var result = run(period, started);
         Timer.builder(DURATION_METRIC)
             .description("Time a client reconciliation of a period took, by how it ended")
             .tag(STATE_TAG, result.state().name())
@@ -71,10 +71,11 @@ public class PeriodReconciliations implements DisposableBean {
         return result;
     }
 
-    private PeriodReconciliation run(Period period) {
+    private PeriodReconciliation run(Period period, Instant started) {
         try {
             var report = reconciliation.reconcile(period);
-            log.info("Client reconciliation of the period from {}: balanced={} lines={}", period.start(), report.balanced(), report.statement().rows());
+            log.info("Client reconciliation of the period from {}: balanced={} lines={} took={} ms", period.start(), report.balanced(),
+                report.statement().rows(), Duration.between(started, clock.instant()).toMillis());
             return new PeriodReconciliation(period.start(), ReconciliationState.DONE, null, report);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

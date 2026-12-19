@@ -86,7 +86,7 @@ public final class TestData {
                 new GeneratorProperties.Journal(500, Duration.ofMillis(5)),
                 new GeneratorProperties.Periods(Duration.ofHours(1), Duration.ofHours(4), Duration.ofHours(48), Duration.ofMinutes(1), Duration.ofMinutes(54),
                     Duration.ofSeconds(2), 100),
-                new GeneratorProperties.Reconciliation(Duration.ofSeconds(60), DataSize.ofMegabytes(32), 20, 16),
+                new GeneratorProperties.Reconciliation(Duration.ofSeconds(60), DataSize.ofMegabytes(32), 20, 16, Duration.ofMillis(50)),
                 new GeneratorProperties.Totals(Duration.ofSeconds(1), Duration.ofMinutes(1)),
                 new GeneratorProperties.Lease("test", Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ofMillis(100), Duration.ofSeconds(3)),
                 new GeneratorProperties.Minutes(Duration.ofSeconds(1), Duration.ofSeconds(10)),

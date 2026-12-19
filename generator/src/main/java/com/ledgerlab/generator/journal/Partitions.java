@@ -99,6 +99,7 @@ public class Partitions implements InitializingBean {
         var shifted = now.minus(props.maintenanceOffset());
         for (var table : PartitionedTable.values()) {
             createMissing(table, shifted);
+            applySettingsAhead(table, now);
             dropExpired(table, shifted);
         }
         measure(now);
@@ -123,6 +124,15 @@ public class Partitions implements InitializingBean {
                 var missing = period;
                 // Each in its own transaction: one that cannot be created leaves the others in place.
                 attempt("create", table, missing.start(), () -> partitions.create(table, missing, props.lockTimeout()));
+            }
+        }
+    }
+
+    /** Only partitions not yet written to: a change to one in use would wait on its autovacuum. */
+    private void applySettingsAhead(PartitionedTable table, Instant now) {
+        for (var start : partitions.periodStartsWithoutSettings(table)) {
+            if (start.isAfter(now)) {
+                attempt("tune", table, start, () -> partitions.applySettings(table, start, props.lockTimeout()));
             }
         }
     }

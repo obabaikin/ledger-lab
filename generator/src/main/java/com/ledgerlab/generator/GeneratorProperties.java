@@ -137,7 +137,7 @@ public record GeneratorProperties(
         }
     }
 
-    public record Reconciliation(Duration statementTimeout, DataSize workMem, int exampleLimit, int resolveConcurrency) {
+    public record Reconciliation(Duration statementTimeout, DataSize workMem, int exampleLimit, int resolveConcurrency, Duration pagePause) {
         /** Postgres refuses less, and only when the first reconciliation runs, an hour after the start. */
         public static final DataSize MIN_WORK_MEM = DataSize.ofKilobytes(64);
 

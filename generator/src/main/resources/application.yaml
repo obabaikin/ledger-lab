@@ -76,6 +76,8 @@ generator:
     work-mem: 32MB
     example-limit: 20
     resolve-concurrency: 16
+    # Between statement pages: the bank reads a period's statement spread out, not in one burst.
+    page-pause: 50ms
   totals:
     read-interval: 1s
     rollup-interval: 1m
@@ -88,6 +90,8 @@ generator:
   minutes:
     flush-interval: 1s
     settle: 10s
+  scheduled-tasks:
+    slow-run: 10s
   profile:
     duplicate-share: 0.02
     duplicate-delays: 0ms, 50ms, 1s
