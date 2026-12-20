@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { BankView } from './api/client'
 import { REPOSITORY_URL } from './Diagram'
 import { count, dayAndMonth, hoursMinutes, MS_PER_SECOND, percent, percentDown, utcDayAndMonth } from './format'
@@ -47,33 +48,65 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 function DayBars(props: { days: Day[]; windowDays: number; budget: number; label: (date: string, count: string) => string; now: number; state: Health }) {
   const { days, windowDays, budget } = props
+  const [at, setAt] = useState<number | null>(null)
   const even = budget / windowDays
-  const top = Math.max(even, ...days.map((d) => d.count))
+  const top = Math.max(0, ...days.map((d) => d.count))
+  const evenInScale = even <= top
   const byDay = new Map(days.map((d) => [d.day, d.count]))
   const today = Math.floor(props.now / MS_PER_DAY) * MS_PER_DAY
   const width = windowDays * (BAR_WIDTH + BAR_GAP)
   const y = (value: number) => BARS_HEIGHT - (top === 0 ? 0 : (value / top) * BARS_HEIGHT)
   const barTop = (value: number) => (value > 0 ? Math.min(y(value), BARS_HEIGHT - MIN_BAR_HEIGHT) : y(value))
+  const slots = Array.from({ length: windowDays }, (_, i) => {
+    const day = isoDay(today - (windowDays - 1 - i) * MS_PER_DAY)
+    const value = byDay.get(day)
+    return value === undefined ? null : { day, value, label: props.label(utcDayAndMonth(day), count(value)) }
+  })
+  const slotAt = (svg: SVGSVGElement, clientX: number) => {
+    const box = svg.getBoundingClientRect()
+    return Math.floor(((clientX - box.left) / Math.max(box.width, 1)) * windowDays)
+  }
+  const atLabel = at === null ? null : slots[at]?.label ?? null
   return (
     <div className={`dayBars ${props.state}`}>
-      <svg viewBox={`0 0 ${width} ${BARS_HEIGHT}`} preserveAspectRatio="none">
-        {Array.from({ length: windowDays }, (_, i) => {
-          const day = isoDay(today - (windowDays - 1 - i) * MS_PER_DAY)
-          const value = byDay.get(day)
-          if (value === undefined) return null
-          const label = props.label(utcDayAndMonth(day), count(value))
-          return (
-            <rect key={day} data-testid="day-bar" x={i * (BAR_WIDTH + BAR_GAP)} y={barTop(value)} width={BAR_WIDTH} height={BARS_HEIGHT - barTop(value)} aria-label={label}>
-              <title>{label}</title>
+      <svg
+        viewBox={`0 0 ${width} ${BARS_HEIGHT}`}
+        preserveAspectRatio="none"
+        onMouseMove={(e) => setAt(slotAt(e.currentTarget, e.clientX))}
+        onMouseLeave={() => setAt(null)}
+        onTouchStart={(e) => {
+          const touch = e.touches[0]
+          if (touch) setAt(slotAt(e.currentTarget, touch.clientX))
+        }}
+      >
+        {slots.map((slot, i) =>
+          slot === null ? null : (
+            <rect
+              key={slot.day}
+              data-testid="day-bar"
+              className={i === at ? 'at' : undefined}
+              x={i * (BAR_WIDTH + BAR_GAP)}
+              y={barTop(slot.value)}
+              width={BAR_WIDTH}
+              height={BARS_HEIGHT - barTop(slot.value)}
+              aria-label={slot.label}
+            >
+              <title>{slot.label}</title>
             </rect>
-          )
-        })}
-        <line data-testid="even-pace" className="evenPace" x1={0} x2={width} y1={y(even)} y2={y(even)} />
+          ),
+        )}
+        {evenInScale && <line data-testid="even-pace" className="evenPace" x1={0} x2={width} y1={y(even)} y2={y(even)} />}
       </svg>
-      <p className="cap dayCaps">
-        <span>{t.availability.daysAgo(windowDays)}</span>
-        <span>{t.availability.evenPace}</span>
-        <span>{t.availability.today}</span>
+      <p className="cap dayCaps" data-testid="day-caps">
+        {atLabel === null ? (
+          <>
+            <span>{t.availability.daysAgo(windowDays)}</span>
+            <span>{evenInScale ? t.availability.evenPace : t.availability.evenPaceAbove(count(Math.round(even)))}</span>
+            <span>{t.availability.today}</span>
+          </>
+        ) : (
+          <span>{atLabel}</span>
+        )}
       </p>
     </div>
   )
