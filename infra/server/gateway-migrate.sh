@@ -20,6 +20,11 @@ POD=gateway-migrate
 CONFIGMAP=gateway-migrations
 GENERATOR=generator
 GENERATOR_REPLICAS=1
+FLUX_RELEASES=helmreleases.helm.toolkit.fluxcd.io
+NO_RESOURCE_TYPE="the server doesn't have a resource type"
+NOT_FOUND="(NotFound)"
+# Waiting reasons of a pod that will not start by itself.
+STUCK_REASONS="ErrImagePull ImagePullBackOff InvalidImageName CreateContainerConfigError"
 GENERATOR_STOP_SECONDS="${GENERATOR_STOP_SECONDS:-180}"
 MIGRATE_TIMEOUT_SECONDS="${MIGRATE_TIMEOUT_SECONDS:-1800}"
 POLL_SECONDS="${POLL_SECONDS:-2}"
@@ -60,9 +65,19 @@ if kubectl --namespace "$NAMESPACE" get pod "$POD" >/dev/null 2>&1; then
   echo "a pod $POD is left from another run: kubectl -n $NAMESPACE delete pod $POD configmap $CONFIGMAP; nothing was changed" >&2
   exit 1
 fi
+# Flux's drift detection would start the generator again in the middle of the migration.
+if suspended=$(kubectl --namespace "$NAMESPACE" get "$FLUX_RELEASES" "$GENERATOR" -o jsonpath='{.spec.suspend}' 2>"$work/flux-error"); then
+  [ "$suspended" = true ] && flux_release=already-suspended || flux_release=active
+elif grep -qF -e "$NO_RESOURCE_TYPE" -e "$NOT_FOUND" "$work/flux-error"; then
+  flux_release=none
+else
+  echo "cannot tell whether Flux deploys the generator: $(cat "$work/flux-error"); nothing was changed" >&2
+  exit 1
+fi
 echo "maintenance window until $window; migrating the gateway to version $target of $(git -C "$ROOT" rev-parse --short "$commit")"
 
 generator_stopped=false
+release_suspended=false
 finish() {
   status=$?
   trap - EXIT INT TERM HUP
@@ -78,6 +93,15 @@ finish() {
       status=1
     fi
   fi
+  if [ "$release_suspended" = true ]; then
+    if kubectl --namespace "$NAMESPACE" patch "$FLUX_RELEASES" "$GENERATOR" --type merge \
+      -p '{"spec":{"suspend":false}}' >/dev/null; then
+      echo "Flux manages the generator again"
+    else
+      echo "Flux does NOT manage the generator: kubectl -n $NAMESPACE patch $FLUX_RELEASES $GENERATOR --type merge -p '{\"spec\":{\"suspend\":false}}'" >&2
+      status=1
+    fi
+  fi
   rm -rf "$work"
   exit "$status"
 }
@@ -89,11 +113,19 @@ trap 'exit 143' TERM
 kubectl --namespace "$NAMESPACE" delete configmap "$CONFIGMAP" --ignore-not-found >/dev/null
 kubectl --namespace "$NAMESPACE" create configmap "$CONFIGMAP" --from-file="$work/migrations" >/dev/null
 
+if [ "$flux_release" = active ]; then
+  release_suspended=true
+  kubectl --namespace "$NAMESPACE" patch "$FLUX_RELEASES" "$GENERATOR" --type merge -p '{"spec":{"suspend":true}}' >/dev/null
+fi
 generator_stopped=true
 kubectl --namespace "$NAMESPACE" scale deployment "$GENERATOR" --replicas=0 >/dev/null
 if ! kubectl --namespace "$NAMESPACE" wait --for=delete pod --selector "app.kubernetes.io/name=$GENERATOR" \
   --timeout="${GENERATOR_STOP_SECONDS}s" >/dev/null; then
   echo "the generator's pod did not stop in $GENERATOR_STOP_SECONDS s: no migration" >&2
+  exit 1
+fi
+if [ -n "$(kubectl --namespace "$NAMESPACE" get pod --selector "app.kubernetes.io/name=$GENERATOR" -o name)" ]; then
+  echo "a generator pod runs again: no migration" >&2
   exit 1
 fi
 echo "the generator is stopped"
@@ -139,8 +171,17 @@ started=$(date +%s)
 waited=0
 phase=""
 while [ "$waited" -lt "$MIGRATE_TIMEOUT_SECONDS" ]; do
-  phase=$(kubectl --namespace "$NAMESPACE" get pod "$POD" -o jsonpath='{.status.phase}')
+  state=$(kubectl --namespace "$NAMESPACE" get pod "$POD" \
+    -o jsonpath='{.status.phase} {.status.containerStatuses[0].state.waiting.reason}')
+  phase=${state%% *}
+  reason=${state#"$phase"}
+  reason=${reason# }
   case "$phase" in Succeeded | Failed) break ;; esac
+  if [ -n "$reason" ] && echo " $STUCK_REASONS " | grep -qF " $reason "; then
+    echo "the migration pod cannot start ($reason): $(kubectl --namespace "$NAMESPACE" get pod "$POD" \
+      -o jsonpath='{.status.containerStatuses[0].state.waiting.message}')" >&2
+    exit 1
+  fi
   sleep "$POLL_SECONDS"
   waited=$((waited + POLL_SECONDS))
 done
