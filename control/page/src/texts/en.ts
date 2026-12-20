@@ -250,6 +250,7 @@ export const en = {
     daysAgo: (days: number) => `${days} days ago`,
     today: 'Today',
     evenPace: 'Even pace ┄',
+    evenPaceAbove: (count: string) => `Even pace: ${count} a day`,
     postingSplit: (planned: string, outside: string) => `Left out: planned ${planned} · outside the bounds ${outside} transfers`,
     availabilitySplit: (planned: string, outside: string) => `Left out: planned ${planned} · outside ${outside} requests`,
     busy: (percent: string) => `Refused as busy: ${percent} of requests`,
