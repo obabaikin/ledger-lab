@@ -19,6 +19,7 @@ import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializat
 import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Runs before the consumers start, so the first transfer finds its partition. */
@@ -163,7 +164,7 @@ public class Partitions implements InitializingBean {
             do {
                 deleted = partitions.deleteUnpartitionedBefore(table, oldestHeld, props.unpartitionedDeleteBatch());
             } while (deleted == props.unpartitionedDeleteBatch());
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
             failures.increment();
             log.warn("Could not delete the rows of {} outside partitions from before {}", table.tableName(), oldestHeld, e);
         }
@@ -175,7 +176,7 @@ public class Partitions implements InitializingBean {
                 partitions.lockMaintenance();
                 change.run();
             });
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
             failures.increment();
             log.warn("Could not {} the partition of {} for the period from {}", action, table.tableName(), periodStart, e);
         }

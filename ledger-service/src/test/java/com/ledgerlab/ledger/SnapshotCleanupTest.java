@@ -107,6 +107,22 @@ class SnapshotCleanupTest extends IntegrationTest {
     }
 
     @Test
+    void a_run_that_deletes_logs_one_line_and_a_run_with_nothing_to_delete_logs_none(CapturedOutput output) {
+        cleanup.cleanUp(now);
+        assertThat(deletedLines(output)).isOne();
+
+        cleanup.cleanUp(now);
+        var afterEverythingExpiredIsDeleted = deletedLines(output);
+
+        assertThat(cleanup.cleanUp(now)).isOne();
+        assertThat(deletedLines(output)).isEqualTo(afterEverythingExpiredIsDeleted);
+    }
+
+    private static long deletedLines(CapturedOutput output) {
+        return output.getAll().lines().filter(line -> line.contains("Deleted the balances and checks")).count();
+    }
+
+    @Test
     void of_two_instances_running_at_once_one_deletes_and_the_other_skips_its_run() throws Exception {
         var slow = new SnapshotCleanup(periodRepository, periodsProperties,
             new SnapshotCleanupProperties(props.chunk(), props.chunksPerRun(), HOLDS_THE_RUN_WHILE_THE_OTHER_TRIES), clock, transactions, new SimpleMeterRegistry());
