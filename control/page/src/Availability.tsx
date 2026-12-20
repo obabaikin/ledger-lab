@@ -101,7 +101,7 @@ function DayBars(props: { days: Day[]; windowDays: number; budget: number; label
         {atLabel === null ? (
           <>
             <span>{t.availability.daysAgo(windowDays)}</span>
-            <span>{evenInScale ? t.availability.evenPace : t.availability.evenPaceAbove(count(Math.round(even)))}</span>
+            <span>{(evenInScale ? t.availability.evenPace : t.availability.evenPaceAbove)(count(Math.round(even)))}</span>
             <span>{t.availability.today}</span>
           </>
         ) : (

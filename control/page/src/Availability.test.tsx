@@ -101,13 +101,13 @@ describe('service levels', () => {
     expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPaceAbove('98,409') + en.availability.today)
   })
 
-  it('draw the even pace as a line with its caption when it is within the scale', () => {
+  it('draw the even pace as a line with its number a day and the line sign when it is within the scale', () => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW)
     const view = bank()
     render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 30, days: [{ day: day(0), count: 4 }] } }} />)
 
     expect(within(screen.getByTestId('slo-availability')).getByTestId('even-pace').getAttribute('y1')).toBe('30')
-    expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPace + en.availability.today)
+    expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1') + en.availability.today)
   })
 
   it('give the even pace as a number without a line when every day is zero', () => {
@@ -140,7 +140,7 @@ describe('service levels', () => {
     fireEvent.mouseMove(chart, { clientX: slotX(29) })
     fireEvent.mouseLeave(chart)
 
-    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace + en.availability.today)
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1,667') + en.availability.today)
     expect(within(screen.getByTestId('slo-posting-0')).getByTestId('day-bar').classList.contains('at')).toBe(false)
   })
 
@@ -150,7 +150,7 @@ describe('service levels', () => {
 
     fireEvent.mouseMove(chartOf('slo-posting-0'), { clientX: slotX(10) })
 
-    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace + en.availability.today)
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1,667') + en.availability.today)
   })
 
   it('show the touched day in place of the captions', () => {
