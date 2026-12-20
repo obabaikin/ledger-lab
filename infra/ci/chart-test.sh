@@ -238,7 +238,7 @@ check "postgres starts with the settings of the values: plans and temporary file
   "auto_explain.log_analyze=on auto_explain.log_buffers=on auto_explain.log_min_duration=1s \
 auto_explain.log_parameter_max_length=0 auto_explain.log_timing=off checkpoint_timeout=15min commit_delay=500 \
 log_autovacuum_min_duration=1s log_lock_waits=on log_min_duration_statement=1s log_parameter_max_length=0 log_temp_files=0 \
-max_connections=150 max_wal_size=4GB shared_buffers=512MB shared_preload_libraries=pg_stat_statements,auto_explain \
+max_connections=150 max_wal_size=4GB shared_buffers=1024MB shared_preload_libraries=pg_stat_statements,auto_explain \
 wal_compression=lz4 "
 check "every setting is passed as -c" \
   "$(postgres | sed -n '/^          args:$/,/^          env:$/p' | grep -c '^ *- -c$')" "$(postgres_settings | wc -l)"
@@ -271,8 +271,8 @@ check "a new volume with no data yet passes the init container and is left as it
 check "the postgres exporter leaves out pg_stat_statements, whose query wrote a temporary file at every scrape" \
   "$(render --show-only templates/exporters.yaml | grep -c '^            - --no-collector.stat_statements$')" 1
 memory_of() { render --show-only "templates/$1.yaml" | sed -n "/^        - name: $1\$/,/^        - name: /s/^ *limits: {memory: \(.*\)}\$/\1/p"; }
-check "postgres has 1346 MiB for its file cache and Prometheus 462 MiB, the 1808 MiB they had together before" \
-  "$(memory_of postgres) $(memory_of prometheus)" "1346Mi 462Mi"
+check "postgres has 1858 MiB, shared_buffers and its file cache, and Prometheus 462 MiB" \
+  "$(memory_of postgres) $(memory_of prometheus)" "1858Mi 462Mi"
 
 MEBIBYTE=1048576
 # tool_run <tool> <values key of its image> <directory> <arguments>
