@@ -91,13 +91,13 @@ postgres:
   image: postgres:17-alpine
   storage: 50Gi
   # The rest above shared_buffers is file cache; at 912Mi the hourly reads hit the slow disk.
-  memory: 1346Mi
+  memory: 1858Mi
   # Past this a stop is a kill and the next start replays up to max_wal_size of WAL.
   terminationGraceSeconds: 120
   # Passed as -c, over postgresql.conf; the init container empties postgresql.auto.conf before each start.
   settings:
     # Transfer indexes are written in random order, so they must stay cached.
-    shared_buffers: 512MB
+    shared_buffers: 1024MB
     # The pools take 80, and the gateway's old and new pod hold theirs at once during a rollout.
     max_connections: "150"
     shared_preload_libraries: pg_stat_statements,auto_explain
