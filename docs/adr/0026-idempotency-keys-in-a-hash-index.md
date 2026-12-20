@@ -12,8 +12,11 @@ for the same 10 million keys; at 1.08 million keys on a local cluster, 44 MB wit
 53 MB and 52 MiB. Postgres allows no `ON CONFLICT … DO UPDATE` on an exclusion constraint, so accepting a batch first
 deletes its keys older than the window, then inserts with `ON CONFLICT DO NOTHING`, in one transaction and in key order
 as before. The migration swaps the constraints in one statement; on 10 million keys under load on a local
-cluster it held the table's lock for 21.1 s, during which accepting waits, so it is deployed in an announced
-maintenance window with the load generator stopped.
+cluster it held the table's lock for 21.1 s, during which accepting waits. So it is applied before the merge, by
+`infra/server/gateway-migrate.sh`, in an announced maintenance window with the load generator stopped: a release
+check judges a deploy by the load, and without load it judges nothing. The running gateway's code works on the new
+schema unchanged; the generator is started again, and Flux deploys the new gateway under load as usual, its Flyway
+finding the schema up to date.
 
 **Consequences.** A third less memory for the keys. A second row for a key fails with `23P01` instead of `23505`; both
 are integrity violations, which the batcher already writes again one by one (ADR 0019). Two batches at the edge of the
