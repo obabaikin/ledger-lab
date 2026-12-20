@@ -28,6 +28,7 @@ class TransferKeyConstraintTest extends IntegrationTest {
     private static final List<String> MIGRATIONS_BEFORE_THE_HASH_INDEX = List.of("V1__gateway_schema.sql", "V2__transfer_id_distinct.sql");
 
     @Autowired DataSource dataSource;
+    @Autowired Flyway gatewayFlyway;
 
     @AfterEach
     void dropSchema() {
@@ -43,7 +44,7 @@ class TransferKeyConstraintTest extends IntegrationTest {
             .load();
     }
 
-    /** The image before the hash index: its migrations end at V2, its Flyway settings are the defaults, as now. */
+    /** The image before the hash index: its migrations end at V2, its Flyway settings are the gateway's, as now. */
     private Flyway previousImage(Path migrations) throws IOException {
         for (var name : MIGRATIONS_BEFORE_THE_HASH_INDEX) {
             try (var in = getClass().getClassLoader().getResourceAsStream(MIGRATIONS + name)) {
@@ -51,7 +52,8 @@ class TransferKeyConstraintTest extends IntegrationTest {
             }
         }
         return Flyway.configure()
-            .dataSource(dataSource)
+            .configuration(gatewayFlyway.getConfiguration())
+            .defaultSchema(SCHEMA)
             .schemas(SCHEMA)
             .locations("filesystem:" + migrations)
             .load();
@@ -89,10 +91,12 @@ class TransferKeyConstraintTest extends IntegrationTest {
 
     @Test
     void a_second_row_for_a_key_is_refused_as_an_integrity_violation_which_the_batcher_writes_again_one_by_one() {
+        flyway("latest").migrate();
+        var insertKey = "INSERT INTO %s.transfer_keys (transfer_id, accepted_at) VALUES (?, now())".formatted(SCHEMA);
         var transferId = UUID.randomUUID();
-        jdbcTemplate.update("INSERT INTO transfer_keys (transfer_id, accepted_at) VALUES (?, now())", transferId);
+        jdbcTemplate.update(insertKey, transferId);
 
-        assertThatThrownBy(() -> jdbcTemplate.update("INSERT INTO transfer_keys (transfer_id, accepted_at) VALUES (?, now())", transferId))
+        assertThatThrownBy(() -> jdbcTemplate.update(insertKey, transferId))
             .isInstanceOf(DataIntegrityViolationException.class)
             .satisfies(e -> assertThat(((SQLException) ((DataIntegrityViolationException) e).getMostSpecificCause()).getSQLState())
                 .isEqualTo(EXCLUSION_VIOLATION));

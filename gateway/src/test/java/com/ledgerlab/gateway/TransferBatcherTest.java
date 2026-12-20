@@ -41,6 +41,7 @@ class TransferBatcherTest {
     private static final long GATHER_MILLIS = 200L;
     private static final String DEADLOCK_DETECTED = "40P01";
     private static final String LOCK_NOT_AVAILABLE = "55P03";
+    private static final Duration STOP_REACHES_THE_WRITER = Duration.ofSeconds(5);
 
     private final TransferService service = mock(TransferService.class);
     private final List<Integer> calls = new CopyOnWriteArrayList<>();
@@ -181,6 +182,30 @@ class TransferBatcherTest {
             assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(PessimisticLockingFailureException.class);
         }
         assertThat(calls).containsExactly(1, 3, 3);
+    }
+
+    @Test
+    void a_batch_that_lost_a_deadlock_after_the_batcher_began_to_stop_is_not_written_again() throws Exception {
+        var stops = new CopyOnWriteArrayList<Future<?>>();
+        doAnswer(call -> {
+            List<TransferRequest> requests = call.getArgument(0);
+            calls.add(requests.size());
+            stops.add(pool.submit(() -> {
+                batcher.stop();
+                return null;
+            }));
+            try {
+                Thread.sleep(STOP_REACHES_THE_WRITER.toMillis());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            throw deadlock();
+        }).when(service).acceptAll(anyList());
+        batcher();
+
+        assertThatThrownBy(() -> batcher.accept(request())).isInstanceOf(PessimisticLockingFailureException.class);
+        stops.getFirst().get(5, TimeUnit.SECONDS);
+        assertThat(calls).containsExactly(1);
     }
 
     @Test
