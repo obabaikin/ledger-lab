@@ -131,7 +131,9 @@ jobs:
           helm lint infra/helm/ledger-lab
           infra/ci/chart-test.sh
       - name: Server deploy script tests
-        run: infra/server/server-test.sh
+        run: |
+          infra/server/server-test.sh
+          infra/server/gateway-migrate-test.sh
 
   # Beside the tests, not after them: e2e.yml's ReadyToDeploy waits for both. This repository's pull requests push their
   # images too, so their e2e run tests the images main deploys; a fork's token cannot push.
