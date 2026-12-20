@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
@@ -39,6 +41,7 @@ public class TransferBatcher {
     private static final double[] BATCH_PERCENTILES = {0.5, 0.99};
     private static final Duration SHORTEST_COMMIT = Duration.ofMillis(1);
     private static final Duration LONGEST_COMMIT = Duration.ofSeconds(60);
+    private static final String DEADLOCK_DETECTED = "40P01";
 
     private static final Logger log = LoggerFactory.getLogger(TransferBatcher.class);
 
@@ -74,7 +77,7 @@ public class TransferBatcher {
             .publishPercentiles(BATCH_PERCENTILES)
             .register(registry);
         this.commits = Timer.builder(COMMIT_METRIC)
-            .description("time of one write to the database, from its start to the commit or the failure; a batch whose data was refused adds one per row written again")
+            .description("time of one write to the database, from its start to the commit or the failure; a batch whose data was refused adds one per row written again, one that lost a deadlock one more")
             .publishPercentileHistogram()
             .minimumExpectedValue(SHORTEST_COMMIT)
             .maximumExpectedValue(LONGEST_COMMIT)
@@ -204,7 +207,7 @@ public class TransferBatcher {
     private void write(List<Pending> batch) {
         List<AcceptOutcome> outcomes;
         try {
-            outcomes = timedWrite(batch);
+            outcomes = writeOnceMoreOnDeadlock(batch);
         } catch (DataIntegrityViolationException e) {
             if (batch.size() == 1) {
                 batch.getFirst().result().completeExceptionally(e);
@@ -221,6 +224,29 @@ public class TransferBatcher {
                 case AcceptOutcome.Refused(var cause) -> result.completeExceptionally(cause);
             }
         }
+    }
+
+    // A batch at the edge of the idempotency window can lose a deadlock to another one (ADR 0026); written again, it
+    // finds the winner's keys committed. Only once: a second deadlock in a row fails the batch.
+    private List<AcceptOutcome> writeOnceMoreOnDeadlock(List<Pending> batch) {
+        try {
+            return timedWrite(batch);
+        } catch (DataAccessException e) {
+            if (stopping || !isDeadlock(e)) {
+                throw e;
+            }
+            log.warn("A batch of {} transfers lost a deadlock in the database; writing it once more", batch.size(), e);
+            return timedWrite(batch);
+        }
+    }
+
+    private static boolean isDeadlock(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && DEADLOCK_DETECTED.equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<AcceptOutcome> timedWrite(List<Pending> batch) {
