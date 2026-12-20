@@ -60,7 +60,7 @@ public class SnapshotCleanup {
         try {
             // The lock lives in this transaction for the whole run, while each chunk commits in its own.
             var run = Objects.requireNonNull(runTx.execute(status -> periods.tryLockSnapshotCleanup() ? deleteChunks(oldestHeld) : Run.SKIPPED));
-            if (run.deletedAny()) {
+            if (run.deletedRows() > 0) {
                 log.info("Deleted the balances and checks from before {} in {} chunks", oldestHeld, run.chunks());
             }
             return run.chunks();
@@ -73,34 +73,32 @@ public class SnapshotCleanup {
 
     private Run deleteChunks(Instant oldestHeld) {
         var chunks = 0;
-        var deletedAny = false;
+        var deletedRows = 0;
         var reachedOldestHeld = false;
         while (!reachedOldestHeld && chunks < props.chunksPerRun()) {
             if (chunks > 0 && !pause()) {
                 break;
             }
             var chunk = Objects.requireNonNull(chunkTx.execute(status -> deleteChunk(oldestHeld)));
-            deletedAny |= chunk.hadBalances();
+            deletedRows += chunk.deletedRows();
             reachedOldestHeld = chunk.reachedOldestHeld();
             chunks++;
         }
-        return new Run(chunks, deletedAny);
+        return new Run(chunks, deletedRows);
     }
 
     private Chunk deleteChunk(Instant oldestHeld) {
-        var oldest = periods.oldestSnapshotBefore(oldestHeld);
-        var end = oldest
-            .map(start -> start.plus(props.chunk()))
+        var end = periods.oldestSnapshotBefore(oldestHeld)
+            .map(oldest -> oldest.plus(props.chunk()))
             .filter(chunkEnd -> chunkEnd.isBefore(oldestHeld))
             .orElse(oldestHeld);
-        periods.deleteChecksBefore(end);
-        return new Chunk(oldest.isPresent(), end.equals(oldestHeld));
+        return new Chunk(periods.deleteChecksBefore(end), end.equals(oldestHeld));
     }
 
-    private record Chunk(boolean hadBalances, boolean reachedOldestHeld) {}
+    private record Chunk(int deletedRows, boolean reachedOldestHeld) {}
 
-    private record Run(int chunks, boolean deletedAny) {
-        static final Run SKIPPED = new Run(0, false);
+    private record Run(int chunks, int deletedRows) {
+        static final Run SKIPPED = new Run(0, 0);
     }
 
     private boolean pause() {

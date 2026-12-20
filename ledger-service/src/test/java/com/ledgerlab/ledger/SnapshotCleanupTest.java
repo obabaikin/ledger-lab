@@ -118,6 +118,20 @@ class SnapshotCleanupTest extends IntegrationTest {
         assertThat(deletedLines(output)).isEqualTo(afterEverythingExpiredIsDeleted);
     }
 
+    @Test
+    void a_run_that_deletes_only_expired_checks_without_balances_logs_one_line(CapturedOutput output) {
+        cleanup.cleanUp(now);
+        cleanup.cleanUp(now);
+        var beforeTheChecks = deletedLines(output);
+        jdbc.sql("INSERT INTO period_checks (period_start, started_at, made_at, report) VALUES (:start, now(), now(), '{}')")
+            .param("start", Timestamp.from(expired.getFirst())).update();
+
+        cleanup.cleanUp(now);
+
+        assertThat(checkStarts()).containsExactly(oldestHeld, next());
+        assertThat(deletedLines(output)).isEqualTo(beforeTheChecks + 1);
+    }
+
     private static long deletedLines(CapturedOutput output) {
         return output.getAll().lines().filter(line -> line.contains("Deleted the balances and checks")).count();
     }
