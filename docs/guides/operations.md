@@ -78,7 +78,9 @@ infra/server/gateway-migrate.sh <commit>      # in the window: stops the generat
 ```
 
 Then merge; Flux deploys under load as usual, and the new gateway's Flyway finds the schema up to date. The script
-refuses outside a window, starts the generator again when Flyway fails, and prints Flyway's log.
+refuses outside a window, starts the generator again when Flyway fails, and prints Flyway's log. It suspends Flux's
+generator release while it runs; if the script was killed, resume it:
+`kubectl -n ledger-lab patch helmreleases.helm.toolkit.fluxcd.io generator --type merge -p '{"spec":{"suspend":false}}'`.
 
 **In k3d:** `infra/k3d/flux.sh [<commit>] [<values file>...]`; end-to-end: `infra/e2e/scenario.py run --base <commit>`;
 the server scripts with `SERVER_KUBECONFIG="$(k3d kubeconfig write ledger-lab)"`.
