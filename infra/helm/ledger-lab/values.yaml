@@ -259,6 +259,8 @@ serviceMetrics:
 exporters:
   scrapeInterval: 5s
   scrapeTimeout: 4s
+  # The kubelet builds about 1.6 MB of cAdvisor text per read; the CPU requests are decided from days of it.
+  cadvisorScrapeInterval: 30s
   node:
     image: quay.io/prometheus/node-exporter:v1.12.1
     port: 9100

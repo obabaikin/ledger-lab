@@ -74,8 +74,29 @@ data:
           - role: node
         metric_relabel_configs:
           - source_labels: [__name__]
-            regex: container_memory_working_set_bytes
+            regex: container_memory_working_set_bytes|container_cpu_usage_seconds_total
             action: keep
+      # The time a container's threads waited for a core is only in the kubelet's cAdvisor metrics.
+      - job_name: cadvisor
+        scrape_interval: {{ .Values.exporters.cadvisorScrapeInterval }}
+        scrape_timeout: {{ .Values.exporters.scrapeTimeout }}
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        kubernetes_sd_configs:
+          - role: node
+        metric_relabel_configs:
+          - source_labels: [__name__, namespace]
+            regex: container_pressure_cpu_waiting_seconds_total;{{ .Release.Namespace }}
+            action: keep
+          - source_labels: [container]
+            regex: ""
+            action: drop
+          - regex: id|image|name
+            action: labeldrop
       # Flux has no metric of a release's state; the right to read its pods comes from infra/flux/install.sh.
       - job_name: flux
         scrape_interval: {{ .Values.exporters.scrapeInterval }}
