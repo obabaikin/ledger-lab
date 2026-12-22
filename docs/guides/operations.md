@@ -91,16 +91,16 @@ Limits in MiB during the gateway's swap:
 
 | | MiB |
 |---|---|
-| The chart's pods: services 5,208, Kafka 1,268, Postgres 1,346, Prometheus 462, Alertmanager 64, three exporters 64 each | 8,540 |
+| The chart's pods: services 5,208, Kafka 1,268, Postgres 1,858, Prometheus 462, Alertmanager 64, three exporters 64 each | 9,052 |
 | The second gateway pod | 1,768 |
 | Flux's four controllers | 284 |
 | Traefik 256, cert-manager 320 | 576 |
 | CoreDNS, k3s's own limit | 170 |
 | The gateway's release check | 64 |
-| k3s and containerd, measured | 976 |
-| Together, against the node's 11,406 | 12,378 |
+| k3s and containerd, measured | 1,340 |
+| Together, against the node's 11,406 | 13,254 |
 
-The limits exceed the node by 972 MiB; `NodeMemoryLow` and `ContainerMemoryNearLimit` watch it.
+The limits exceed the node by 1,848 MiB; `NodeMemoryLow` and `ContainerMemoryNearLimit` watch it.
 
 k3s system pods, measured peak ([results](../results/2026-10-23-server-baseline.md)): CoreDNS 63 MiB, metrics-server
 71 MiB, the three with local-path under 200 MiB.

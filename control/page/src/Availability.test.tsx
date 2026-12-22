@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { Availability, availabilityLevel, health, meetsTarget } from './Availability'
 import { dayAndMonth, utcDayAndMonth } from './format'
@@ -7,6 +7,20 @@ import { en } from './texts/en'
 
 const NOW = Date.parse('2026-11-30T15:00:00Z')
 const day = (daysBack: number) => new Date(Date.parse('2026-11-30T00:00:00Z') - daysBack * 86_400_000).toISOString().slice(0, 10)
+const CHART_WIDTH = 300
+const slotX = (slot: number) => (slot + 0.5) * (CHART_WIDTH / 30)
+
+const chartOf = (testId: string) => {
+  const svg = screen.getByTestId(testId).querySelector('svg')!
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, CHART_WIDTH, 40))
+  return svg
+}
+const dayCaps = (testId: string) => within(screen.getByTestId(testId)).getByTestId('day-caps').textContent
+
+const withPostingDays = (days: { day: string; count: number }[]) => {
+  const view = bank()
+  return { ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, days }, view.posting.targets[1]!] } }
+}
 
 describe('service levels', () => {
   it('color a level green below half of the budget, yellow from half to 90 %, red above it or with the SLO missed', () => {
@@ -61,14 +75,91 @@ describe('service levels', () => {
     expect(bars[0]).toHaveAccessibleName(en.availability.slowTransfersOn(utcDayAndMonth(day(10)), '50'))
   })
 
-  it('keep a day with a few slow transfers visible against a large budget, and a day without any flat', () => {
+  it('keep a day with a few slow transfers visible next to a large day, and a day without any flat', () => {
     vi.spyOn(Date, 'now').mockReturnValue(NOW)
-    const view = bank()
-    const target = view.posting.targets[0]!
-    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...target, days: [{ day: day(1), count: 3 }, { day: day(0), count: 0 }] }, view.posting.targets[1]!] } }} />)
+    render(<Availability bank={withPostingDays([{ day: day(2), count: 1000 }, { day: day(1), count: 3 }, { day: day(0), count: 0 }])} />)
 
     const bars = within(screen.getByTestId('slo-posting-0')).getAllByTestId('day-bar')
-    expect(bars.map((b) => b.getAttribute('height'))).toEqual(['2', '0'])
+    expect(bars.map((b) => b.getAttribute('height'))).toEqual(['40', '2', '0'])
+  })
+
+  it('scale the bars to the largest day, drawing it full height while the even pace is above it', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 2_952_270, days: [{ day: day(1), count: 4_210 }, { day: day(0), count: 1_000 }] } }} />)
+
+    const bars = within(screen.getByTestId('slo-availability')).getAllByTestId('day-bar')
+    expect(bars.map((b) => b.getAttribute('height'))).toEqual(['40', String((1_000 / 4_210) * 40)])
+  })
+
+  it('give the even pace as a number a day instead of a line when it is above the largest day', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 2_952_270, days: [{ day: day(0), count: 4_210 }] } }} />)
+
+    expect(within(screen.getByTestId('slo-availability')).queryByTestId('even-pace')).toBeNull()
+    expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPaceAbove('98,409') + en.availability.today)
+  })
+
+  it('draw the even pace as a line with its number a day and the line sign when it is within the scale', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 30, days: [{ day: day(0), count: 4 }] } }} />)
+
+    expect(within(screen.getByTestId('slo-availability')).getByTestId('even-pace').getAttribute('y1')).toBe('30')
+    expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1') + en.availability.today)
+  })
+
+  it('give the even pace as a number without a line when every day is zero', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const view = bank()
+    render(<Availability bank={{ ...view, slo: { ...view.slo, budget: 2_952_270, days: [{ day: day(1), count: 0 }, { day: day(0), count: 0 }] } }} />)
+
+    const card = within(screen.getByTestId('slo-availability'))
+    expect(card.queryByTestId('even-pace')).toBeNull()
+    expect(card.getAllByTestId('day-bar').map((b) => b.getAttribute('height'))).toEqual(['0', '0'])
+    expect(dayCaps('slo-availability')).toBe(en.availability.daysAgo(30) + en.availability.evenPaceAbove('98,409') + en.availability.today)
+  })
+
+  it('show the day under the mouse in place of the captions and highlight its bar', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    render(<Availability bank={withPostingDays([{ day: day(1), count: 4_210 }, { day: day(0), count: 7 }])} />)
+
+    fireEvent.mouseMove(chartOf('slo-posting-0'), { clientX: slotX(28) })
+
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.slowTransfersOn(utcDayAndMonth(day(1)), '4,210'))
+    const bars = within(screen.getByTestId('slo-posting-0')).getAllByTestId('day-bar')
+    expect(bars.map((b) => b.classList.contains('at'))).toEqual([true, false])
+  })
+
+  it('bring the captions back when the mouse leaves the chart', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    render(<Availability bank={withPostingDays([{ day: day(0), count: 4_210 }])} />)
+    const chart = chartOf('slo-posting-0')
+
+    fireEvent.mouseMove(chart, { clientX: slotX(29) })
+    fireEvent.mouseLeave(chart)
+
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1,667') + en.availability.today)
+    expect(within(screen.getByTestId('slo-posting-0')).getByTestId('day-bar').classList.contains('at')).toBe(false)
+  })
+
+  it('keep the captions while the mouse is over a day without a record', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    render(<Availability bank={withPostingDays([{ day: day(0), count: 4_210 }])} />)
+
+    fireEvent.mouseMove(chartOf('slo-posting-0'), { clientX: slotX(10) })
+
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.daysAgo(30) + en.availability.evenPace('1,667') + en.availability.today)
+  })
+
+  it('show the touched day in place of the captions', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    render(<Availability bank={withPostingDays([{ day: day(1), count: 4_210 }, { day: day(0), count: 7 }])} />)
+
+    fireEvent.touchStart(chartOf('slo-posting-0'), { touches: [{ clientX: slotX(29) }] })
+
+    expect(dayCaps('slo-posting-0')).toBe(en.availability.slowTransfersOn(utcDayAndMonth(day(0)), '7'))
   })
 
   it('say not measured before the first judged transfer, without a budget, and since when transfers are counted while the window is short', () => {
