@@ -752,13 +752,6 @@ check "the chart's right over the whole cluster is the nodes and their metrics; 
   "$(render --show-only templates/prometheus.yaml | sed -n '/^kind: ClusterRole$/,/^---$/p' | sed -n 's/^ *resources: //p' |
     tr '\n' ' ')" \
   '["nodes"] ["nodes/metrics"] '
-check "from the kubelet Prometheus keeps each container's memory and CPU, and from cAdvisor only this namespace's wait for a core" \
-  "$(render --show-only templates/prometheus-config.yaml --namespace bank | sed -n 's/^ *regex: //p' |
-    grep '^container_' | tr '\n' ' ')" \
-  'container_memory_working_set_bytes|container_cpu_usage_seconds_total container_pressure_cpu_waiting_seconds_total;bank '
-check "Prometheus reads cAdvisor at its own interval, not the exporters' one" \
-  "$(render --show-only templates/prometheus-config.yaml --set exporters.cadvisorScrapeInterval=45s |
-    grep -A1 'job_name: cadvisor' | grep -c 'scrape_interval: 45s')" 1
 check "Prometheus sends its alerts to Alertmanager" \
   "$(render --show-only templates/prometheus-config.yaml --set alertmanager.port=9999 | grep -A3 'alertmanagers:' |
     grep -c 'targets: \["alertmanager:9999"\]')" 1

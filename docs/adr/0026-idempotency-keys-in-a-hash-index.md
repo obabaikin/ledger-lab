@@ -1,6 +1,6 @@
 # ADR 0026: Idempotency keys in a hash index
 
-Status: accepted · Date: 2026-12-20 · Amends [ADR 0006](0006-gateway-idempotency-outbox-and-waiting.md): how a key is kept unique
+Status: withdrawn 2026-12-22, the primary key is back · Date: 2026-12-20 · Amends [ADR 0006](0006-gateway-idempotency-outbox-and-waiting.md): how a key is kept unique
 
 **Context.** Every accepted transfer takes its key in `transfer_keys` (ADR 0006), kept for the idempotency window
 ([ADR 0022](0022-partitions-and-retention.md)): about 10 million random UUIDs at production load. Their primary-key
@@ -31,3 +31,8 @@ and the cleanup goes by `accepted_at`, which keeps its B-tree.
 **Alternatives.** Keep the B-tree and give Postgres more memory: done as well (`shared_buffers` 1,024 MB, 2026-12-20);
 it keeps the B-tree cached but writes it as much. Partition the keys by time: a lookup by id alone would read every
 partition. Revisit: return to the primary key once writing the WAL no longer holds commits up (a faster disk).
+
+**Withdrawn, 2026-12-22.** After 17 hours in production the hash index took 388 MB for 8.6 million keys, no less than
+the B-tree's 383 MB: the memory it was chosen for was not saved. The new primary key's index is built with
+`CREATE UNIQUE INDEX CONCURRENTLY` while the bank works, and the migration only swaps the constraints, so it needs no
+maintenance window. A database without that index builds it inside the migration, under the lock.
