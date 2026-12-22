@@ -69,7 +69,21 @@ Other mails: `ROLLBACK FAILED` (act as for `NEEDS A HAND NOW`), `DeployMetricMis
 metrics or kube-state-metrics are gone: deploys are not watched). The Secret `ledger-lab-values` holds the server's
 values with passwords; `flux-values.sh` refuses `change-me` or a missing `db-passwords`.
 
-**In k3d:** `infra/k3d/flux.sh [<commit>] [<values file>...]`; end-to-end: `infra/e2e/scenario.py run --base <commit>`.
+**A migration that locks a table** ([ADR 0026](../adr/0026-idempotency-keys-in-a-hash-index.md)) is applied before
+the merge, in a declared maintenance window; the running gateway serves on the new schema:
+
+```bash
+infra/server/maintenance.sh add <from> <to>   # 3 h ahead
+infra/server/gateway-migrate.sh <commit>      # in the window: stops the generator, migrates, starts the generator
+```
+
+Then merge; Flux deploys under load as usual, and the new gateway's Flyway finds the schema up to date. The script
+refuses outside a window, starts the generator again when Flyway fails, and prints Flyway's log. It suspends Flux's
+generator release while it runs; if the script was killed, resume it:
+`kubectl -n ledger-lab patch helmreleases.helm.toolkit.fluxcd.io generator --type merge -p '{"spec":{"suspend":false}}'`.
+
+**In k3d:** `infra/k3d/flux.sh [<commit>] [<values file>...]`; end-to-end: `infra/e2e/scenario.py run --base <commit>`;
+the server scripts with `SERVER_KUBECONFIG="$(k3d kubeconfig write ledger-lab)"`.
 
 ### Memory
 

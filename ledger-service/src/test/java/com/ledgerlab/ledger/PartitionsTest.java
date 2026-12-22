@@ -2,6 +2,12 @@ package com.ledgerlab.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.ledgerlab.ledger.domain.Period;
 import com.ledgerlab.ledger.persistence.PartitionRepository;
@@ -16,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +31,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // The schedule would create and drop partitions between the steps of a test.
@@ -230,6 +239,28 @@ class PartitionsTest extends IntegrationTest {
 
         assertThat(analyzeScale(table, ahead.start())).isEqualTo(ANALYZE_AFTER_DOUBLING);
         assertThat(analyzeScale(table, next.start())).isEqualTo(ANALYZE_AFTER_DOUBLING);
+    }
+
+    @Test
+    void without_a_database_connection_a_partition_and_the_rows_outside_partitions_of_every_table_are_counted_as_failures_and_the_rest_of_the_maintenance_runs() {
+        var withoutCurrent = mock(PartitionRepository.class);
+        for (var table : PartitionedTable.values()) {
+            var starts = new ArrayList<>(partitionRepository.periodStarts(table));
+            starts.remove(periodOf(now).start());
+            when(withoutCurrent.periodStarts(table)).thenReturn(starts);
+            when(withoutCurrent.deleteUnpartitionedBefore(eq(table), any(), anyInt())).thenThrow(new CannotCreateTransactionException("database down"));
+        }
+        var down = mock(PlatformTransactionManager.class);
+        when(down.getTransaction(any())).thenThrow(new CannotCreateTransactionException("database down"));
+        var registry = new SimpleMeterRegistry();
+        var withoutDatabase = new Partitions(withoutCurrent, periodsProperties, Clock.fixed(now, ZoneOffset.UTC), new TransactionTemplate(down), registry);
+
+        withoutDatabase.maintain(now);
+
+        assertThat(registry.get(Partitions.FAILURES_METRIC).counter().count()).isEqualTo(2 * PartitionedTable.values().length);
+        for (var table : PartitionedTable.values()) {
+            verify(withoutCurrent).rowsOutsidePartitions(table);
+        }
     }
 
     private static String partitionName(PartitionedTable table, Instant periodStart) {

@@ -298,7 +298,7 @@ class IdempotencyWindowTest extends IntegrationTest {
                 .query(String.class)
                 .list());
 
-            assertThat(plan).contains("transfer_keys_pkey").doesNotContain("Seq Scan");
+            assertThat(plan).contains("transfer_keys_transfer_id_excl").doesNotContain("Seq Scan");
         } finally {
             jdbcTemplate.execute("ALTER TABLE transfer_keys RESET (autovacuum_enabled)");
             jdbcTemplate.update("DELETE FROM transfer_keys");

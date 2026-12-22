@@ -16,6 +16,7 @@ import com.ledgerlab.gateway.service.TransferBatcher;
 import com.ledgerlab.gateway.service.TransferRequest;
 import com.ledgerlab.gateway.service.TransferService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,11 +33,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 class TransferBatcherTest {
 
     private static final long GATHER_MILLIS = 200L;
+    private static final String DEADLOCK_DETECTED = "40P01";
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
+    private static final Duration STOP_REACHES_THE_WRITER = Duration.ofSeconds(5);
 
     private final TransferService service = mock(TransferService.class);
     private final List<Integer> calls = new CopyOnWriteArrayList<>();
@@ -135,6 +140,88 @@ class TransferBatcherTest {
 
         for (var future : gathered) {
             assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(CannotCreateTransactionException.class);
+        }
+        assertThat(calls).containsExactly(1, 3);
+    }
+
+    private static PessimisticLockingFailureException deadlock() {
+        return new PessimisticLockingFailureException("lost a deadlock", new SQLException("deadlock detected", DEADLOCK_DETECTED));
+    }
+
+    @Test
+    void a_batch_whose_first_write_lost_a_deadlock_is_written_once_more_and_all_its_requests_get_their_transfer() throws Exception {
+        answering(requests -> {
+            if (calls.size() == 2) {
+                throw deadlock();
+            }
+            return allAccepted(requests);
+        });
+        batcher();
+
+        var gathered = submitBehindFirst(3);
+
+        for (var future : gathered) {
+            assertThat(future.get(5, TimeUnit.SECONDS)).isNotNull();
+        }
+        assertThat(calls).containsExactly(1, 3, 3);
+    }
+
+    @Test
+    void a_batch_that_loses_a_deadlock_twice_in_a_row_fails_for_all_its_requests_without_a_third_write() throws Exception {
+        answering(requests -> {
+            if (requests.size() > 1) {
+                throw deadlock();
+            }
+            return allAccepted(requests);
+        });
+        batcher();
+
+        var gathered = submitBehindFirst(3);
+
+        for (var future : gathered) {
+            assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(PessimisticLockingFailureException.class);
+        }
+        assertThat(calls).containsExactly(1, 3, 3);
+    }
+
+    @Test
+    void a_batch_that_lost_a_deadlock_after_the_batcher_began_to_stop_is_not_written_again() throws Exception {
+        var stops = new CopyOnWriteArrayList<Future<?>>();
+        doAnswer(call -> {
+            List<TransferRequest> requests = call.getArgument(0);
+            calls.add(requests.size());
+            stops.add(pool.submit(() -> {
+                batcher.stop();
+                return null;
+            }));
+            try {
+                Thread.sleep(STOP_REACHES_THE_WRITER.toMillis());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            throw deadlock();
+        }).when(service).acceptAll(anyList());
+        batcher();
+
+        assertThatThrownBy(() -> batcher.accept(request())).isInstanceOf(PessimisticLockingFailureException.class);
+        stops.getFirst().get(5, TimeUnit.SECONDS);
+        assertThat(calls).containsExactly(1);
+    }
+
+    @Test
+    void a_batch_that_fails_on_a_lock_other_than_a_deadlock_is_not_written_again() throws Exception {
+        answering(requests -> {
+            if (requests.size() > 1) {
+                throw new PessimisticLockingFailureException("lock timeout", new SQLException("lock not available", LOCK_NOT_AVAILABLE));
+            }
+            return allAccepted(requests);
+        });
+        batcher();
+
+        var gathered = submitBehindFirst(3);
+
+        for (var future : gathered) {
+            assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(PessimisticLockingFailureException.class);
         }
         assertThat(calls).containsExactly(1, 3);
     }

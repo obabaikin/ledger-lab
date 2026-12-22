@@ -59,11 +59,11 @@ public class SnapshotCleanup {
         var oldestHeld = Period.containing(now.minus(periodsProps.snapshotRetention()), periodsProps.length()).start();
         try {
             // The lock lives in this transaction for the whole run, while each chunk commits in its own.
-            var chunks = Objects.requireNonNull(runTx.execute(status -> periods.tryLockSnapshotCleanup() ? deleteChunks(oldestHeld) : 0));
-            if (chunks > 0) {
-                log.info("Deleted the balances and checks from before {} in {} chunks", oldestHeld, chunks);
+            var run = Objects.requireNonNull(runTx.execute(status -> periods.tryLockSnapshotCleanup() ? deleteChunks(oldestHeld) : Run.SKIPPED));
+            if (run.deletedRows() > 0) {
+                log.info("Deleted the balances and checks from before {} in {} chunks", oldestHeld, run.chunks());
             }
-            return chunks;
+            return run.chunks();
         } catch (DataAccessException | TransactionException e) {
             failures.increment();
             log.warn("Could not delete the balances and checks of the periods from before {}; the next run goes on", oldestHeld, e);
@@ -71,26 +71,34 @@ public class SnapshotCleanup {
         }
     }
 
-    private int deleteChunks(Instant oldestHeld) {
+    private Run deleteChunks(Instant oldestHeld) {
         var chunks = 0;
+        var deletedRows = 0;
         var reachedOldestHeld = false;
         while (!reachedOldestHeld && chunks < props.chunksPerRun()) {
             if (chunks > 0 && !pause()) {
                 break;
             }
-            reachedOldestHeld = Objects.requireNonNull(chunkTx.execute(status -> deleteChunk(oldestHeld)));
+            var chunk = Objects.requireNonNull(chunkTx.execute(status -> deleteChunk(oldestHeld)));
+            deletedRows += chunk.deletedRows();
+            reachedOldestHeld = chunk.reachedOldestHeld();
             chunks++;
         }
-        return chunks;
+        return new Run(chunks, deletedRows);
     }
 
-    private boolean deleteChunk(Instant oldestHeld) {
+    private Chunk deleteChunk(Instant oldestHeld) {
         var end = periods.oldestSnapshotBefore(oldestHeld)
             .map(oldest -> oldest.plus(props.chunk()))
             .filter(chunkEnd -> chunkEnd.isBefore(oldestHeld))
             .orElse(oldestHeld);
-        periods.deleteChecksBefore(end);
-        return end.equals(oldestHeld);
+        return new Chunk(periods.deleteChecksBefore(end), end.equals(oldestHeld));
+    }
+
+    private record Chunk(int deletedRows, boolean reachedOldestHeld) {}
+
+    private record Run(int chunks, int deletedRows) {
+        static final Run SKIPPED = new Run(0, 0);
     }
 
     private boolean pause() {

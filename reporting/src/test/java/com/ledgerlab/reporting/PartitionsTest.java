@@ -3,6 +3,10 @@ package com.ledgerlab.reporting;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.ledgerlab.common.RejectReason;
 import com.ledgerlab.reporting.domain.Period;
@@ -15,6 +19,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +27,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // The schedule would create and drop partitions between the steps of a test.
 @TestPropertySource(properties = "reporting.periods.maintenance-interval=1h")
@@ -243,6 +251,23 @@ class PartitionsTest extends IntegrationTest {
         partitions.maintain(now);
 
         assertThat(reloptions(current.start())).doesNotContain(PartitionRepository.ANALYZE_SCALE_FACTOR_OPTION);
+    }
+
+    @Test
+    void without_a_database_connection_a_partition_and_the_expired_numbers_are_counted_as_failures_and_the_rest_of_the_maintenance_runs() {
+        var starts = new ArrayList<>(partitionRepository.periodStarts());
+        starts.remove(periodOf(now).start());
+        var withoutCurrent = mock(PartitionRepository.class);
+        when(withoutCurrent.periodStarts()).thenReturn(starts);
+        var down = mock(PlatformTransactionManager.class);
+        when(down.getTransaction(any())).thenThrow(new CannotCreateTransactionException("database down"));
+        var registry = new SimpleMeterRegistry();
+        var withoutDatabase = new Partitions(withoutCurrent, secondStats, props, Clock.fixed(now, ZoneOffset.UTC), new TransactionTemplate(down), registry);
+
+        withoutDatabase.maintain(now);
+
+        assertThat(registry.get(Partitions.FAILURES_METRIC).counter().count()).isEqualTo(2);
+        verify(withoutCurrent).rowsOutsidePartitions();
     }
 
     private List<String> reloptions(Instant periodStart) {

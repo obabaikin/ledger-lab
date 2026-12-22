@@ -271,8 +271,8 @@ public class PeriodRepository {
             .optional();
     }
 
-    public void deleteChecksBefore(Instant periodStart) {
-        jdbc.sql("DELETE FROM account_snapshots WHERE period_start < :start").param("start", Sql.timestamptz(periodStart)).update();
-        jdbc.sql("DELETE FROM period_checks WHERE period_start < :start").param("start", Sql.timestamptz(periodStart)).update();
+    public int deleteChecksBefore(Instant periodStart) {
+        return jdbc.sql("DELETE FROM account_snapshots WHERE period_start < :start").param("start", Sql.timestamptz(periodStart)).update()
+            + jdbc.sql("DELETE FROM period_checks WHERE period_start < :start").param("start", Sql.timestamptz(periodStart)).update();
     }
 }
