@@ -21,11 +21,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 class TransferKeyConstraintTest extends IntegrationTest {
 
     private static final String SCHEMA = "gateway_key_constraint_test";
-    private static final String BEFORE_THE_HASH_INDEX = "2";
+    private static final String WITH_THE_HASH_INDEX = "3";
     private static final int KEYS = 1000;
-    private static final String EXCLUSION_VIOLATION = "23P01";
+    private static final String UNIQUE_VIOLATION = "23505";
     private static final String MIGRATIONS = "db/migration/";
-    private static final List<String> MIGRATIONS_BEFORE_THE_HASH_INDEX = List.of("V1__gateway_schema.sql", "V2__transfer_id_distinct.sql");
+    private static final List<String> MIGRATIONS_WITH_THE_HASH_INDEX =
+        List.of("V1__gateway_schema.sql", "V2__transfer_id_distinct.sql", "V3__transfer_keys_hash_exclusion.sql");
 
     @Autowired DataSource dataSource;
     @Autowired Flyway gatewayFlyway;
@@ -44,9 +45,9 @@ class TransferKeyConstraintTest extends IntegrationTest {
             .load();
     }
 
-    /** The image before the hash index: its migrations end at V2, its Flyway settings are the gateway's, as now. */
+    /** The image with the hash index: its migrations end at V3, its Flyway settings are the gateway's, as now. */
     private Flyway previousImage(Path migrations) throws IOException {
-        for (var name : MIGRATIONS_BEFORE_THE_HASH_INDEX) {
+        for (var name : MIGRATIONS_WITH_THE_HASH_INDEX) {
             try (var in = getClass().getClassLoader().getResourceAsStream(MIGRATIONS + name)) {
                 Files.copy(in, migrations.resolve(name));
             }
@@ -60,7 +61,7 @@ class TransferKeyConstraintTest extends IntegrationTest {
     }
 
     @Test
-    void a_gateway_rolled_back_to_the_image_before_the_hash_index_starts_on_the_migrated_schema(@TempDir Path migrations) throws IOException {
+    void a_gateway_rolled_back_to_the_image_with_the_hash_index_starts_on_the_migrated_schema(@TempDir Path migrations) throws IOException {
         flyway("latest").migrate();
         var previous = previousImage(migrations);
 
@@ -72,20 +73,45 @@ class TransferKeyConstraintTest extends IntegrationTest {
     }
 
     @Test
-    void after_the_migration_keys_are_unique_through_a_hash_index_without_a_primary_key_and_the_existing_keys_stay() {
-        flyway(BEFORE_THE_HASH_INDEX).migrate();
-        jdbcTemplate.update(
-            "INSERT INTO %s.transfer_keys (transfer_id, accepted_at) SELECT gen_random_uuid(), now() FROM generate_series(1, ?)".formatted(SCHEMA),
-            KEYS);
+    void after_the_migration_keys_are_unique_through_the_primary_key_alone_and_the_existing_keys_stay() {
+        migrateToTheHashIndexWithKeys();
 
         flyway("latest").migrate();
 
+        assertOnlyThePrimaryKeyHoldsTheKeys();
+    }
+
+    @Test
+    void the_migration_takes_over_an_index_built_beforehand_instead_of_building_its_own() {
+        migrateToTheHashIndexWithKeys();
+        jdbcTemplate.execute("CREATE UNIQUE INDEX CONCURRENTLY transfer_keys_pkey ON %s.transfer_keys (transfer_id)".formatted(SCHEMA));
+        var builtBeforehand = primaryKeyIndexFile();
+
+        flyway("latest").migrate();
+
+        assertThat(primaryKeyIndexFile()).isEqualTo(builtBeforehand);
+        assertOnlyThePrimaryKeyHoldsTheKeys();
+    }
+
+    private void migrateToTheHashIndexWithKeys() {
+        flyway(WITH_THE_HASH_INDEX).migrate();
+        jdbcTemplate.update(
+            "INSERT INTO %s.transfer_keys (transfer_id, accepted_at) SELECT gen_random_uuid(), now() FROM generate_series(1, ?)".formatted(SCHEMA),
+            KEYS);
+    }
+
+    private Long primaryKeyIndexFile() {
+        return jdbcTemplate.queryForObject(
+            "SELECT pg_relation_filenode(CAST(? AS regclass))", Long.class, SCHEMA + ".transfer_keys_pkey");
+    }
+
+    private void assertOnlyThePrimaryKeyHoldsTheKeys() {
         assertThat(jdbcTemplate.queryForList(
             "SELECT contype FROM pg_constraint WHERE conrelid = CAST(? AS regclass)", String.class, SCHEMA + ".transfer_keys"))
-            .containsExactly("x");
-        assertThat(jdbcTemplate.queryForObject(
-            "SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND indexname = 'transfer_keys_transfer_id_excl'", String.class, SCHEMA))
-            .contains("USING hash (transfer_id)");
+            .containsExactly("p");
+        assertThat(jdbcTemplate.queryForList(
+            "SELECT indexname FROM pg_indexes WHERE schemaname = ? AND tablename = 'transfer_keys'", String.class, SCHEMA))
+            .containsExactlyInAnyOrder("transfer_keys_pkey", "transfer_keys_accepted_idx");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM %s.transfer_keys".formatted(SCHEMA), Long.class)).isEqualTo(KEYS);
     }
 
@@ -99,6 +125,6 @@ class TransferKeyConstraintTest extends IntegrationTest {
         assertThatThrownBy(() -> jdbcTemplate.update(insertKey, transferId))
             .isInstanceOf(DataIntegrityViolationException.class)
             .satisfies(e -> assertThat(((SQLException) ((DataIntegrityViolationException) e).getMostSpecificCause()).getSQLState())
-                .isEqualTo(EXCLUSION_VIOLATION));
+                .isEqualTo(UNIQUE_VIOLATION));
     }
 }
