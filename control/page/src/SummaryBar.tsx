@@ -68,7 +68,7 @@ export function SummaryBar({ bank, periods }: { bank: BankView | null; periods: 
           value={speed === null ? NO_DATA : speed.pulse ? t.summary.pulse(rate(speed.tps)) : t.summary.speed(rate(speed.tps))}
         />
         {levelItem('sum-availability', t.summary.availability, availabilityLevel(bank.slo))}
-        {bank.posting.targets.map((target, i) => levelItem(`sum-posting-${i}`, t.summary.within(target.thresholdMs / MS_PER_SECOND), postingLevel(target)))}
+        {bank.posting.targets.map((target, i) => levelItem(`sum-posting-${i}`, t.summary.within(target.thresholdMs / MS_PER_SECOND), postingLevel(bank.posting, target)))}
         {last && (
           <Item
             to="periods"

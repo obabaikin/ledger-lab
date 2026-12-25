@@ -19,6 +19,9 @@ export const dayAndMonth = (iso: string) => new Date(iso).toLocaleDateString('en
 /** A UTC day as the API names it (2026-11-30), not moved into the visitor's time zone. */
 export const utcDayAndMonth = (day: string) => new Date(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
+/** A UTC calendar month as the API names it (2026-11). */
+export const monthAndYear = (month: string) => new Date(month).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+
 export const percent = (share: number, digits: number) => `${(share * 100).toFixed(digits)} %`
 
 const PERCENT = 100

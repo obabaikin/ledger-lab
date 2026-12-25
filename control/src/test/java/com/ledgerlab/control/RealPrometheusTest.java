@@ -323,11 +323,11 @@ class RealPrometheusTest extends IntegrationTest {
         exporter.serve(NODE_EXPORTER, startedAt(crashedAt.plusSeconds(20)));
         started(LEDGER, crashedAt.plusSeconds(20));
 
-        assertThat(availability.slo(clock.now()).outside()).isEqualTo(100);
+        assertThat(availability.slo(crashedAt).outside()).isEqualTo(100);
         assertThat(kept(NODE_EXPORTER, crashedAt.plusSeconds(20))).isFalse();
         started(SECOND_LEDGER, crashedAt.plusSeconds(25));
-        assertThat(availability.slo(clock.now()).outside()).isZero();
-        assertThat(availability.slo(clock.now()).failed()).isEqualTo(50);
+        assertThat(availability.slo(crashedAt).outside()).isZero();
+        assertThat(availability.slo(crashedAt).failed()).isEqualTo(50);
     }
 
     private static String startedAt(Instant at) {

@@ -55,6 +55,8 @@ const SENTENCES = [
   'charts.noData',
   'charts.unavailable',
   'availability.sliIntro',
+  'availability.noForecast',
+  'availability.unavailable',
   'availability.rule',
   'periods.current',
   'periods.firstCloses',

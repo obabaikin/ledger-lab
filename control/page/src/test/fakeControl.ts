@@ -60,7 +60,8 @@ export const bank = (changes: Partial<BankView> = {}): BankView => ({
   pods: null,
   slo: {
     target: 0.999,
-    windowDays: 30,
+    month: '2026-11',
+    ended: false,
     since: null,
     judged: 1_000_000,
     failed: 1_700,
@@ -74,14 +75,15 @@ export const bank = (changes: Partial<BankView> = {}): BankView => ({
   },
   load: { baseTps: 400, nextChangeAt: '2026-11-11T10:35:00Z' },
   posting: {
-    windowDays: 30,
+    month: '2026-11',
+    ended: false,
     since: null,
     judged: 1_000_000,
     planned: 12_000,
     outside: 3_400,
     targets: [
-      { thresholdMs: 3000, target: 0.95, within: 999_700, share: 0.9997, budgetUsed: 0.006, days: [] },
-      { thresholdMs: 5000, target: 0.99, within: 999_800, share: 0.9998, budgetUsed: 0.02, days: [] },
+      { thresholdMs: 3000, target: 0.95, within: 999_700, share: 0.9997, budget: 50_000, budgetUsed: 0.006, days: [] },
+      { thresholdMs: 5000, target: 0.99, within: 999_800, share: 0.9998, budget: 10_000, budgetUsed: 0.02, days: [] },
     ],
   },
   maintenance: null,

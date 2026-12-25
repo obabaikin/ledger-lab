@@ -1,6 +1,7 @@
 package com.ledgerlab.control.api;
 
 import com.ledgerlab.control.bank.InvalidLimitException;
+import com.ledgerlab.control.bank.InvalidMonthException;
 import com.ledgerlab.control.bank.InvalidRangeException;
 import com.ledgerlab.control.bank.UnknownPeriodException;
 import com.ledgerlab.control.chaos.ChaosNotAvailableException;
@@ -161,5 +162,11 @@ public class ApiExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiError invalidRange() {
         return new ApiError(ControlErrors.INVALID_RANGE);
+    }
+
+    @ExceptionHandler(InvalidMonthException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError invalidMonth() {
+        return new ApiError(ControlErrors.INVALID_MONTH);
     }
 }

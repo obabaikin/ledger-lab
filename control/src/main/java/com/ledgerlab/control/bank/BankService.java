@@ -4,12 +4,15 @@ import com.ledgerlab.control.ControlProperties;
 import com.ledgerlab.control.DatabaseClock;
 import com.ledgerlab.control.availability.Availability;
 import com.ledgerlab.control.availability.AvailabilityRepository;
+import com.ledgerlab.control.availability.ServiceLevels;
 import com.ledgerlab.control.chaos.ChaosRepository;
 import com.ledgerlab.control.chaos.ChaosService;
 import com.ledgerlab.control.periods.Period;
 import com.ledgerlab.control.periods.PeriodNumbers;
 import com.ledgerlab.control.periods.PeriodRepository;
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -89,6 +92,30 @@ public class BankService {
             new BankView.Chaos(
                 props.chaos().enabled(), chaos.readyInSeconds(), chaosEvents.since(now.minus(props.bank().recentChaos()))),
             snapshot.readAt());
+    }
+
+    /** One snapshot: an hour added up between the two reads would be missing from one of them. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ServiceLevels serviceLevels(String month) {
+        var now = clock.now();
+        var asked = monthNamed(month);
+        if (!Availability.serves(asked, now)) {
+            throw new InvalidMonthException();
+        }
+        return availability.objectives(asked, now);
+    }
+
+    private static YearMonth monthNamed(String month) {
+        try {
+            return YearMonth.parse(month);
+        } catch (DateTimeParseException e) {
+            throw new InvalidMonthException();
+        }
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public MonthList months() {
+        return new MonthList(availability.months(clock.now()));
     }
 
     @Transactional(readOnly = true)

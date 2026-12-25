@@ -26,6 +26,8 @@ import com.ledgerlab.control.reporting.ReportingApi;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -286,33 +288,53 @@ class BankApiTest extends BankIntegrationTest {
     }
 
     @Test
-    @DisplayName("the bank shows the budget of failed requests and how much of it is used, and the share of transfers within 3 s and 5 s")
-    void the_bank_shows_the_budget_of_failed_requests_and_how_much_of_it_is_used_and_the_share_of_transfers_within_3_s_and_5_s() {
+    @DisplayName("a month that is over shows its budgets, how much of them is used and its days; the bank shows the month under way")
+    void a_month_that_is_over_shows_its_budgets_how_much_of_them_is_used_and_its_days_the_bank_shows_the_month_under_way() {
+        var current = YearMonth.from(clock.now().atOffset(ZoneOffset.UTC));
+        var last = current.minusMonths(1);
         jdbc.sql(
             """
             INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
                                             requests_judged, requests_failed, requests_planned, requests_outside,
                                             posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
-            VALUES (date_trunc('hour', now() - interval '2 days', 'UTC'), 60, 1000000, 400, 20000,
-                    800000, 600, 150000, 50000, 1000, 960, 995, 200, 300)
-            """).update();
+            VALUES (:hour, 60, 1000000, 400, 20000, 800000, 600, 150000, 50000, 1000, 960, 995, 200, 300)
+            """)
+            .param("hour", Timestamp.from(last.atDay(3).atStartOfDay(ZoneOffset.UTC).toInstant()))
+            .update();
 
-        var bank = bank();
+        var levels = get("/api/bank/service-levels?month=" + last).getBody();
 
-        var day = jdbc.sql("SELECT to_char(date_trunc('day', now() - interval '2 days', 'UTC') AT TIME ZONE 'UTC', 'YYYY-MM-DD')")
-            .query(String.class).single();
-        var slo = new HashMap<>((Map<?, ?>) bank.get("slo"));
-        assertThat(slo.remove("since")).isNotNull();
-        assertThat(slo).isEqualTo(mapOf(
-            "target", 0.999, "windowDays", 30, "judged", 800_000, "failed", 600, "budget", 800, "share", 0.99925, "budgetUsed", 0.75,
+        var day = last.atDay(3).toString();
+        assertThat(levels.get("slo")).isEqualTo(mapOf(
+            "target", 0.999, "month", last.toString(), "ended", true, "since", day + "T00:00:00Z",
+            "judged", 800_000, "failed", 600, "budget", 800, "share", 0.99925, "budgetUsed", 0.75,
             "planned", 150_000, "outside", 50_000, "busyShare", 0.02, "days", List.of(mapOf("day", day, "count", 600))));
-        var posting = (Map<?, ?>) bank.get("posting");
-        assertThat(posting.get("since")).isNotNull();
-        assertThat(Arrays.asList(posting.get("windowDays"), posting.get("judged"), posting.get("planned"), posting.get("outside")))
-            .isEqualTo(List.of(30, 1000, 200, 300));
-        assertThat(posting.get("targets")).isEqualTo(List.of(
-            mapOf("thresholdMs", 3000, "target", 0.95, "within", 960, "share", 0.96, "budgetUsed", 0.8, "days", List.of(mapOf("day", day, "count", 40))),
-            mapOf("thresholdMs", 5000, "target", 0.99, "within", 995, "share", 0.995, "budgetUsed", 0.5, "days", List.of(mapOf("day", day, "count", 5)))));
+        assertThat(levels.get("posting")).isEqualTo(mapOf(
+            "month", last.toString(), "ended", true, "since", day + "T00:00:00Z", "judged", 1000, "planned", 200, "outside", 300,
+            "targets", List.of(
+                mapOf("thresholdMs", 3000, "target", 0.95, "within", 960, "share", 0.96, "budget", 50, "budgetUsed", 0.8,
+                    "days", List.of(mapOf("day", day, "count", 40))),
+                mapOf("thresholdMs", 5000, "target", 0.99, "within", 995, "share", 0.995, "budget", 10, "budgetUsed", 0.5,
+                    "days", List.of(mapOf("day", day, "count", 5))))));
+        assertThat(get("/api/bank/service-levels/months").getBody()).isEqualTo(mapOf("months", List.of(mapOf(
+            "month", last.toString(), "ended", true, "availability", mapOf("share", 0.99925, "budgetUsed", 0.75),
+            "posting", List.of(mapOf("share", 0.96, "budgetUsed", 0.8), mapOf("share", 0.995, "budgetUsed", 0.5))))));
+        var now = (Map<?, ?>) bank().get("slo");
+        assertThat(now.get("month")).isEqualTo(current.toString());
+        assertThat(now.get("ended")).isEqualTo(false);
+        assertThat(now.get("judged")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("a month that is not one of the last 12, or not a month, is refused with its code")
+    void a_month_that_is_not_one_of_the_last_12_or_not_a_month_is_refused_with_its_code() {
+        var current = YearMonth.from(clock.now().atOffset(ZoneOffset.UTC));
+        List.of(current.plusMonths(1).toString(), current.minusMonths(12).toString(), "2026-13", "soon", "").forEach(month -> {
+            var answer = get("/api/bank/service-levels?month=" + month);
+            assertThat(answer.getStatusCode().value()).as(month).isEqualTo(400);
+            assertThat(answer.getBody().get("error")).as(month).isEqualTo("invalid-month");
+        });
+        assertThat(get("/api/bank/service-levels?month=" + current.minusMonths(11)).getStatusCode().value()).isEqualTo(200);
     }
 
     @Test

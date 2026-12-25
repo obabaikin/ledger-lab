@@ -6,10 +6,13 @@ import java.time.Instant;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-@Schema(description = "How soon the bank posts transfers, from acceptance to result, over the last days: the share of transfers within each threshold.")
+@Schema(description = "How soon the bank posts transfers, from acceptance to result, over a calendar month: the share of transfers within each threshold.")
 public record Posting(
-    int windowDays,
-    @Schema(description = "The first hour counted, when later than the window's start; null when the counts cover the whole window or none are in yet.", nullable = true)
+    @Schema(description = "The UTC calendar month counted.", example = "2026-12")
+    String month,
+    @Schema(description = "The month is over: its counts are final and its budget is of the actual volume, not a forecast.")
+    boolean ended,
+    @Schema(description = "The first hour counted, when later than the month's start; null when the counts cover the month from its start or none are in yet.", nullable = true)
     @Nullable Instant since,
     @Schema(description = "Transfers judged: all counted, but those of minutes left out.")
     long judged,
@@ -32,9 +35,11 @@ public record Posting(
         long within,
         @Schema(description = "within / judged; null before the first judged transfer.", nullable = true)
         @Nullable Double share,
-        @Schema(description = "Judged transfers over the threshold, as a share of those the target allows; above 1 the target is missed. Null before the first judged transfer.", nullable = true)
+        @Schema(description = "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.", nullable = true)
+        @Nullable Long budget,
+        @Schema(description = "Judged transfers over the threshold, as a share of those the target allows; above 1 the target is missed. Null before the first judged transfer and without a budget.", nullable = true)
         @Nullable Double budgetUsed,
-        @Schema(description = "Judged transfers over the threshold by UTC day, the last 30 days at most, oldest first; a day without a counted transfer is left out.")
+        @Schema(description = "Judged transfers over the threshold by UTC day, oldest first; a day without a counted transfer is left out.")
         List<DayCount> days
     ) {
         public Target {

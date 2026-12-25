@@ -179,6 +179,7 @@ button .why { display: block; font-size: var(--fs-caption); font-weight: var(--f
 .dayBars.ok rect { fill: var(--ok); }
 .dayBars.warn rect { fill: var(--warn); }
 .dayBars.bad rect { fill: var(--bad); }
+.dayBars svg rect.zero { fill: var(--muted); }
 .dayBars svg rect.at { fill: var(--ink); }
 .evenPace { stroke: var(--line); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .dayCaps { display: flex; justify-content: space-between; }

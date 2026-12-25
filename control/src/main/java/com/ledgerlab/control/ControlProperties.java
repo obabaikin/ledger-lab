@@ -80,8 +80,7 @@ public record ControlProperties(
 
     public record Availability(
         Duration minutesRetention,
-        BigDecimal sloTarget,
-        Duration sloWindow
+        BigDecimal sloTarget
     ) {
     }
 

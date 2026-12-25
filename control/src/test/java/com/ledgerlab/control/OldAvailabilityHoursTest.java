@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.DisplayName;
@@ -125,11 +126,11 @@ class OldAvailabilityHoursTest extends IntegrationTest {
     @DisplayName("after the migration availability counts an old hour: its judged and failed requests, its busy share, and since tells its hour")
     void after_the_migration_availability_counts_an_old_hour_its_judged_and_failed_requests_its_busy_share_and_since_tells_its_hour() throws IOException {
         var now = clock.now();
-        var oldHour = now.minus(Duration.ofDays(10)).truncatedTo(ChronoUnit.HOURS);
+        var oldHour = Instant.parse("2026-11-20T05:00:00Z");
         oldHour(oldHour, 1000, 3, 2, 0, 0);
 
         migrate();
-        var slo = availability.slo(now);
+        var slo = availability.objectives(YearMonth.of(2026, 11), now).slo();
 
         assertThat(slo.judged()).isEqualTo(1000);
         assertThat(slo.failed()).isEqualTo(5);

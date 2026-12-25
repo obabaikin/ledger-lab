@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ledgerlab.control.availability.Availability;
 import com.ledgerlab.control.availability.AvailabilityRepository;
 import com.ledgerlab.control.availability.DayCount;
+import com.ledgerlab.control.availability.MonthLevels;
 import com.ledgerlab.control.availability.Posting;
+import com.ledgerlab.control.availability.ServiceLevels;
 import com.ledgerlab.control.availability.Slo;
 import com.ledgerlab.control.generator.GeneratorApi;
 import com.ledgerlab.control.periods.PeriodLoad;
@@ -15,6 +17,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -34,12 +37,17 @@ class AvailabilityTest extends IntegrationTest {
     private static final String LEDGER = "ledger-0";
     private static final String GATEWAY = "gateway-7d9f-abcde";
 
+    private static final YearMonth MONTH = YearMonth.of(2026, 11);
+    private static final Instant MONTH_START = Instant.parse("2026-11-01T00:00:00Z");
+    private static final Instant NEXT_MONTH = Instant.parse("2026-12-01T00:00:00Z");
+    private static final Instant NOW = Instant.parse("2026-11-16T12:34:56Z");
+
     @Autowired Availability availability;
     @Autowired AvailabilityRepository repository;
     @Autowired DatabaseClock clock;
 
     private Instant minuteAgo(int minutes) {
-        return clock.now().truncatedTo(ChronoUnit.MINUTES).minus(Duration.ofMinutes(minutes));
+        return NOW.truncatedTo(ChronoUnit.MINUTES).minus(Duration.ofMinutes(minutes));
     }
 
     private void minute(Instant minute, long total, long errors, long busy) {
@@ -88,7 +96,7 @@ class AvailabilityTest extends IntegrationTest {
 
     /** A pod that has run for a day, so that its next start is a restart in place. */
     private void running(String instance) {
-        started(instance, clock.now().minus(Duration.ofDays(1)));
+        started(instance, NOW.minus(Duration.ofDays(1)));
     }
 
     private void chaos(Instant at) {
@@ -104,8 +112,17 @@ class AvailabilityTest extends IntegrationTest {
             .update();
     }
 
-    private Availability.Objectives objectives() {
-        return availability.objectives(clock.now());
+    private ServiceLevels objectives() {
+        return availability.objectives(NOW);
+    }
+
+    private ServiceLevels onceOver() {
+        return availability.objectives(MONTH, NEXT_MONTH);
+    }
+
+    /** For an hour of the real clock, which collect() goes by: its month may have ended since. */
+    private ServiceLevels levelsOf(Instant hour) {
+        return availability.objectives(YearMonth.from(hour.atOffset(ZoneOffset.UTC)), hour.plus(Duration.ofHours(1)));
     }
 
     private void goodMinute(Instant minute) {
@@ -125,7 +142,7 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     private Slo slo() {
-        return availability.slo(clock.now());
+        return availability.slo(NOW);
     }
 
     private void generatorHandsOver(List<Map<String, Object>> minutes) {
@@ -183,7 +200,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(slo.judged()).isZero();
         assertThat(slo.budget()).isZero();
         assertThat(slo.since()).isNull();
-        assertThat(slo.windowDays()).isEqualTo(30);
+        assertThat(slo.month()).isEqualTo("2026-11");
         assertThat(slo.target()).isEqualByComparingTo("0.999");
     }
 
@@ -193,7 +210,7 @@ class AvailabilityTest extends IntegrationTest {
         minute(minuteAgo(3), 500_000, 300, 200);
         minute(minuteAgo(2), 500_000, 500, 0);
 
-        var slo = slo();
+        var slo = onceOver().slo();
 
         assertThat(slo.judged()).isEqualTo(1_000_000);
         assertThat(slo.budget()).isEqualTo(1000);
@@ -201,12 +218,12 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(slo.budgetUsed()).isEqualTo(1.0);
 
         minute(minuteAgo(1), 1, 1, 0);
-        assertThat(slo().budgetUsed()).isGreaterThan(1.0);
+        assertThat(onceOver().slo().budgetUsed()).isGreaterThan(1.0);
     }
 
     @Test
-    @DisplayName("without a posted transfer in 30 days both shares are null, not 100 %, and nothing says since when")
-    void without_a_posted_transfer_in_30_days_both_shares_are_null_not_100_percent_and_nothing_says_since_when() {
+    @DisplayName("without a posted transfer in the month both shares are null, not 100 %, and nothing says since when")
+    void without_a_posted_transfer_in_the_month_both_shares_are_null_not_100_percent_and_nothing_says_since_when() {
         postedMinute(minuteAgo(4), 0, null, null, null);
         postedMinute(minuteAgo(3), 0, 0L, 0L, 0L);
 
@@ -214,7 +231,7 @@ class AvailabilityTest extends IntegrationTest {
 
         assertThat(posting.judged()).isZero();
         assertThat(posting.since()).isNull();
-        assertThat(posting.windowDays()).isEqualTo(30);
+        assertThat(posting.month()).isEqualTo("2026-11");
         assertThat(posting.targets()).extracting(Posting.Target::thresholdMs).containsExactly(3000L, 5000L);
         assertThat(posting.targets()).extracting(Posting.Target::target).usingElementComparator(BigDecimal::compareTo)
             .containsExactly(new BigDecimal("0.95"), new BigDecimal("0.99"));
@@ -230,7 +247,7 @@ class AvailabilityTest extends IntegrationTest {
         postedMinute(minuteAgo(3), 0, 600L, 600L - 30, 600L - 3);
         postedMinute(minuteAgo(2), 0, 400L, 400L - 10, 400L - 2);
 
-        var posting = posting();
+        var posting = onceOver().posting();
 
         assertThat(posting.judged()).isEqualTo(1000);
         assertThat(typical(posting).within()).isEqualTo(960);
@@ -246,7 +263,7 @@ class AvailabilityTest extends IntegrationTest {
     void exactly_95_percent_within_3_s_uses_exactly_the_whole_budget_the_target_is_met() {
         postedMinute(minuteAgo(2), 0, TRANSFERS, TRANSFERS * 95 / 100, TRANSFERS);
 
-        var typical = typical(posting());
+        var typical = typical(onceOver().posting());
 
         assertThat(typical.share()).isEqualTo(0.95);
         assertThat(typical.budgetUsed()).isEqualTo(1.0);
@@ -498,55 +515,101 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("the failed requests of 30 days use the budget, older ones do not count")
-    void the_failed_requests_of_30_days_use_the_budget_older_ones_do_not_count() {
-        var now = clock.now();
-        hour(now.minus(Duration.ofDays(31)), 1_000_000, 300);
-        hour(now.minus(Duration.ofDays(20)), 1_000_000, 70);
-        hour(now.minus(Duration.ofDays(3)), 1_000_000, 40);
-        minute(minuteAgo(3), 500_000, 5, 5);
-        goodMinute(minuteAgo(1));
+    @DisplayName("the failed requests of the calendar month use its budget, from its first hour to its last; the hours beside it do not count")
+    void the_failed_requests_of_the_calendar_month_use_its_budget_from_its_first_hour_to_its_last_the_hours_beside_it_do_not_count() {
+        hour(MONTH_START.minus(Duration.ofHours(1)), 1_000_000, 300);
+        hour(MONTH_START, 1_000_000, 70);
+        hour(NEXT_MONTH.minus(Duration.ofHours(1)), 1_000_000, 40);
+        hour(NEXT_MONTH, 1_000_000, 500);
 
-        var slo = slo();
+        var slo = onceOver().slo();
 
-        assertThat(slo.failed()).isEqualTo(70 + 40 + 10);
-        assertThat(slo.judged()).isEqualTo(2_000_000 + 500_000 + REQUESTS);
-        assertThat(slo.budget()).isEqualTo(2_524);
-    }
-
-    @Test
-    @DisplayName("the 30 days start on the hour: the hour they begin in counts whole, the hour before it does not")
-    void the_30_days_start_on_the_hour_the_hour_they_begin_in_counts_whole_the_hour_before_it_does_not() {
-        var now = clock.now();
-        var windowStart = now.minus(Duration.ofDays(30));
-        hour(windowStart, 1000, 5);
-        hour(windowStart.minus(Duration.ofHours(1)), 1000, 20);
-
-        var slo = availability.slo(now);
-
-        assertThat(slo.failed()).isEqualTo(5);
-        assertThat(slo.judged()).isEqualTo(1000);
+        assertThat(slo.month()).isEqualTo("2026-11");
+        assertThat(slo.ended()).isTrue();
+        assertThat(slo.failed()).isEqualTo(70 + 40);
+        assertThat(slo.judged()).isEqualTo(2_000_000);
+        assertThat(slo.budget()).isEqualTo(2_000);
         assertThat(slo.since()).isNull();
+        assertThat(slo.days()).containsExactly(new DayCount(LocalDate.of(2026, 11, 1), 70), new DayCount(LocalDate.of(2026, 11, 30), 40));
     }
 
     @Test
-    @DisplayName("the minutes not added up yet count from the hour the 30 days begin in, not the minute before it")
-    void the_minutes_not_added_up_yet_count_from_the_hour_the_30_days_begin_in_not_the_minute_before_it() {
-        var now = clock.now();
-        var windowStart = now.minus(Duration.ofDays(30)).truncatedTo(ChronoUnit.HOURS);
-        minute(windowStart, 1000, 5, 0);
-        minute(windowStart.minusSeconds(60), 1000, 20, 0);
+    @DisplayName("minutes not added up yet fall into the month by the minute: 23:59 into the old one, 00:00 into the new one")
+    void minutes_not_added_up_yet_fall_into_the_month_by_the_minute_23_59_into_the_old_one_00_00_into_the_new_one() {
+        minute(NEXT_MONTH.minusSeconds(60), 1000, 5, 0);
+        minute(NEXT_MONTH, 1000, 20, 0);
 
-        var slo = availability.slo(now);
+        var now = NEXT_MONTH.plusSeconds(90);
 
-        assertThat(slo.failed()).isEqualTo(5);
-        assertThat(slo.judged()).isEqualTo(1000);
+        assertThat(availability.objectives(MONTH, now).slo().failed()).isEqualTo(5);
+        assertThat(availability.objectives(now).slo().failed()).isEqualTo(20);
+        assertThat(availability.objectives(now).slo().month()).isEqualTo("2026-12");
+    }
+
+    @Test
+    @DisplayName("the budget of the month under way is of the requests forecast for all of it, the failed ones and the share stay as counted")
+    void the_budget_of_the_month_under_way_is_of_the_requests_forecast_for_all_of_it_the_failed_ones_and_the_share_stay_as_counted() {
+        hour(MONTH_START, 40_000_000, 10_000);
+        hour(MONTH_START.plus(Duration.ofDays(1)), 40_000_000, 20_000);
+        jdbc.sql("UPDATE availability_hours SET posted_judged = 1000000, posted_within_typical = 990000, posted_within_tail = 1000000 WHERE hour = :hour")
+            .param("hour", Timestamp.from(MONTH_START))
+            .update();
+
+        var levels = availability.objectives(MONTH_START.plus(Duration.ofDays(2)));
+
+        assertThat(levels.slo().ended()).isFalse();
+        assertThat(levels.slo().judged()).isEqualTo(80_000_000);
+        assertThat(levels.slo().budget()).isEqualTo(1_200_000);
+        assertThat(levels.slo().failed()).isEqualTo(30_000);
+        assertThat(levels.slo().budgetUsed()).isEqualTo(0.025);
+        assertThat(levels.slo().share()).isEqualTo(0.999625);
+        assertThat(typical(levels.posting()).budget()).isEqualTo(750_000);
+        assertThat(tail(levels.posting()).budget()).isEqualTo(150_000);
+    }
+
+    @Test
+    @DisplayName("a month counted from its 16th day is forecast from that day to its end, and once over has the budget of what it counted")
+    void a_month_counted_from_its_16th_day_is_forecast_from_that_day_to_its_end_and_once_over_has_the_budget_of_what_it_counted() {
+        var first = Instant.parse("2026-11-16T00:00:00Z");
+        hour(first, 5_000_000, 100);
+
+        var underWay = availability.objectives(first.plus(Duration.ofDays(5))).slo();
+
+        assertThat(underWay.since()).isEqualTo(first);
+        assertThat(underWay.budget()).isEqualTo(15_000);
+        assertThat(onceOver().slo().budget()).isEqualTo(5_000);
+        assertThat(onceOver().slo().since()).isEqualTo(first);
+    }
+
+    @Test
+    @DisplayName("in the first 24 h counted there is no forecast: no budget and no budget used, but the share is there")
+    void in_the_first_24_h_counted_there_is_no_forecast_no_budget_and_no_budget_used_but_the_share_is_there() {
+        hour(MONTH_START, 1000, 10);
+
+        var before = availability.objectives(MONTH_START.plus(Duration.ofDays(1)).minusSeconds(1)).slo();
+
+        assertThat(before.budget()).isNull();
+        assertThat(before.budgetUsed()).isNull();
+        assertThat(before.share()).isEqualTo(0.99);
+        assertThat(availability.objectives(MONTH_START.plus(Duration.ofDays(1))).slo().budget()).isEqualTo(30);
+    }
+
+    @Test
+    @DisplayName("the last 12 months are listed oldest first with their shares and budgets used, a month without a count left out")
+    void the_last_12_months_are_listed_oldest_first_with_their_shares_and_budgets_used_a_month_without_a_count_left_out() {
+        hour(Instant.parse("2025-11-30T23:00:00Z"), 1000, 1000);
+        hour(Instant.parse("2025-12-01T00:00:00Z"), 1_000_000, 500);
+        hour(MONTH_START, 1_000_000, 0);
+
+        assertThat(availability.months(NOW)).containsExactly(
+            new MonthLevels("2025-12", true, new MonthLevels.Level(0.9995, 0.5), List.of(new MonthLevels.Level(null, null), new MonthLevels.Level(null, null))),
+            new MonthLevels("2026-11", false, new MonthLevels.Level(1.0, 0.0), List.of(new MonthLevels.Level(null, null), new MonthLevels.Level(null, null))));
     }
 
     @Test
     @DisplayName("an hour without request counts, as before V16 filled them, is left out, its busy share too; since tells the first hour counted")
     void an_hour_without_request_counts_as_before_V16_filled_them_is_left_out_its_busy_share_too_since_tells_the_first_hour_counted() {
-        var now = clock.now();
+        var now = NOW;
         var firstHour = now.minus(Duration.ofDays(3)).truncatedTo(ChronoUnit.HOURS);
         hourWithoutRequestCounts(now.minus(Duration.ofDays(10)), 1_000_000, 500_000);
         hour(firstHour, 100_000, 10);
@@ -575,8 +638,8 @@ class AvailabilityTest extends IntegrationTest {
             """
             INSERT INTO availability_hours (hour, measured_minutes, bad_minutes, planned_minutes, outside_minutes, total, errors, busy,
                                             posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
-            VALUES (date_trunc('hour', now() - interval '3 hours', 'UTC'), 60, 1, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0)
-            """).update();
+            VALUES (:hour, 60, 1, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0)
+            """).param("hour", Timestamp.from(NOW.minus(Duration.ofHours(3)).truncatedTo(ChronoUnit.HOURS))).update();
 
         var slo = slo();
 
@@ -585,25 +648,9 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("posted transfers count from the hour the 30 days begin in, not the hour before; since is null when they cover the window")
-    void posted_transfers_count_from_the_hour_the_30_days_begin_in_not_the_hour_before_since_is_null_when_they_cover_the_window() {
-        var now = clock.now();
-        var windowStart = now.minus(Duration.ofDays(30));
-        postedHour(windowStart, 1000, 990);
-        postedHour(windowStart.minus(Duration.ofHours(1)), 1000, 0);
-        postedMinute(minuteAgo(2), 0, 1000L, 1000L, 1000L);
-
-        var posting = availability.objectives(now).posting();
-
-        assertThat(posting.judged()).isEqualTo(2000);
-        assertThat(typical(posting).within()).isEqualTo(1990);
-        assertThat(posting.since()).isNull();
-    }
-
-    @Test
     @DisplayName("posted transfers counted for a few days only tell since which hour")
     void posted_transfers_counted_for_a_few_days_only_tell_since_which_hour() {
-        var now = clock.now();
+        var now = NOW;
         var firstHour = now.minus(Duration.ofDays(3)).truncatedTo(ChronoUnit.HOURS);
         hour(now.minus(Duration.ofDays(10)), 1000, 0);
         postedHour(firstHour, 1000, 1000);
@@ -680,10 +727,9 @@ class AvailabilityTest extends IntegrationTest {
         window(lastHour.plusSeconds(600), lastHour.plusSeconds(900), lastHour.minus(Duration.ofDays(1)));
         halfFailedMinute(lastHour.plusSeconds(1200));
         chaos(lastHour.plusSeconds(1200));
-        goodMinute(clock.now().truncatedTo(ChronoUnit.HOURS));
         generatorHandsOver(List.of());
         prometheus.status = 503;
-        var before = slo();
+        var before = levelsOf(lastHour).slo();
 
         availability.collect();
 
@@ -694,10 +740,10 @@ class AvailabilityTest extends IntegrationTest {
             .containsExactly(mapOf(
                 "total", 4 * REQUESTS, "errors", 30 + REQUESTS, "busy", 20L, "requests_judged", 2 * REQUESTS, "requests_failed", 50L,
                 "requests_planned", REQUESTS, "requests_outside", REQUESTS));
-        assertThat(slo()).isEqualTo(before);
+        assertThat(levelsOf(lastHour).slo()).isEqualTo(before);
         jdbc.sql("DELETE FROM availability_minutes WHERE minute < :hourEnd").param("hourEnd", Timestamp.from(lastHour.plus(Duration.ofHours(1)))).update();
-        assertThat(slo()).isEqualTo(before);
-        assertThat(before.judged()).isEqualTo(3 * REQUESTS);
+        assertThat(levelsOf(lastHour).slo()).isEqualTo(before);
+        assertThat(before.judged()).isEqualTo(2 * REQUESTS);
         assertThat(before.since()).isEqualTo(lastHour);
     }
 
@@ -714,7 +760,7 @@ class AvailabilityTest extends IntegrationTest {
         postedMinute(lastHour.plusSeconds(1800), 0, null, null, null);
         generatorHandsOver(List.of());
         prometheus.status = 503;
-        var before = objectives();
+        var before = levelsOf(lastHour);
 
         availability.collect();
 
@@ -730,9 +776,9 @@ class AvailabilityTest extends IntegrationTest {
                 "requests_planned", REQUESTS, "requests_outside", REQUESTS,
                 "posted_judged", 2 * TRANSFERS, "posted_within_typical", TRANSFERS, "posted_within_tail", TRANSFERS * 3 / 4 + TRANSFERS,
                 "posted_planned", TRANSFERS, "posted_outside", TRANSFERS));
-        assertThat(objectives()).isEqualTo(before);
+        assertThat(levelsOf(lastHour)).isEqualTo(before);
         jdbc.sql("DELETE FROM availability_minutes WHERE minute < :hourEnd").param("hourEnd", Timestamp.from(lastHour.plus(Duration.ofHours(1)))).update();
-        assertThat(objectives()).isEqualTo(before);
+        assertThat(levelsOf(lastHour)).isEqualTo(before);
         assertThat(before.posting().judged()).isEqualTo(2 * TRANSFERS);
         assertThat(before.posting().since()).isEqualTo(lastHour);
         assertThat(before.slo().outside()).isEqualTo(REQUESTS);
@@ -765,7 +811,7 @@ class AvailabilityTest extends IntegrationTest {
     @Test
     @DisplayName("the days are UTC days: failed requests at 23:59 and at 00:00 fall on two days")
     void the_days_are_utc_days_failed_requests_at_23_59_and_at_00_00_fall_on_two_days() {
-        var midnight = clock.now().truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(1));
+        var midnight = NOW.truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(1));
         postedMinute(midnight.minusSeconds(60), REQUESTS / 2, 100L, 90L, 99L);
         postedMinute(midnight, REQUESTS / 4, 100L, 80L, 98L);
 
@@ -782,7 +828,7 @@ class AvailabilityTest extends IntegrationTest {
     @Test
     @DisplayName("a day counts only what was judged: a minute with half its requests failed in a window declared in time and a pulse of 1400 are not in it")
     void a_day_counts_only_what_was_judged_a_planned_minute_with_half_its_requests_failed_and_a_pulse_of_1400_are_not_in_it() {
-        var day = clock.now().truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(2)).plus(Duration.ofHours(10));
+        var day = NOW.truncatedTo(ChronoUnit.DAYS).minus(Duration.ofDays(2)).plus(Duration.ofHours(10));
         halfFailedForBoth(day);
         window(day, day.plusSeconds(60), day.minus(NOTICE));
         pulse(day.plusSeconds(600), 1400, 30);
@@ -797,28 +843,24 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("at most 30 days are shown, today the last; the time to posting shows none before it was first counted")
-    void at_most_30_days_are_shown_today_the_last_the_time_to_posting_shows_none_before_it_was_first_counted() {
-        var now = clock.now();
-        var today = now.truncatedTo(ChronoUnit.DAYS);
-        hour(today.minus(Duration.ofDays(30)).plus(Duration.ofHours(12)), 1000, 3);
-        hour(today.minus(Duration.ofDays(29)).plus(Duration.ofHours(12)), 1000, 2);
-        hour(today.minus(Duration.ofDays(20)), 1000, 1);
-        hour(today.minus(Duration.ofDays(10)), 1000, 0);
-        postedHour(today.minus(Duration.ofDays(10)).plus(Duration.ofHours(1)), 1000, 990);
+    @DisplayName("only the month's days are shown, a day without a failed request too; the time to posting shows none before it was first counted")
+    void only_the_months_days_are_shown_a_day_without_a_failed_request_too_the_time_to_posting_shows_none_before_it_was_first_counted() {
+        hour(MONTH_START.minus(Duration.ofHours(1)), 1000, 3);
+        hour(MONTH_START, 1000, 2);
+        hour(MONTH_START.plus(Duration.ofDays(9)), 1000, 0);
+        postedHour(MONTH_START.plus(Duration.ofDays(9)).plus(Duration.ofHours(1)), 1000, 990);
 
-        var objectives = availability.objectives(now);
+        var objectives = objectives();
 
-        assertThat(objectives.slo().days()).extracting(DayCount::day).containsExactly(
-            dayOf(today.minus(Duration.ofDays(29))), dayOf(today.minus(Duration.ofDays(20))), dayOf(today.minus(Duration.ofDays(10))));
-        assertThat(objectives.slo().days()).extracting(DayCount::count).containsExactly(2L, 1L, 0L);
-        assertThat(typical(objectives.posting()).days()).containsExactly(new DayCount(dayOf(today.minus(Duration.ofDays(10))), 10));
+        assertThat(objectives.slo().days()).containsExactly(
+            new DayCount(LocalDate.of(2026, 11, 1), 2), new DayCount(LocalDate.of(2026, 11, 10), 0));
+        assertThat(typical(objectives.posting()).days()).containsExactly(new DayCount(LocalDate.of(2026, 11, 10), 10));
     }
 
     @Test
     @DisplayName("failed requests of an hour not added up yet already show in their day, beside the hours added up before it")
     void failed_requests_of_an_hour_not_added_up_yet_already_show_in_their_day_beside_the_hours_added_up_before_it() {
-        var hour = clock.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(3));
+        var hour = NOW.truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(3));
         hour(hour.minus(Duration.ofHours(1)), 1000, 2);
         halfFailedMinute(hour.plusSeconds(300));
 
@@ -834,7 +876,7 @@ class AvailabilityTest extends IntegrationTest {
     void minutes_older_than_their_retention_are_deleted_by_whole_hours_the_newer_ones_stay() {
         var now = clock.now();
         goodMinute(now.minus(Duration.ofHours(50)).truncatedTo(ChronoUnit.MINUTES));
-        goodMinute(minuteAgo(5));
+        goodMinute(now.minus(Duration.ofMinutes(5)).truncatedTo(ChronoUnit.MINUTES));
 
         assertThat(availability.deleteOldMinutes(now)).isEqualTo(1);
 
