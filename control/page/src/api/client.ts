@@ -6,6 +6,8 @@ export type BankView = Schemas['BankView']
 export type PeriodView = Schemas['PeriodView']
 export type PeriodDetails = Schemas['PeriodDetails']
 export type PeriodReport = Schemas['PeriodReport']
+export type ServiceLevels = Schemas['ServiceLevels']
+export type MonthLevels = Schemas['MonthLevels']
 export type SeriesView = Schemas['SeriesView']
 export type SeriesName = Schemas['Series']['name']
 export type PodView = Schemas['PodView']
@@ -53,6 +55,8 @@ export const api = {
   periods: () => call<Schemas['PeriodList']>(`/api/bank/periods?limit=${PERIODS_LISTED}`),
   period: (start: string) => call<PeriodDetails>(`/api/bank/periods/${encodeURIComponent(start)}`),
   series: (range: ChartRange) => call<SeriesView>(`/api/bank/series?range=${range}`),
+  serviceLevels: (month: string) => call<ServiceLevels>(`/api/bank/service-levels?month=${month}`),
+  months: () => call<Schemas['MonthList']>('/api/bank/service-levels/months'),
   site: () => call<SiteView>('/api/site'),
   requestInvite: (request: Schemas['InviteRequest']) => call<unknown>('/api/invite-requests', post(request)),
   deleteAddress: (token: string) => call<Schemas['AddressDeletionAccepted']>('/api/address-deletions', post({ token })),

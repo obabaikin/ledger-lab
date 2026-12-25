@@ -59,7 +59,7 @@ verdict within 40 minutes is `FAILED`, never green. The page shows the bank live
 
 ## Service levels
 
-| Objective | SLI | SLO over 30 days |
+| Objective | SLI | SLO over a calendar month |
 |---|---|---|
 | Availability | share of the clients' requests answered; `503 busy` is a failure | 99.9 % |
 | Time to posting | share of transfers from acceptance to result within 3 s and 5 s | 95 % within 3 s, 99 % within 5 s |

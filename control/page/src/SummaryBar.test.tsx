@@ -165,7 +165,7 @@ describe('the sections', () => {
     expect(screen.getByRole('heading', { level: 2, name: en.availability.heading })).toHaveTextContent('Service levels · SLO')
     expect(screen.getByTestId('slo-availability')).toHaveTextContent('SLO ≥ 99.9 %')
     expect(document.body.textContent).not.toMatch(/target/i)
-    expect(screen.getByText(en.availability.ruleSummary).closest('details')).toHaveTextContent(en.availability.sliIntro(30))
+    expect(screen.getByText(en.availability.ruleSummary).closest('details')).toHaveTextContent(en.availability.sliIntro)
   })
 })
 

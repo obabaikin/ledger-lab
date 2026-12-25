@@ -8,10 +8,14 @@ import com.ledgerlab.control.http.Reply;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +26,9 @@ import org.springframework.stereotype.Service;
 public class Availability {
 
     private static final Logger log = LoggerFactory.getLogger(Availability.class);
+
+    public static final int MONTHS_SERVED = 12;
+    private static final Duration FORECAST_AFTER = Duration.ofDays(1);
 
     private final AvailabilityRepository minutes;
     private final GeneratorClient generator;
@@ -67,83 +74,149 @@ public class Availability {
     }
 
     public Slo slo(Instant now) {
-        return slo(counts(now), days(now), now);
+        return objectives(now).slo();
+    }
+
+    /** The month {@code now} is in. */
+    public ServiceLevels objectives(Instant now) {
+        return objectives(monthOf(now), now);
     }
 
     /** Both objectives from the same reads of the minutes, so that they cover the same ones. */
-    public Objectives objectives(Instant now) {
-        var counts = counts(now);
-        var days = days(now);
-        return new Objectives(slo(counts, days, now), posting(counts, days, now));
+    public ServiceLevels objectives(YearMonth month, Instant now) {
+        var counts = counts(month);
+        var days = minutes.byDayBetween(startOf(month), startOf(month.plusMonths(1)), rules);
+        return new ServiceLevels(slo(month, counts, days, now), posting(month, counts, days, now));
     }
 
-    public record Objectives(Slo slo, Posting posting) {
+    /** The last {@link #MONTHS_SERVED} months, oldest first; a month without a count is left out. */
+    public List<MonthLevels> months(Instant now) {
+        var current = monthOf(now);
+        return IntStream.rangeClosed(1 - MONTHS_SERVED, 0)
+            .mapToObj(current::plusMonths)
+            .flatMap(month -> monthLevels(month, now).stream())
+            .toList();
     }
 
-    private AvailabilityRepository.Counts counts(Instant now) {
-        return minutes.countsSince(windowStart(now), rules);
+    public static boolean serves(YearMonth month, Instant now) {
+        var current = monthOf(now);
+        return !month.isAfter(current) && month.isAfter(current.minusMonths(MONTHS_SERVED));
     }
 
-    private Instant windowStart(Instant now) {
-        return now.minus(props.sloWindow()).truncatedTo(ChronoUnit.HOURS);
+    private Optional<MonthLevels> monthLevels(YearMonth month, Instant now) {
+        var counts = counts(month);
+        if (counts.total() == 0 && counts.postingSince() == null) {
+            return Optional.empty();
+        }
+        var slo = slo(month, counts, List.of(), now);
+        var posting = posting(month, counts, List.of(), now);
+        return Optional.of(new MonthLevels(
+            slo.month(),
+            slo.ended(),
+            new MonthLevels.Level(slo.share(), slo.budgetUsed()),
+            posting.targets().stream().map(target -> new MonthLevels.Level(target.share(), target.budgetUsed())).toList()));
     }
 
-    private List<AvailabilityRepository.DayCounts> days(Instant now) {
-        var firstDay = now.truncatedTo(ChronoUnit.DAYS).minus(props.sloWindow().minusDays(1));
-        return minutes.byDaySince(firstDay, rules);
+    private AvailabilityRepository.Counts counts(YearMonth month) {
+        return minutes.countsBetween(startOf(month), startOf(month.plusMonths(1)), rules);
     }
 
-    private Slo slo(AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
+    private static YearMonth monthOf(Instant instant) {
+        return YearMonth.from(instant.atOffset(ZoneOffset.UTC));
+    }
+
+    private static Instant startOf(YearMonth month) {
+        return month.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+    }
+
+    private static boolean ended(YearMonth month, Instant now) {
+        return !startOf(month.plusMonths(1)).isAfter(now);
+    }
+
+    /**
+     * What the month will have judged by its end if the rest of it is as busy as its counted part; the actual count once
+     * it is over. Null in the first day counted: a night alone would forecast too little.
+     */
+    private static @Nullable BigDecimal judgedByMonthEnd(YearMonth month, long judged, @Nullable Instant since, Instant now) {
+        if (ended(month, now)) {
+            return BigDecimal.valueOf(judged);
+        }
+        var from = since == null ? startOf(month) : since;
+        var counted = Duration.between(from, now);
+        if (counted.compareTo(FORECAST_AFTER) < 0) {
+            return null;
+        }
+        var whole = Duration.between(from, startOf(month.plusMonths(1)));
+        return BigDecimal.valueOf(judged)
+            .multiply(BigDecimal.valueOf(whole.toSeconds()))
+            .divide(BigDecimal.valueOf(counted.toSeconds()), MathContext.DECIMAL64);
+    }
+
+    private record Budget(@Nullable Long allowed, @Nullable Double used) {
+
+        static Budget of(@Nullable BigDecimal judgedByMonthEnd, BigDecimal target, long spent) {
+            if (judgedByMonthEnd == null || judgedByMonthEnd.signum() == 0) {
+                return new Budget(judgedByMonthEnd == null ? null : 0L, null);
+            }
+            var allowed = judgedByMonthEnd.multiply(BigDecimal.ONE.subtract(target));
+            return new Budget(
+                allowed.setScale(0, RoundingMode.DOWN).longValueExact(),
+                BigDecimal.valueOf(spent).divide(allowed, MathContext.DECIMAL64).doubleValue());
+        }
+    }
+
+    private static @Nullable Double share(long good, long judged) {
+        return judged == 0 ? null : BigDecimal.valueOf(good).divide(BigDecimal.valueOf(judged), MathContext.DECIMAL64).doubleValue();
+    }
+
+    private static @Nullable Instant laterThanStart(YearMonth month, @Nullable Instant since) {
+        return since != null && since.isAfter(startOf(month)) ? since : null;
+    }
+
+    private Slo slo(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
         var judged = counts.requestsJudged();
         var failed = counts.requestsFailed();
-        var allowed = BigDecimal.valueOf(judged).multiply(BigDecimal.ONE.subtract(props.sloTarget()));
+        var budget = Budget.of(judgedByMonthEnd(month, judged, counts.requestsSince(), now), props.sloTarget(), failed);
         return new Slo(
             props.sloTarget(),
-            (int) props.sloWindow().toDays(),
-            laterThanWindowStart(counts.requestsSince(), now),
+            month.toString(),
+            ended(month, now),
+            laterThanStart(month, counts.requestsSince()),
             judged,
             failed,
-            allowed.setScale(0, RoundingMode.DOWN).longValueExact(),
-            judged == 0 ? null : BigDecimal.valueOf(judged - failed).divide(BigDecimal.valueOf(judged), MathContext.DECIMAL64).doubleValue(),
-            judged == 0 ? null : BigDecimal.valueOf(failed).divide(allowed, MathContext.DECIMAL64).doubleValue(),
+            budget.allowed(),
+            share(judged - failed, judged),
+            budget.used(),
             counts.requestsPlanned(),
             counts.requestsOutside(),
             counts.total() == 0 ? null : (double) counts.busy() / counts.total(),
             days.stream().filter(day -> day.requestsCounted() > 0).map(day -> new DayCount(day.day(), day.requestsFailed())).toList());
     }
 
-    private @Nullable Instant laterThanWindowStart(@Nullable Instant since, Instant now) {
-        return since != null && since.isAfter(windowStart(now)) ? since : null;
-    }
-
-    private Posting posting(AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
+    private Posting posting(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
         var counted = days.stream().filter(day -> day.postedJudged() + day.postedLeftOut() > 0).toList();
         var judged = counts.postedJudged();
+        var byMonthEnd = judgedByMonthEnd(month, judged, counts.postingSince(), now);
         return new Posting(
-            (int) props.sloWindow().toDays(),
-            laterThanWindowStart(counts.postingSince(), now),
+            month.toString(),
+            ended(month, now),
+            laterThanStart(month, counts.postingSince()),
             judged,
             counts.postedPlanned(),
             counts.postedOutside(),
             List.of(
-                target(postingProps.typical(), judged, counts.postedWithinTypical(),
+                target(postingProps.typical(), judged, counts.postedWithinTypical(), byMonthEnd,
                     counted.stream().map(day -> new DayCount(day.day(), day.postedJudged() - day.postedWithinTypical())).toList()),
-                target(postingProps.tail(), judged, counts.postedWithinTail(),
+                target(postingProps.tail(), judged, counts.postedWithinTail(), byMonthEnd,
                     counted.stream().map(day -> new DayCount(day.day(), day.postedJudged() - day.postedWithinTail())).toList())));
     }
 
-    private static Posting.Target target(ControlProperties.Target target, long judged, long within, List<DayCount> days) {
-        if (judged == 0) {
-            return new Posting.Target(target.threshold().toMillis(), target.target(), within, null, null, days);
-        }
-        var allowed = BigDecimal.valueOf(judged).multiply(BigDecimal.ONE.subtract(target.target()));
+    private static Posting.Target target(
+        ControlProperties.Target target, long judged, long within, @Nullable BigDecimal judgedByMonthEnd, List<DayCount> days
+    ) {
+        var budget = Budget.of(judgedByMonthEnd, target.target(), judged - within);
         return new Posting.Target(
-            target.threshold().toMillis(),
-            target.target(),
-            within,
-            BigDecimal.valueOf(within).divide(BigDecimal.valueOf(judged), MathContext.DECIMAL64).doubleValue(),
-            BigDecimal.valueOf(judged - within).divide(allowed, MathContext.DECIMAL64).doubleValue(),
-            days);
+            target.threshold().toMillis(), target.target(), within, share(within, judged), budget.allowed(), budget.used(), days);
     }
 
     public int deleteOldMinutes(Instant now) {

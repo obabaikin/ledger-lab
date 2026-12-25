@@ -164,7 +164,7 @@ public class AvailabilityRepository {
     }
 
     /** An hour without request counts (none once V16 filled them) is left out of the requests and the busy share. */
-    public Counts countsSince(Instant from, Rules rules) {
+    public Counts countsBetween(Instant from, Instant to, Rules rules) {
         return withRules(jdbc.sql(
             """
             WITH recent AS (
@@ -175,7 +175,7 @@ public class AvailabilityRepository {
                        date_trunc('hour', min(c.minute) FILTER (WHERE c.transfers > 0), 'UTC') AS posting_since
                 FROM (%s) c
                 WHERE c.minute >= (SELECT coalesce(max(hour) + interval '1 hour', CAST('-infinity' AS timestamptz)) FROM availability_hours)
-                  AND c.minute >= date_trunc('hour', CAST(:from AS timestamptz), 'UTC')
+                  AND c.minute >= CAST(:from AS timestamptz) AND c.minute < CAST(:to AS timestamptz)
             ), older AS (
                 SELECT coalesce(sum(total) FILTER (WHERE requests_judged IS NOT NULL), 0) AS total,
                        coalesce(sum(busy) FILTER (WHERE requests_judged IS NOT NULL), 0) AS busy,
@@ -186,7 +186,7 @@ public class AvailabilityRepository {
                        coalesce(sum(posted_within_tail), 0) AS posted_within_tail, coalesce(sum(posted_planned), 0) AS posted_planned,
                        coalesce(sum(posted_outside), 0) AS posted_outside,
                        min(hour) FILTER (WHERE posted_judged + posted_planned + posted_outside > 0) AS posting_since
-                FROM availability_hours WHERE hour >= date_trunc('hour', CAST(:from AS timestamptz), 'UTC')
+                FROM availability_hours WHERE hour >= CAST(:from AS timestamptz) AND hour < CAST(:to AS timestamptz)
             )
             SELECT recent.total + older.total AS total, recent.busy + older.busy AS busy,
                    recent.requests_judged + older.requests_judged AS requests_judged,
@@ -202,6 +202,7 @@ public class AvailabilityRepository {
             FROM recent, older
             """.formatted(REQUEST_SUMS, POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
             .param("from", Timestamp.from(from))
+            .param("to", Timestamp.from(to))
             .query((rs, rowNum) -> new Counts(
                 rs.getLong("total"), rs.getLong("busy"), rs.getLong("requests_judged"), rs.getLong("requests_failed"),
                 rs.getLong("requests_planned"), rs.getLong("requests_outside"),
@@ -211,7 +212,7 @@ public class AvailabilityRepository {
             .single();
     }
 
-    public List<DayCounts> byDaySince(Instant from, Rules rules) {
+    public List<DayCounts> byDayBetween(Instant from, Instant to, Rules rules) {
         return withRules(jdbc.sql(
             """
             WITH recent AS (
@@ -220,7 +221,7 @@ public class AvailabilityRepository {
                        %s
                 FROM (%s) c
                 WHERE c.minute >= (SELECT coalesce(max(hour) + interval '1 hour', CAST('-infinity' AS timestamptz)) FROM availability_hours)
-                  AND c.minute >= CAST(:from AS timestamptz)
+                  AND c.minute >= CAST(:from AS timestamptz) AND c.minute < CAST(:to AS timestamptz)
                 GROUP BY 1
             ), older AS (
                 SELECT date_trunc('day', hour, 'UTC') AS day,
@@ -229,7 +230,7 @@ public class AvailabilityRepository {
                        sum(posted_judged) AS posted_judged, sum(posted_within_typical) AS posted_within_typical,
                        sum(posted_within_tail) AS posted_within_tail, sum(posted_planned) AS posted_planned,
                        sum(posted_outside) AS posted_outside
-                FROM availability_hours WHERE hour >= CAST(:from AS timestamptz)
+                FROM availability_hours WHERE hour >= CAST(:from AS timestamptz) AND hour < CAST(:to AS timestamptz)
                 GROUP BY 1
             ), days AS (
                 SELECT day, requests_judged + requests_planned + requests_outside AS requests_counted, requests_failed,
@@ -246,6 +247,7 @@ public class AvailabilityRepository {
             FROM days GROUP BY day HAVING sum(requests_counted) + sum(posted_judged) + sum(posted_left_out) > 0 ORDER BY day
             """.formatted(REQUEST_SUMS, POSTED_SUMS, CLASSIFIED_MINUTES)), rules)
             .param("from", Timestamp.from(from))
+            .param("to", Timestamp.from(to))
             .query((rs, rowNum) -> new DayCounts(
                 rs.getTimestamp("day").toInstant().atOffset(ZoneOffset.UTC).toLocalDate(), rs.getLong("requests_counted"),
                 rs.getLong("requests_failed"), rs.getLong("posted_judged"), rs.getLong("posted_within_typical"),

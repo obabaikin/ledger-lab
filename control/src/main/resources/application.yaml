@@ -47,7 +47,6 @@ control:
     poll-interval: 15s
     minutes-retention: 48h
     slo-target: 0.999
-    slo-window: 30d
   posting:
     # Same as gateway.latency.slo-thresholds: its histogram has a bucket at each.
     typical:

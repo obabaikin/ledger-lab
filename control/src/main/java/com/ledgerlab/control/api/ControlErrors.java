@@ -17,6 +17,7 @@ public final class ControlErrors {
     public static final String UNKNOWN_PERIOD = "unknown-period";
     public static final String INVALID_LIMIT = "invalid-limit";
     public static final String INVALID_RANGE = "invalid-range";
+    public static final String INVALID_MONTH = "invalid-month";
     public static final String INVALID_LOAD = "invalid-load";
     public static final String LOAD_RUNNING = "load-running";
     public static final String LOAD_USED_RECENTLY = "load-used-recently";

@@ -127,11 +127,11 @@ describe('the open page', () => {
     renderAt('/')
 
     expect(await screen.findByTestId('slo-availability-value')).toHaveTextContent('99.8300 %')
-    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', en.availability.windowDays(30)))
+    expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', 'Nov 2026'))
     expect(screen.getByTestId('slo-availability-used')).toHaveTextContent(en.availability.usedRequests('1,700', '1,000'))
     expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.postingTitle(3))
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9700 %')
-    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowDays(30)))
+    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', 'Nov 2026'))
     expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent(en.availability.usedTransfers('200', '10,000'))
     expect(screen.getByTestId('posting-split')).toHaveTextContent(en.availability.postingSplit('12,000', '3,400'))
     expect(screen.getByText(en.availability.ruleSummary).closest('details')).not.toHaveAttribute('open')

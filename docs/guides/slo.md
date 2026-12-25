@@ -1,21 +1,28 @@
 # Service level objectives
 
-An SLI is a measured share of good events; an SLO is its objective over a rolling 30 days; the error budget is 1 − SLO,
-the share the SLO leaves for failures.
+An SLI is a measured share of good events; an SLO is its objective over a UTC calendar month; the error budget
+is 1 − SLO, the share the SLO leaves for failures.
 
 The bank promises three things. The page shows the SLIs of the first two with their SLOs and error budgets; the third is
 the verdict of every period.
 
-| Objective | SLI (what is measured) | SLO (over a rolling 30 days) |
+| Objective | SLI (what is measured) | SLO (over a calendar month) |
 |---|---|---|
 | Availability | share of the clients' requests that got an answer | 99.9 % |
 | Posted within 3 s | share of transfers from acceptance to result within 3 s | 95 % |
 | Posted within 5 s | share of transfers from acceptance to result within 5 s | 99 % |
 | Correctness | share of periods that reconcile `BALANCED` | 100 % |
 
-Each budget grows with the load. The availability budget is the failed requests it allows: 0.1 % of the judged
-requests, rounded down. The budget of a time to posting SLO is the transfers it allows over the threshold: 5 % of the
-judged transfers for 3 s, 1 % for 5 s. The window starts on the hour 30 days back, and that hour is in it.
+Each budget grows with the load. The availability budget is the failed requests it allows: 0.1 % of the requests,
+rounded down. The budget of a time to posting SLO is the transfers it allows over the threshold: 5 % of the transfers
+for 3 s, 1 % for 5 s.
+
+- **A month that is over** has the budget of what it judged; the page shows how much of it was used.
+- **The month under way** has the budget of the volume forecast for all of it: `judged × whole month / time counted`.
+  The page shows how much is left. Only the volume is forecast: the shares and the failures are as counted. There is no
+  forecast in the first 24 h, as the load of a night alone is too low.
+- **A month counted from a later day** (the bank's first) starts on that day, for its budget and its forecast.
+- The page lists the last 12 months ([ADR 0027](../adr/0027-service-levels-by-calendar-month.md)).
 
 ## Availability
 
@@ -27,12 +34,12 @@ SLI: share of the judged requests that got an answer. SLO: 99.9 %.
   a timeout and a failed connection. A `503 busy` tells the client to retry later, but the client did not get what it
   asked for: it is a failure, and the same answer fails a deploy's check
   ([ADR 0024](../adr/0024-deploys-without-a-maintenance-window.md)).
-- Over the judged requests of 30 days the share is `(judged − failed) / judged`. Exactly 99.90 % meets the SLO.
-  Without a judged request in the window the page says "not measured", not 100 %.
+- Over the judged requests of the month the share is `(judged − failed) / judged`. Exactly 99.90 % meets the SLO.
+  Without a judged request in the month the page says "not measured", not 100 %.
 - The page also shows the share of requests refused as busy.
 - An hour summed up before the version that counts requests is counted from its own sums, whole, by the same rules
   as a minute: planned if a minute of it was planned, else outside if a minute of it was outside, else judged, with
-  its errors and busy refusals failed. Until 30 days of counts have passed, the page says since when they are counted.
+  its errors and busy refusals failed. In a month counted from a later day the page says since when.
 - Why shares of requests, not minutes: the first rule counted a minute bad when fewer than 99 % of its requests got an
   answer. A pause of 2 s made a minute bad, and the same pause across :59 and :00 made two; a budget of 43 bad minutes
   said nothing about how many clients were refused. A threshold in time also hides a partial failure: 0.5 % of
@@ -46,14 +53,14 @@ SLI: share of judged transfers posted within 3 s, and within 5 s. SLO: 95 % with
 - The metric is the gateway's `gateway.transfer.latency`: from the gateway accepting a transfer to the gateway recording
   its result from the ledger, posted or rejected. Both of the gateway's replicas publish it as a histogram with a bucket
   at each threshold, 3 s and 5 s, so the transfers within a threshold are counted exactly and add up over the replicas.
-- Over the judged transfers of 30 days: the share within 3 s is `within 3 s / judged`, the SLO 95 %; the share within
+- Over the judged transfers of the month: the share within 3 s is `within 3 s / judged`, the SLO 95 %; the share within
   5 s is `within 5 s / judged`, the SLO 99 %. Both share the same judged transfers. A transfer of exactly 3.0 s is
   within 3 s: the bucket `le="3.0"` includes its bound. Exactly 95.00 % meets the SLO.
 - Control reads each minute's transfers and the two buckets from Prometheus 30 s after the minute ends and keeps
   trying for an hour; a minute keeps what it read first. A minute Prometheus did not answer for within the hour is not
-  counted. Without a judged transfer in the window the page says "not measured", not 100 %.
-- The counts start with the version that has the buckets at 3 s and 5 s: until 30 days have passed, the page says since
-  when they are counted.
+  counted. Without a judged transfer in the month the page says "not measured", not 100 %.
+- The counts start with the version that has the buckets at 3 s and 5 s: in a month counted from a later day
+  the page says since when.
 - Why shares of transfers, not minutes: a minute-based rule with a 1 % bound counted a minute bad for a few slow
   transfers among thousands, and its 43-minute budget said nothing about how many transfers waited. A share of
   transfers weighs every transfer once.

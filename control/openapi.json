@@ -527,6 +527,61 @@
         "required" : [ "bank", "client", "transferId" ],
         "type" : "object"
       },
+      "MonthLevel" : {
+        "properties" : {
+          "budgetUsed" : {
+            "description" : "Share of the month's budget used; above 1 the objective is missed. Null without a budget.",
+            "format" : "double",
+            "type" : [ "number", "null" ]
+          },
+          "share" : {
+            "description" : "The share the objective is about; null without a judged request or transfer.",
+            "format" : "double",
+            "type" : [ "number", "null" ]
+          }
+        },
+        "required" : [ "budgetUsed", "share" ],
+        "type" : "object"
+      },
+      "MonthLevels" : {
+        "description" : "How a calendar month kept each objective.",
+        "properties" : {
+          "availability" : {
+            "$ref" : "#/components/schemas/MonthLevel"
+          },
+          "ended" : {
+            "description" : "The month is over: its numbers are final.",
+            "type" : "boolean"
+          },
+          "month" : {
+            "description" : "The UTC calendar month.",
+            "example" : "2026-11",
+            "type" : "string"
+          },
+          "posting" : {
+            "description" : "One per threshold, the shortest first.",
+            "items" : {
+              "$ref" : "#/components/schemas/MonthLevel"
+            },
+            "type" : "array"
+          }
+        },
+        "required" : [ "availability", "ended", "month", "posting" ],
+        "type" : "object"
+      },
+      "MonthList" : {
+        "properties" : {
+          "months" : {
+            "description" : "The last 12 months at most, oldest first, the current one last; a month without a count is left out.",
+            "items" : {
+              "$ref" : "#/components/schemas/MonthLevels"
+            },
+            "type" : "array"
+          }
+        },
+        "required" : [ "months" ],
+        "type" : "object"
+      },
       "Operator" : {
         "description" : "Who runs the site.",
         "properties" : {
@@ -882,12 +937,21 @@
         "type" : "object"
       },
       "Posting" : {
-        "description" : "How soon the bank posts transfers, from acceptance to result, over the last days: the share of transfers within each threshold.",
+        "description" : "How soon the bank posts transfers, from acceptance to result, over a calendar month: the share of transfers within each threshold.",
         "properties" : {
+          "ended" : {
+            "description" : "The month is over: its counts are final and its budget is of the actual volume, not a forecast.",
+            "type" : "boolean"
+          },
           "judged" : {
             "description" : "Transfers judged: all counted, but those of minutes left out.",
             "format" : "int64",
             "type" : "integer"
+          },
+          "month" : {
+            "description" : "The UTC calendar month counted.",
+            "example" : "2026-12",
+            "type" : "string"
           },
           "outside" : {
             "description" : "Transfers left out: their minute met a crash or a load above the promised one, with its aftermath.",
@@ -900,7 +964,7 @@
             "type" : "integer"
           },
           "since" : {
-            "description" : "The first hour counted, when later than the window's start; null when the counts cover the whole window or none are in yet.",
+            "description" : "The first hour counted, when later than the month's start; null when the counts cover the month from its start or none are in yet.",
             "format" : "date-time",
             "type" : [ "string", "null" ]
           },
@@ -910,13 +974,9 @@
               "$ref" : "#/components/schemas/Target"
             },
             "type" : "array"
-          },
-          "windowDays" : {
-            "format" : "int32",
-            "type" : "integer"
           }
         },
-        "required" : [ "judged", "outside", "planned", "since", "targets", "windowDays" ],
+        "required" : [ "ended", "judged", "month", "outside", "planned", "since", "targets" ],
         "type" : "object"
       },
       "Pulse" : {
@@ -1000,6 +1060,19 @@
           }
         },
         "required" : [ "from", "points", "series", "stepSeconds" ],
+        "type" : "object"
+      },
+      "ServiceLevels" : {
+        "description" : "Both objectives over one calendar month.",
+        "properties" : {
+          "posting" : {
+            "$ref" : "#/components/schemas/Posting"
+          },
+          "slo" : {
+            "$ref" : "#/components/schemas/Slo"
+          }
+        },
+        "required" : [ "posting", "slo" ],
         "type" : "object"
       },
       "SessionCreated" : {
@@ -1107,15 +1180,15 @@
         "type" : "object"
       },
       "Slo" : {
-        "description" : "The bank's availability to its clients over the last days: the share of their requests that got an answer (2xx or 4xx); busy (503) is a failure.",
+        "description" : "The bank's availability to its clients over a calendar month: the share of their requests that got an answer (2xx or 4xx); busy (503) is a failure.",
         "properties" : {
           "budget" : {
-            "description" : "Failed requests the target allows among the judged ones, rounded down.",
+            "description" : "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.",
             "format" : "int64",
-            "type" : "integer"
+            "type" : [ "integer", "null" ]
           },
           "budgetUsed" : {
-            "description" : "Failed requests as a share of those the target allows; above 1 the target is missed. Null before the first judged request.",
+            "description" : "Failed requests as a share of those the target allows; above 1 the target is missed. Null before the first judged request and without a budget.",
             "format" : "double",
             "type" : [ "number", "null" ]
           },
@@ -1125,11 +1198,15 @@
             "type" : [ "number", "null" ]
           },
           "days" : {
-            "description" : "Judged failed requests by UTC day, the last 30 days at most, oldest first; a day without a counted request is left out.",
+            "description" : "Judged failed requests by UTC day, oldest first; a day without a counted request is left out.",
             "items" : {
               "$ref" : "#/components/schemas/DayCount"
             },
             "type" : "array"
+          },
+          "ended" : {
+            "description" : "The month is over: its counts are final and its budget is of the actual volume, not a forecast.",
+            "type" : "boolean"
           },
           "failed" : {
             "description" : "Judged requests without an answer: busy (503), another 5xx, no connection, or no answer in time.",
@@ -1140,6 +1217,11 @@
             "description" : "Requests judged: all the clients sent, but those of minutes left out; retries included.",
             "format" : "int64",
             "type" : "integer"
+          },
+          "month" : {
+            "description" : "The UTC calendar month counted.",
+            "example" : "2026-12",
+            "type" : "string"
           },
           "outside" : {
             "description" : "Requests left out: their minute met a crash or a load above the promised one, with its aftermath.",
@@ -1157,20 +1239,16 @@
             "type" : [ "number", "null" ]
           },
           "since" : {
-            "description" : "The first hour counted, when later than the window's start; null when the counts cover the whole window or none are in yet.",
+            "description" : "The first hour counted, when later than the month's start; null when the counts cover the month from its start or none are in yet.",
             "format" : "date-time",
             "type" : [ "string", "null" ]
           },
           "target" : {
             "description" : "Share of the judged requests that should get an answer.",
             "type" : "number"
-          },
-          "windowDays" : {
-            "format" : "int32",
-            "type" : "integer"
           }
         },
-        "required" : [ "budget", "budgetUsed", "busyShare", "days", "failed", "judged", "outside", "planned", "share", "since", "target", "windowDays" ],
+        "required" : [ "budget", "budgetUsed", "busyShare", "days", "ended", "failed", "judged", "month", "outside", "planned", "share", "since", "target" ],
         "type" : "object"
       },
       "StatementTotals" : {
@@ -1205,13 +1283,18 @@
       },
       "Target" : {
         "properties" : {
+          "budget" : {
+            "description" : "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.",
+            "format" : "int64",
+            "type" : [ "integer", "null" ]
+          },
           "budgetUsed" : {
-            "description" : "Judged transfers over the threshold, as a share of those the target allows; above 1 the target is missed. Null before the first judged transfer.",
+            "description" : "Judged transfers over the threshold, as a share of those the target allows; above 1 the target is missed. Null before the first judged transfer and without a budget.",
             "format" : "double",
             "type" : [ "number", "null" ]
           },
           "days" : {
-            "description" : "Judged transfers over the threshold by UTC day, the last 30 days at most, oldest first; a day without a counted transfer is left out.",
+            "description" : "Judged transfers over the threshold by UTC day, oldest first; a day without a counted transfer is left out.",
             "items" : {
               "$ref" : "#/components/schemas/DayCount"
             },
@@ -1236,7 +1319,7 @@
             "type" : "integer"
           }
         },
-        "required" : [ "budgetUsed", "days", "share", "target", "thresholdMs", "within" ],
+        "required" : [ "budget", "budgetUsed", "days", "share", "target", "thresholdMs", "within" ],
         "type" : "object"
       },
       "TransferIds" : {
@@ -1501,6 +1584,63 @@
           }
         },
         "summary" : "The bank's charts from monitoring",
+        "tags" : [ "bank-controller" ]
+      }
+    },
+    "/api/bank/service-levels" : {
+      "get" : {
+        "operationId" : "serviceLevels",
+        "parameters" : [ {
+          "description" : "A UTC calendar month, as 2026-11",
+          "in" : "query",
+          "name" : "month",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ServiceLevels"
+                }
+              }
+            },
+            "description" : "The service levels"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description" : "month is not one of the last 12, the current one included"
+          }
+        },
+        "summary" : "The service levels of one of the last 12 months",
+        "tags" : [ "bank-controller" ]
+      }
+    },
+    "/api/bank/service-levels/months" : {
+      "get" : {
+        "operationId" : "months",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MonthList"
+                }
+              }
+            },
+            "description" : "The months"
+          }
+        },
+        "summary" : "The last 12 months: how each kept the objectives",
         "tags" : [ "bank-controller" ]
       }
     },

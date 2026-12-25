@@ -1,6 +1,6 @@
 # ADR 0025: Availability as a share of requests
 
-Status: accepted · Date: 2026-12-01 · Partly supersedes [ADR 0021](0021-one-bank-around-the-clock.md): how availability is measured
+Status: accepted · Date: 2026-12-01 · Partly supersedes [ADR 0021](0021-one-bank-around-the-clock.md): how availability is measured · Partly superseded by [ADR 0027](0027-service-levels-by-calendar-month.md): the window
 
 **Context.** Availability counted good minutes (99 % answered, `503 busy` included). That judged time, not clients: a
 2 s pause across :59/:00 cost two minutes, a day of 0.5 % failures nothing, and a deploy's check failed on a `503`
