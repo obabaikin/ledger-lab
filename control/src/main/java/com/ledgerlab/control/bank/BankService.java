@@ -113,11 +113,6 @@ public class BankService {
         }
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public MonthList months() {
-        return new MonthList(availability.months(clock.now()));
-    }
-
     @Transactional(readOnly = true)
     public PeriodList endedPeriods(int limit) {
         if (limit < 1 || limit > MAX_PERIODS) {

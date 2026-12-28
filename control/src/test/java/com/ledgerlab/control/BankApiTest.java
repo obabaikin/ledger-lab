@@ -316,9 +316,6 @@ class BankApiTest extends BankIntegrationTest {
                     "days", List.of(mapOf("day", day, "count", 40))),
                 mapOf("thresholdMs", 5000, "target", 0.99, "within", 995, "share", 0.995, "budget", 10, "budgetUsed", 0.5,
                     "days", List.of(mapOf("day", day, "count", 5))))));
-        assertThat(get("/api/bank/service-levels/months").getBody()).isEqualTo(mapOf("months", List.of(mapOf(
-            "month", last.toString(), "ended", true, "availability", mapOf("share", 0.99925, "budgetUsed", 0.75),
-            "posting", List.of(mapOf("share", 0.96, "budgetUsed", 0.8), mapOf("share", 0.995, "budgetUsed", 0.5))))));
         var now = (Map<?, ?>) bank().get("slo");
         assertThat(now.get("month")).isEqualTo(current.toString());
         assertThat(now.get("ended")).isEqualTo(false);

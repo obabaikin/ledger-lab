@@ -90,6 +90,7 @@ public class AvailabilityRepository {
     public record DayCounts(
         LocalDate day,
         long requestsCounted,
+        long requestsJudged,
         long requestsFailed,
         long postedJudged,
         long postedWithinTypical,
@@ -233,15 +234,15 @@ public class AvailabilityRepository {
                 FROM availability_hours WHERE hour >= CAST(:from AS timestamptz) AND hour < CAST(:to AS timestamptz)
                 GROUP BY 1
             ), days AS (
-                SELECT day, requests_judged + requests_planned + requests_outside AS requests_counted, requests_failed,
+                SELECT day, requests_judged + requests_planned + requests_outside AS requests_counted, requests_judged, requests_failed,
                        posted_judged, posted_within_typical, posted_within_tail, posted_planned + posted_outside AS posted_left_out
                 FROM recent
                 UNION ALL
-                SELECT day, requests_judged + requests_planned + requests_outside, requests_failed,
+                SELECT day, requests_judged + requests_planned + requests_outside, requests_judged, requests_failed,
                        posted_judged, posted_within_typical, posted_within_tail, posted_planned + posted_outside
                 FROM older
             )
-            SELECT day, sum(requests_counted) AS requests_counted, sum(requests_failed) AS requests_failed,
+            SELECT day, sum(requests_counted) AS requests_counted, sum(requests_judged) AS requests_judged, sum(requests_failed) AS requests_failed,
                    sum(posted_judged) AS posted_judged, sum(posted_within_typical) AS posted_within_typical,
                    sum(posted_within_tail) AS posted_within_tail, sum(posted_left_out) AS posted_left_out
             FROM days GROUP BY day HAVING sum(requests_counted) + sum(posted_judged) + sum(posted_left_out) > 0 ORDER BY day
@@ -250,7 +251,7 @@ public class AvailabilityRepository {
             .param("to", Timestamp.from(to))
             .query((rs, rowNum) -> new DayCounts(
                 rs.getTimestamp("day").toInstant().atOffset(ZoneOffset.UTC).toLocalDate(), rs.getLong("requests_counted"),
-                rs.getLong("requests_failed"), rs.getLong("posted_judged"), rs.getLong("posted_within_typical"),
+                rs.getLong("requests_judged"), rs.getLong("requests_failed"), rs.getLong("posted_judged"), rs.getLong("posted_within_typical"),
                 rs.getLong("posted_within_tail"), rs.getLong("posted_left_out")))
             .list();
     }

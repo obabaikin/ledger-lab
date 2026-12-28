@@ -12,10 +12,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.stream.IntStream;
+import java.util.function.ToLongFunction;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,32 +89,9 @@ public class Availability {
         return new ServiceLevels(slo(month, counts, days, now), posting(month, counts, days, now));
     }
 
-    /** The last {@link #MONTHS_SERVED} months, oldest first; a month without a count is left out. */
-    public List<MonthLevels> months(Instant now) {
-        var current = monthOf(now);
-        return IntStream.rangeClosed(1 - MONTHS_SERVED, 0)
-            .mapToObj(current::plusMonths)
-            .flatMap(month -> monthLevels(month, now).stream())
-            .toList();
-    }
-
     public static boolean serves(YearMonth month, Instant now) {
         var current = monthOf(now);
         return !month.isAfter(current) && month.isAfter(current.minusMonths(MONTHS_SERVED));
-    }
-
-    private Optional<MonthLevels> monthLevels(YearMonth month, Instant now) {
-        var counts = counts(month);
-        if (counts.total() == 0 && counts.postingSince() == null) {
-            return Optional.empty();
-        }
-        var slo = slo(month, counts, List.of(), now);
-        var posting = posting(month, counts, List.of(), now);
-        return Optional.of(new MonthLevels(
-            slo.month(),
-            slo.ended(),
-            new MonthLevels.Level(slo.share(), slo.budgetUsed()),
-            posting.targets().stream().map(target -> new MonthLevels.Level(target.share(), target.budgetUsed())).toList()));
     }
 
     private AvailabilityRepository.Counts counts(YearMonth month) {
@@ -134,20 +111,30 @@ public class Availability {
     }
 
     /**
-     * What the month will have judged by its end if the rest of it is as busy as its counted part; the actual count once
-     * it is over. Null in the first day counted: a night alone would forecast too little.
+     * What the month will have judged by its end if the rest of it is as busy as its days before today; the actual count
+     * once it is over. Today is left out so that the budget stays the same all day. Null before a whole day is counted:
+     * a night alone would forecast too little.
      */
-    private static @Nullable BigDecimal judgedByMonthEnd(YearMonth month, long judged, @Nullable Instant since, Instant now) {
+    private static @Nullable BigDecimal judgedByMonthEnd(
+        YearMonth month, long judged, List<AvailabilityRepository.DayCounts> days, ToLongFunction<AvailabilityRepository.DayCounts> judgedOfDay,
+        @Nullable Instant since, Instant now
+    ) {
         if (ended(month, now)) {
             return BigDecimal.valueOf(judged);
         }
         var from = since == null ? startOf(month) : since;
-        var counted = Duration.between(from, now);
+        var midnight = now.truncatedTo(ChronoUnit.DAYS);
+        var counted = Duration.between(from, midnight);
         if (counted.compareTo(FORECAST_AFTER) < 0) {
             return null;
         }
+        var today = midnight.atOffset(ZoneOffset.UTC).toLocalDate();
+        var judgedBeforeToday = days.stream().filter(day -> day.day().isBefore(today)).mapToLong(judgedOfDay).sum();
+        if (judgedBeforeToday == 0 && judged > 0) {
+            return null;
+        }
         var whole = Duration.between(from, startOf(month.plusMonths(1)));
-        return BigDecimal.valueOf(judged)
+        return BigDecimal.valueOf(judgedBeforeToday)
             .multiply(BigDecimal.valueOf(whole.toSeconds()))
             .divide(BigDecimal.valueOf(counted.toSeconds()), MathContext.DECIMAL64);
     }
@@ -176,7 +163,7 @@ public class Availability {
     private Slo slo(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
         var judged = counts.requestsJudged();
         var failed = counts.requestsFailed();
-        var budget = Budget.of(judgedByMonthEnd(month, judged, counts.requestsSince(), now), props.sloTarget(), failed);
+        var budget = Budget.of(judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::requestsJudged, counts.requestsSince(), now), props.sloTarget(), failed);
         return new Slo(
             props.sloTarget(),
             month.toString(),
@@ -196,7 +183,7 @@ public class Availability {
     private Posting posting(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
         var counted = days.stream().filter(day -> day.postedJudged() + day.postedLeftOut() > 0).toList();
         var judged = counts.postedJudged();
-        var byMonthEnd = judgedByMonthEnd(month, judged, counts.postingSince(), now);
+        var byMonthEnd = judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::postedJudged, counts.postingSince(), now);
         return new Posting(
             month.toString(),
             ended(month, now),

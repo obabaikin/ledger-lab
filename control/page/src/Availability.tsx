@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { api, type BankView, type MonthLevels, type ServiceLevels } from './api/client'
+import { api, type BankView, type ServiceLevels } from './api/client'
 import { REPOSITORY_URL } from './Diagram'
 import { count, dayAndMonth, hoursMinutes, monthAndYear, MS_PER_SECOND, percent, percentDown, utcDayAndMonth } from './format'
 import type { Section } from './sections'
@@ -22,7 +22,6 @@ const ZERO_HEIGHT = 1
 const MONTHS_LISTED = 12
 const LEVELS_POLL_MS = 60_000
 const CURRENT = 'current'
-const LAST_MONTHS = 'last-months'
 const SLO: Section = 'slo'
 const SLO_URL = `${REPOSITORY_URL}/blob/main/docs/guides/slo.md`
 
@@ -231,39 +230,6 @@ function MonthCards({ slo, posting }: ServiceLevels) {
   )
 }
 
-type MonthLevel = MonthLevels['availability']
-
-function MonthsCard(props: { testId: string; title: string; goal: string; current: string; months: { month: string; ended: boolean; level: MonthLevel | undefined }[] }) {
-  const byMonth = new Map(props.months.map((m) => [m.month, m.level]))
-  const ended = props.months.flatMap((m) => (m.ended && m.level?.budgetUsed != null ? [m.level.budgetUsed] : []))
-  const kept = ended.filter((used) => used <= WHOLE_BUDGET).length
-  const slots = Array.from({ length: MONTHS_LISTED }, (_, i): Slot => {
-    const month = monthsBack(props.current, MONTHS_LISTED - 1 - i)
-    const found = byMonth.get(month)
-    if (found?.budgetUsed == null || found.share === null) return null
-    const label = t.availability.monthUsed(monthAndYear(month), percent(found.budgetUsed, BUDGET_DIGITS), percentDown(found.share, VALUE_DIGITS))
-    return { key: month, value: found.budgetUsed, label }
-  })
-  const state = kept === ended.length ? 'ok' : 'bad'
-  return (
-    <div className="sloCard" data-testid={props.testId}>
-      <h4>{props.title}</h4>
-      <p className="sloValue" data-testid={`${props.testId}-value`}>
-        {ended.length > 0 && <span className={`dot ${state}`} role="img" aria-label={t.availability.outcome[state]} />}
-        {ended.length === 0 ? t.availability.notMeasured : t.availability.keptMonths(count(kept), count(ended.length))}
-      </p>
-      <p className="cap">{t.availability.ofMonths(props.goal)}</p>
-      <Bars
-        slots={slots}
-        mark={{ value: WHOLE_BUDGET, within: t.availability.budgetByMonthWithLine, above: t.availability.budgetByMonth }}
-        from={monthAndYear(monthsBack(props.current, MONTHS_LISTED - 1))}
-        to={monthAndYear(props.current)}
-        state={state}
-      />
-    </div>
-  )
-}
-
 function useLevels<T>(read: () => Promise<T>): { view: T | null; lost: boolean } {
   const [view, setView] = useState<T | null>(null)
   const [lost, setLost] = useState(false)
@@ -291,24 +257,6 @@ function PastMonth({ month }: { month: string }) {
   )
 }
 
-function LastMonths({ slo, posting }: ServiceLevels) {
-  const { view, lost } = useLevels(api.months)
-  const of = (pick: (m: MonthLevels) => MonthLevel | undefined) => view?.months.map((m) => ({ month: m.month, ended: m.ended, level: pick(m) })) ?? []
-  return (
-    <>
-      {lost && <Unavailable />}
-      {view && (
-        <div className="sloCards">
-          <MonthsCard testId="slo-availability" title={t.availability.availabilityTitle} goal={availabilityGoal(slo)} current={slo.month} months={of((m) => m.availability)} />
-          {posting.targets.map((target, index) => (
-            <MonthsCard key={target.thresholdMs} testId={postingTestId(index)} title={postingTitle(target)} goal={postingGoal(target)} current={slo.month} months={of((m) => m.posting[index])} />
-          ))}
-        </div>
-      )}
-    </>
-  )
-}
-
 function pastMonths(startedAt: string | null, current: string): string[] {
   if (startedAt === null) return []
   const first = monthsBack(startedAt, 0)
@@ -331,13 +279,10 @@ export function Availability({ bank }: { bank: BankView }) {
               {monthAndYear(month)}
             </option>
           ))}
-          <option value={LAST_MONTHS}>{t.availability.lastMonths}</option>
         </select>
       </label>
       {picked === CURRENT ? (
         <MonthCards slo={slo} posting={posting} />
-      ) : picked === LAST_MONTHS ? (
-        <LastMonths slo={slo} posting={posting} />
       ) : (
         <PastMonth key={picked} month={picked} />
       )}

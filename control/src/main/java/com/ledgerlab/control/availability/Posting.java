@@ -35,7 +35,7 @@ public record Posting(
         long within,
         @Schema(description = "within / judged; null before the first judged transfer.", nullable = true)
         @Nullable Double share,
-        @Schema(description = "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.", nullable = true)
+        @Schema(description = "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC. Null until 24 h are counted by a midnight.", nullable = true)
         @Nullable Long budget,
         @Schema(description = "Judged transfers over the threshold, as a share of those the target allows; above 1 the target is missed. Null before the first judged transfer and without a budget.", nullable = true)
         @Nullable Double budgetUsed,

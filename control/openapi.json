@@ -527,61 +527,6 @@
         "required" : [ "bank", "client", "transferId" ],
         "type" : "object"
       },
-      "MonthLevel" : {
-        "properties" : {
-          "budgetUsed" : {
-            "description" : "Share of the month's budget used; above 1 the objective is missed. Null without a budget.",
-            "format" : "double",
-            "type" : [ "number", "null" ]
-          },
-          "share" : {
-            "description" : "The share the objective is about; null without a judged request or transfer.",
-            "format" : "double",
-            "type" : [ "number", "null" ]
-          }
-        },
-        "required" : [ "budgetUsed", "share" ],
-        "type" : "object"
-      },
-      "MonthLevels" : {
-        "description" : "How a calendar month kept each objective.",
-        "properties" : {
-          "availability" : {
-            "$ref" : "#/components/schemas/MonthLevel"
-          },
-          "ended" : {
-            "description" : "The month is over: its numbers are final.",
-            "type" : "boolean"
-          },
-          "month" : {
-            "description" : "The UTC calendar month.",
-            "example" : "2026-11",
-            "type" : "string"
-          },
-          "posting" : {
-            "description" : "One per threshold, the shortest first.",
-            "items" : {
-              "$ref" : "#/components/schemas/MonthLevel"
-            },
-            "type" : "array"
-          }
-        },
-        "required" : [ "availability", "ended", "month", "posting" ],
-        "type" : "object"
-      },
-      "MonthList" : {
-        "properties" : {
-          "months" : {
-            "description" : "The last 12 months at most, oldest first, the current one last; a month without a count is left out.",
-            "items" : {
-              "$ref" : "#/components/schemas/MonthLevels"
-            },
-            "type" : "array"
-          }
-        },
-        "required" : [ "months" ],
-        "type" : "object"
-      },
       "Operator" : {
         "description" : "Who runs the site.",
         "properties" : {
@@ -1183,7 +1128,7 @@
         "description" : "The bank's availability to its clients over a calendar month: the share of their requests that got an answer (2xx or 4xx); busy (503) is a failure.",
         "properties" : {
           "budget" : {
-            "description" : "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.",
+            "description" : "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC. Null until 24 h are counted by a midnight.",
             "format" : "int64",
             "type" : [ "integer", "null" ]
           },
@@ -1284,7 +1229,7 @@
       "Target" : {
         "properties" : {
           "budget" : {
-            "description" : "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. Null while there is no forecast, in the first 24 h counted.",
+            "description" : "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC. Null until 24 h are counted by a midnight.",
             "format" : "int64",
             "type" : [ "integer", "null" ]
           },
@@ -1622,25 +1567,6 @@
           }
         },
         "summary" : "The service levels of one of the last 12 months",
-        "tags" : [ "bank-controller" ]
-      }
-    },
-    "/api/bank/service-levels/months" : {
-      "get" : {
-        "operationId" : "months",
-        "responses" : {
-          "200" : {
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/MonthList"
-                }
-              }
-            },
-            "description" : "The months"
-          }
-        },
-        "summary" : "The last 12 months: how each kept the objectives",
         "tags" : [ "bank-controller" ]
       }
     },
