@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ledgerlab.control.availability.Availability;
 import com.ledgerlab.control.availability.AvailabilityRepository;
 import com.ledgerlab.control.availability.DayCount;
-import com.ledgerlab.control.availability.MonthLevels;
 import com.ledgerlab.control.availability.Posting;
 import com.ledgerlab.control.availability.ServiceLevels;
 import com.ledgerlab.control.availability.Slo;
@@ -595,15 +594,36 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("the last 12 months are listed oldest first with their shares and budgets used, a month without a count left out")
-    void the_last_12_months_are_listed_oldest_first_with_their_shares_and_budgets_used_a_month_without_a_count_left_out() {
-        hour(Instant.parse("2025-11-30T23:00:00Z"), 1000, 1000);
-        hour(Instant.parse("2025-12-01T00:00:00Z"), 1_000_000, 500);
-        hour(MONTH_START, 1_000_000, 0);
+    @DisplayName("the forecast budget stays the same all day, whatever today counts, and changes at 00:00 UTC; the failed ones count at once")
+    void the_forecast_budget_stays_the_same_all_day_whatever_today_counts_and_changes_at_midnight_utc_the_failed_ones_count_at_once() {
+        var today = MONTH_START.plus(Duration.ofDays(2));
+        hour(MONTH_START, 2_000_000, 100);
+        alsoPosted(MONTH_START, 2_000_000);
 
-        assertThat(availability.months(NOW)).containsExactly(
-            new MonthLevels("2025-12", true, new MonthLevels.Level(0.9995, 0.5), List.of(new MonthLevels.Level(null, null), new MonthLevels.Level(null, null))),
-            new MonthLevels("2026-11", false, new MonthLevels.Level(1.0, 0.0), List.of(new MonthLevels.Level(null, null), new MonthLevels.Level(null, null))));
+        var atMidnight = availability.objectives(today);
+        hour(today, 10_000_000, 500);
+        alsoPosted(today, 10_000_000);
+        var inTheEvening = availability.objectives(today.plus(Duration.ofHours(23)));
+        var nextDay = availability.objectives(today.plus(Duration.ofDays(1)));
+
+        assertThat(atMidnight.slo().budget()).isEqualTo(30_000);
+        assertThat(inTheEvening.slo().budget()).isEqualTo(30_000);
+        assertThat(inTheEvening.slo().failed()).isEqualTo(600);
+        assertThat(inTheEvening.slo().budgetUsed()).isEqualTo(0.02);
+        assertThat(nextDay.slo().budget()).isEqualTo(120_000);
+        assertThat(typical(atMidnight.posting()).budget()).isEqualTo(1_500_000);
+        assertThat(typical(inTheEvening.posting()).budget()).isEqualTo(1_500_000);
+        assertThat(typical(nextDay.posting()).budget()).isEqualTo(6_000_000);
+    }
+
+    @Test
+    @DisplayName("a month counted from the middle of a day is forecast from the first midnight with 24 h counted")
+    void a_month_counted_from_the_middle_of_a_day_is_forecast_from_the_first_midnight_with_24_h_counted() {
+        var first = Instant.parse("2026-11-16T12:00:00Z");
+        hour(first, 1_000_000, 0);
+
+        assertThat(availability.objectives(Instant.parse("2026-11-17T23:59:59Z")).slo().budget()).isNull();
+        assertThat(availability.objectives(Instant.parse("2026-11-18T00:00:00Z")).slo().budget()).isEqualTo(9_666);
     }
 
     @Test
@@ -669,6 +689,13 @@ class AvailabilityTest extends IntegrationTest {
             .param("total", 60 * REQUESTS)
             .param("judged", judged)
             .param("withinTypical", withinTypical)
+            .update();
+    }
+
+    private void alsoPosted(Instant hour, long judged) {
+        jdbc.sql("UPDATE availability_hours SET posted_judged = :judged, posted_within_typical = :judged, posted_within_tail = :judged WHERE hour = :hour")
+            .param("judged", judged)
+            .param("hour", Timestamp.from(hour))
             .update();
     }
 

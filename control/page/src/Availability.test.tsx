@@ -332,16 +332,16 @@ describe('the month menu', () => {
   }
   const menu = () => screen.getByRole('combobox')
 
-  it('list the month under way, the months before it back to the start of the bank, and the last 12 months', () => {
+  it('list the month under way, the months before it back to the start of the bank', () => {
     render(<Availability bank={december()} />)
 
-    expect(within(menu()).getAllByRole('option').map((o) => o.textContent)).toEqual(['Dec 2026', 'Nov 2026', 'Oct 2026', en.availability.lastMonths])
+    expect(within(menu()).getAllByRole('option').map((o) => o.textContent)).toEqual(['Dec 2026', 'Nov 2026', 'Oct 2026'])
   })
 
   it('list no more than 12 months of a bank that is older', () => {
     render(<Availability bank={{ ...december(), startedAt: '2024-01-01T00:00:00Z' }} />)
 
-    const months = within(menu()).getAllByRole('option').slice(0, -1).map((o) => o.textContent)
+    const months = within(menu()).getAllByRole('option').map((o) => o.textContent)
     expect(months).toHaveLength(12)
     expect(months.at(-1)).toBe('Jan 2026')
   })
@@ -365,34 +365,6 @@ describe('the month menu', () => {
 
     fireEvent.change(menu(), { target: { value: 'current' } })
     expect(screen.getByTestId('slo-availability-value')).toHaveTextContent('99.8300 %')
-  })
-
-  it('show the last 12 months as a bar of the budget used each, with how many months over kept the SLO', async () => {
-    const level = (share: number, budgetUsed: number) => ({ share, budgetUsed })
-    fakeControl({
-      'GET /api/bank/service-levels/months': {
-        status: 200,
-        body: {
-          months: [
-            { month: '2026-10', ended: true, availability: level(0.9988, 1.2), posting: [level(1, 0), level(1, 0)] },
-            { month: '2026-11', ended: true, availability: level(0.99975, 0.25), posting: [level(1, 0), level(1, 0)] },
-            { month: '2026-12', ended: false, availability: level(0.9994, 0.6), posting: [level(1, 0), level(1, 0)] },
-          ],
-        },
-      },
-    })
-    render(<Availability bank={december()} />)
-
-    fireEvent.change(menu(), { target: { value: 'last-months' } })
-
-    expect(await screen.findByTestId('slo-availability-value')).toHaveTextContent(en.availability.keptMonths('1', '2'))
-    expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent(en.availability.keptMonths('2', '2'))
-    const card = within(screen.getByTestId('slo-availability'))
-    const bars = card.getAllByTestId('day-bar')
-    expect(bars.map((b) => b.getAttribute('x'))).toEqual([String(9 * 12), String(10 * 12), String(11 * 12)])
-    expect(bars[1]).toHaveAccessibleName(en.availability.monthUsed('Nov 2026', '25.0 %', '99.9750 %'))
-    expect(Number(card.getByTestId('even-pace').getAttribute('y1'))).toBeCloseTo(40 - 40 / 1.2)
-    expect(dayCaps('slo-availability')).toBe('Jan 2026' + en.availability.budgetByMonthWithLine + 'Dec 2026')
   })
 
   it('say so when a month cannot be read', async () => {

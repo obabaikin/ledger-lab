@@ -3,7 +3,6 @@ package com.ledgerlab.control.api;
 import com.ledgerlab.control.availability.ServiceLevels;
 import com.ledgerlab.control.bank.BankService;
 import com.ledgerlab.control.bank.BankView;
-import com.ledgerlab.control.bank.MonthList;
 import com.ledgerlab.control.bank.PeriodDetails;
 import com.ledgerlab.control.bank.PeriodList;
 import com.ledgerlab.control.bank.SeriesService;
@@ -49,13 +48,6 @@ public class BankController {
     @GetMapping("/service-levels")
     public ServiceLevels serviceLevels(@Parameter(description = "A UTC calendar month, as 2026-11") @RequestParam String month) {
         return bank.serviceLevels(month);
-    }
-
-    @Operation(summary = "The last 12 months: how each kept the objectives")
-    @ApiResponse(responseCode = "200", description = "The months")
-    @GetMapping("/service-levels/months")
-    public MonthList months() {
-        return bank.months();
     }
 
     @Operation(summary = "The last periods that are over")

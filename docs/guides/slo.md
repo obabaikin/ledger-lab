@@ -18,11 +18,12 @@ rounded down. The budget of a time to posting SLO is the transfers it allows ove
 for 3 s, 1 % for 5 s.
 
 - **A month that is over** has the budget of what it judged; the page shows how much of it was used.
-- **The month under way** has the budget of the volume forecast for all of it: `judged × whole month / time counted`.
-  The page shows how much is left. Only the volume is forecast: the shares and the failures are as counted. There is no
-  forecast in the first 24 h, as the load of a night alone is too low.
+- **The month under way** has the budget of the volume forecast for all of it: `judged before today × whole month / time
+  counted before today`. It changes once a day, at 00:00 UTC. The page shows how much is left. Only the volume is
+  forecast: the shares and the failures are as counted. There is no forecast before a midnight with 24 h counted, as the
+  load of a night alone is too low.
 - **A month counted from a later day** (the bank's first) starts on that day, for its budget and its forecast.
-- The page lists the last 12 months ([ADR 0027](../adr/0027-service-levels-by-calendar-month.md)).
+- The page shows any of the last 12 months ([ADR 0027](../adr/0027-service-levels-by-calendar-month.md)).
 
 ## Availability
 
