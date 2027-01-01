@@ -64,8 +64,8 @@ maintenance:
 slo:
   # Gateway histogram has a bucket at each threshold (docs/guides/slo.md).
   posting:
-    typical: {threshold: 3s, target: "0.95"}
-    tail: {threshold: 5s, target: "0.99"}
+    typical: {threshold: 3s, target: "0.999"}
+    tail: {threshold: 5s, target: "0.9995"}
 
 # Roles are created only on an empty volume: a later change needs ALTER ROLE by hand (monitor excepted).
 passwords:

@@ -15,12 +15,14 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.util.function.SingletonSupplier;
 
 @Service
 public class Availability {
@@ -86,7 +88,8 @@ public class Availability {
     public ServiceLevels objectives(YearMonth month, Instant now) {
         var counts = counts(month);
         var days = minutes.byDayBetween(startOf(month), startOf(month.plusMonths(1)), rules);
-        return new ServiceLevels(slo(month, counts, days, now), posting(month, counts, days, now));
+        var monthBefore = SingletonSupplier.of(() -> counts(month.minusMonths(1)));
+        return new ServiceLevels(slo(month, counts, days, monthBefore, now), posting(month, counts, days, monthBefore, now));
     }
 
     public static boolean serves(YearMonth month, Instant now) {
@@ -110,14 +113,16 @@ public class Availability {
         return !startOf(month.plusMonths(1)).isAfter(now);
     }
 
+    private record Volume(long judged, @Nullable Instant since) {}
+
     /**
      * What the month will have judged by its end if the rest of it is as busy as its days before today; the actual count
-     * once it is over. Today is left out so that the budget stays the same all day. Null before a whole day is counted:
-     * a night alone would forecast too little.
+     * once it is over. Today is left out so that the budget stays the same all day. Before a whole day is counted, or with
+     * nothing judged in the days before, as busy as the month before: a night alone would forecast too little.
      */
     private static @Nullable BigDecimal judgedByMonthEnd(
         YearMonth month, long judged, List<AvailabilityRepository.DayCounts> days, ToLongFunction<AvailabilityRepository.DayCounts> judgedOfDay,
-        @Nullable Instant since, Instant now
+        @Nullable Instant since, Supplier<Volume> monthBefore, Instant now
     ) {
         if (ended(month, now)) {
             return BigDecimal.valueOf(judged);
@@ -126,29 +131,43 @@ public class Availability {
         var midnight = now.truncatedTo(ChronoUnit.DAYS);
         var counted = Duration.between(from, midnight);
         if (counted.compareTo(FORECAST_AFTER) < 0) {
-            return null;
+            return asBusyAs(monthBefore.get(), month);
         }
         var today = midnight.atOffset(ZoneOffset.UTC).toLocalDate();
         var judgedBeforeToday = days.stream().filter(day -> day.day().isBefore(today)).mapToLong(judgedOfDay).sum();
-        if (judgedBeforeToday == 0 && judged > 0) {
+        if (judgedBeforeToday == 0) {
+            return asBusyAs(monthBefore.get(), month);
+        }
+        return spread(judgedBeforeToday, counted, Duration.between(from, startOf(month.plusMonths(1))));
+    }
+
+    private static @Nullable BigDecimal asBusyAs(Volume monthBefore, YearMonth month) {
+        if (monthBefore.judged() == 0 || monthBefore.since() == null) {
             return null;
         }
-        var whole = Duration.between(from, startOf(month.plusMonths(1)));
-        return BigDecimal.valueOf(judgedBeforeToday)
+        var counted = Duration.between(monthBefore.since(), startOf(month));
+        if (counted.compareTo(FORECAST_AFTER) < 0) {
+            return null;
+        }
+        return spread(monthBefore.judged(), counted, Duration.between(startOf(month), startOf(month.plusMonths(1))));
+    }
+
+    private static BigDecimal spread(long judged, Duration counted, Duration whole) {
+        return BigDecimal.valueOf(judged)
             .multiply(BigDecimal.valueOf(whole.toSeconds()))
             .divide(BigDecimal.valueOf(counted.toSeconds()), MathContext.DECIMAL64);
     }
 
     private record Budget(@Nullable Long allowed, @Nullable Double used) {
 
-        static Budget of(@Nullable BigDecimal judgedByMonthEnd, BigDecimal target, long spent) {
+        static Budget of(@Nullable BigDecimal judgedByMonthEnd, BigDecimal target, long judged, long spent) {
             if (judgedByMonthEnd == null || judgedByMonthEnd.signum() == 0) {
                 return new Budget(judgedByMonthEnd == null ? null : 0L, null);
             }
             var allowed = judgedByMonthEnd.multiply(BigDecimal.ONE.subtract(target));
             return new Budget(
                 allowed.setScale(0, RoundingMode.DOWN).longValueExact(),
-                BigDecimal.valueOf(spent).divide(allowed, MathContext.DECIMAL64).doubleValue());
+                judged == 0 ? null : BigDecimal.valueOf(spent).divide(allowed, MathContext.DECIMAL64).doubleValue());
         }
     }
 
@@ -160,10 +179,15 @@ public class Availability {
         return since != null && since.isAfter(startOf(month)) ? since : null;
     }
 
-    private Slo slo(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
+    private Slo slo(
+        YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days,
+        Supplier<AvailabilityRepository.Counts> monthBefore, Instant now
+    ) {
         var judged = counts.requestsJudged();
         var failed = counts.requestsFailed();
-        var budget = Budget.of(judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::requestsJudged, counts.requestsSince(), now), props.sloTarget(), failed);
+        var byMonthEnd = judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::requestsJudged, counts.requestsSince(),
+            () -> new Volume(monthBefore.get().requestsJudged(), monthBefore.get().requestsSince()), now);
+        var budget = Budget.of(byMonthEnd, props.sloTarget(), judged, failed);
         return new Slo(
             props.sloTarget(),
             month.toString(),
@@ -180,10 +204,14 @@ public class Availability {
             days.stream().filter(day -> day.requestsCounted() > 0).map(day -> new DayCount(day.day(), day.requestsFailed())).toList());
     }
 
-    private Posting posting(YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days, Instant now) {
+    private Posting posting(
+        YearMonth month, AvailabilityRepository.Counts counts, List<AvailabilityRepository.DayCounts> days,
+        Supplier<AvailabilityRepository.Counts> monthBefore, Instant now
+    ) {
         var counted = days.stream().filter(day -> day.postedJudged() + day.postedLeftOut() > 0).toList();
         var judged = counts.postedJudged();
-        var byMonthEnd = judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::postedJudged, counts.postingSince(), now);
+        var byMonthEnd = judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::postedJudged, counts.postingSince(),
+            () -> new Volume(monthBefore.get().postedJudged(), monthBefore.get().postingSince()), now);
         return new Posting(
             month.toString(),
             ended(month, now),
@@ -201,7 +229,7 @@ public class Availability {
     private static Posting.Target target(
         ControlProperties.Target target, long judged, long within, @Nullable BigDecimal judgedByMonthEnd, List<DayCount> days
     ) {
-        var budget = Budget.of(judgedByMonthEnd, target.target(), judged - within);
+        var budget = Budget.of(judgedByMonthEnd, target.target(), judged, judged - within);
         return new Posting.Target(
             target.threshold().toMillis(), target.target(), within, share(within, judged), budget.allowed(), budget.used(), days);
     }

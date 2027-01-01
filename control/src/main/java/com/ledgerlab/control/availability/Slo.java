@@ -20,7 +20,7 @@ public record Slo(
     long judged,
     @Schema(description = "Judged requests without an answer: busy (503), another 5xx, no connection, or no answer in time.")
     long failed,
-    @Schema(description = "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC. Null until 24 h are counted by a midnight.", nullable = true)
+    @Schema(description = "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC; until a midnight with 24 h counted and something judged, of the month before. Null if that has less than 24 h counted or nothing judged.", nullable = true)
     @Nullable Long budget,
     @Schema(description = "(judged - failed) / judged; null before the first judged request.", nullable = true)
     @Nullable Double share,

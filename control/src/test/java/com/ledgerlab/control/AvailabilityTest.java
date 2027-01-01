@@ -197,7 +197,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(slo.budgetUsed()).isNull();
         assertThat(slo.busyShare()).isNull();
         assertThat(slo.judged()).isZero();
-        assertThat(slo.budget()).isZero();
+        assertThat(slo.budget()).isNull();
         assertThat(slo.since()).isNull();
         assertThat(slo.month()).isEqualTo("2026-11");
         assertThat(slo.target()).isEqualByComparingTo("0.999");
@@ -233,7 +233,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(posting.month()).isEqualTo("2026-11");
         assertThat(posting.targets()).extracting(Posting.Target::thresholdMs).containsExactly(3000L, 5000L);
         assertThat(posting.targets()).extracting(Posting.Target::target).usingElementComparator(BigDecimal::compareTo)
-            .containsExactly(new BigDecimal("0.95"), new BigDecimal("0.99"));
+            .containsExactly(new BigDecimal("0.999"), new BigDecimal("0.9995"));
         assertThat(posting.targets()).allSatisfy(target -> {
             assertThat(target.share()).isNull();
             assertThat(target.budgetUsed()).isNull();
@@ -241,30 +241,30 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("1000 transfers, 40 over 3 s and 5 over 5 s, no events: 96 % within 3 s and 99.5 % within 5 s, 80 % and 50 % of the budgets used")
-    void a_thousand_transfers_40_over_3_s_and_5_over_5_s_no_events_96_percent_within_3_s_and_99_5_percent_within_5_s() {
-        postedMinute(minuteAgo(3), 0, 600L, 600L - 30, 600L - 3);
-        postedMinute(minuteAgo(2), 0, 400L, 400L - 10, 400L - 2);
+    @DisplayName("20,000 transfers, 16 over 3 s and 5 over 5 s, no events: 99.92 % within 3 s and 99.975 % within 5 s, 80 % and 50 % of the budgets used")
+    void twenty_thousand_transfers_16_over_3_s_and_5_over_5_s_no_events_99_92_percent_within_3_s_and_99_975_percent_within_5_s() {
+        postedMinute(minuteAgo(3), 0, 12_000L, 12_000L - 10, 12_000L - 3);
+        postedMinute(minuteAgo(2), 0, 8_000L, 8_000L - 6, 8_000L - 2);
 
         var posting = onceOver().posting();
 
-        assertThat(posting.judged()).isEqualTo(1000);
-        assertThat(typical(posting).within()).isEqualTo(960);
-        assertThat(typical(posting).share()).isEqualTo(0.96);
+        assertThat(posting.judged()).isEqualTo(20_000);
+        assertThat(typical(posting).within()).isEqualTo(19_984);
+        assertThat(typical(posting).share()).isEqualTo(0.9992);
         assertThat(typical(posting).budgetUsed()).isEqualTo(0.8);
-        assertThat(tail(posting).share()).isEqualTo(0.995);
+        assertThat(tail(posting).share()).isEqualTo(0.99975);
         assertThat(tail(posting).budgetUsed()).isEqualTo(0.5);
         assertThat(slo().failed()).isZero();
     }
 
     @Test
-    @DisplayName("exactly 95.00 % within 3 s uses exactly the whole budget: the target is met")
-    void exactly_95_percent_within_3_s_uses_exactly_the_whole_budget_the_target_is_met() {
-        postedMinute(minuteAgo(2), 0, TRANSFERS, TRANSFERS * 95 / 100, TRANSFERS);
+    @DisplayName("exactly 99.90 % within 3 s uses exactly the whole budget: the target is met")
+    void exactly_99_9_percent_within_3_s_uses_exactly_the_whole_budget_the_target_is_met() {
+        postedMinute(minuteAgo(2), 0, TRANSFERS, TRANSFERS * 999 / 1000, TRANSFERS);
 
         var typical = typical(onceOver().posting());
 
-        assertThat(typical.share()).isEqualTo(0.95);
+        assertThat(typical.share()).isEqualTo(0.999);
         assertThat(typical.budgetUsed()).isEqualTo(1.0);
     }
 
@@ -562,8 +562,8 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(levels.slo().failed()).isEqualTo(30_000);
         assertThat(levels.slo().budgetUsed()).isEqualTo(0.025);
         assertThat(levels.slo().share()).isEqualTo(0.999625);
-        assertThat(typical(levels.posting()).budget()).isEqualTo(750_000);
-        assertThat(tail(levels.posting()).budget()).isEqualTo(150_000);
+        assertThat(typical(levels.posting()).budget()).isEqualTo(15_000);
+        assertThat(tail(levels.posting()).budget()).isEqualTo(7_500);
     }
 
     @Test
@@ -581,8 +581,8 @@ class AvailabilityTest extends IntegrationTest {
     }
 
     @Test
-    @DisplayName("in the first 24 h counted there is no forecast: no budget and no budget used, but the share is there")
-    void in_the_first_24_h_counted_there_is_no_forecast_no_budget_and_no_budget_used_but_the_share_is_there() {
+    @DisplayName("in the first 24 h of a bank without a month before there is no forecast: no budget and no budget used, but the share is there")
+    void in_the_first_24_h_of_a_bank_without_a_month_before_there_is_no_forecast_no_budget_and_no_budget_used_but_the_share_is_there() {
         hour(MONTH_START, 1000, 10);
 
         var before = availability.objectives(MONTH_START.plus(Duration.ofDays(1)).minusSeconds(1)).slo();
@@ -591,6 +591,85 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(before.budgetUsed()).isNull();
         assertThat(before.share()).isEqualTo(0.99);
         assertThat(availability.objectives(MONTH_START.plus(Duration.ofDays(1))).slo().budget()).isEqualTo(30);
+    }
+
+    @Test
+    @DisplayName("on the first day of a month its budget is of the volume of the month before, without its failures, and from the next midnight of its own")
+    void on_the_first_day_of_a_month_its_budget_is_of_the_volume_of_the_month_before_without_its_failures_and_from_the_next_midnight_of_its_own() {
+        hour(MONTH_START, 30_000_000, 9_000);
+        alsoPosted(MONTH_START, 15_000_000);
+        var atStart = availability.objectives(NEXT_MONTH);
+        hour(NEXT_MONTH, 2_000_000, 310);
+        alsoPosted(NEXT_MONTH, 4_000_000);
+
+        var firstDay = availability.objectives(NEXT_MONTH.plus(Duration.ofDays(1)).minusSeconds(1));
+        var secondDay = availability.objectives(NEXT_MONTH.plus(Duration.ofDays(1)));
+
+        assertThat(atStart.slo().budget()).isEqualTo(31_000);
+        assertThat(atStart.slo().share()).isNull();
+        assertThat(atStart.slo().budgetUsed()).isNull();
+        assertThat(typical(atStart.posting()).budgetUsed()).isNull();
+        assertThat(firstDay.slo().budget()).isEqualTo(31_000);
+        assertThat(firstDay.slo().failed()).isEqualTo(310);
+        assertThat(firstDay.slo().budgetUsed()).isEqualTo(0.01);
+        assertThat(typical(firstDay.posting()).budget()).isEqualTo(15_500);
+        assertThat(tail(firstDay.posting()).budget()).isEqualTo(7_750);
+        assertThat(secondDay.slo().budget()).isEqualTo(62_000);
+        assertThat(typical(secondDay.posting()).budget()).isEqualTo(124_000);
+    }
+
+    @Test
+    @DisplayName("a month before counted from its 16th day gives the first day the volume of those days, one with less than 24 h counted gives none")
+    void a_month_before_counted_from_its_16th_day_gives_the_first_day_the_volume_of_those_days_one_with_less_than_24_h_gives_none() {
+        hour(NEXT_MONTH.minus(Duration.ofHours(23)), 1_000_000, 0);
+        assertThat(availability.slo(NEXT_MONTH).budget()).isNull();
+
+        hour(Instant.parse("2026-11-16T00:00:00Z"), 14_000_000, 0);
+        assertThat(availability.slo(NEXT_MONTH).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("the first day's budget stays the same when its first request is counted only at 05:00")
+    void the_first_days_budget_stays_the_same_when_its_first_request_is_counted_only_at_05_00() {
+        hour(MONTH_START, 30_000_000, 0);
+        var before = availability.slo(NEXT_MONTH.plus(Duration.ofHours(5)));
+        hour(NEXT_MONTH.plus(Duration.ofHours(5)), 1_000_000, 0);
+
+        assertThat(before.budget()).isEqualTo(31_000);
+        assertThat(availability.slo(NEXT_MONTH.plus(Duration.ofHours(6))).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("after a first day all left out of the count the second day's budget is still of the month before")
+    void after_a_first_day_all_left_out_of_the_count_the_second_days_budget_is_still_of_the_month_before() {
+        hour(MONTH_START, 30_000_000, 0);
+        hour(NEXT_MONTH, 0, 0);
+        hour(NEXT_MONTH.plus(Duration.ofDays(1)), 1_000_000, 0);
+
+        assertThat(availability.slo(NEXT_MONTH.plus(Duration.ofHours(30))).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("transfers counted from a later day of the month before than its requests are forecast from that day")
+    void transfers_counted_from_a_later_day_of_the_month_before_than_its_requests_are_forecast_from_that_day() {
+        var later = Instant.parse("2026-11-16T00:00:00Z");
+        hour(MONTH_START, 15_000_000, 0);
+        hour(later, 15_000_000, 0);
+        alsoPosted(later, 15_000_000);
+
+        var levels = availability.objectives(NEXT_MONTH);
+
+        assertThat(levels.slo().budget()).isEqualTo(31_000);
+        assertThat(typical(levels.posting()).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("the last minute of the month before, not yet added up into its hour, counts in the first day's budget")
+    void the_last_minute_of_the_month_before_not_yet_added_up_into_its_hour_counts_in_the_first_days_budget() {
+        hour(MONTH_START, 29_000_000, 0);
+        minute(NEXT_MONTH.minusSeconds(60), 1_000_000, 0, 0);
+
+        assertThat(availability.slo(NEXT_MONTH).budget()).isEqualTo(31_000);
     }
 
     @Test
@@ -611,9 +690,9 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(inTheEvening.slo().failed()).isEqualTo(600);
         assertThat(inTheEvening.slo().budgetUsed()).isEqualTo(0.02);
         assertThat(nextDay.slo().budget()).isEqualTo(120_000);
-        assertThat(typical(atMidnight.posting()).budget()).isEqualTo(1_500_000);
-        assertThat(typical(inTheEvening.posting()).budget()).isEqualTo(1_500_000);
-        assertThat(typical(nextDay.posting()).budget()).isEqualTo(6_000_000);
+        assertThat(typical(atMidnight.posting()).budget()).isEqualTo(30_000);
+        assertThat(typical(inTheEvening.posting()).budget()).isEqualTo(30_000);
+        assertThat(typical(nextDay.posting()).budget()).isEqualTo(120_000);
     }
 
     @Test
