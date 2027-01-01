@@ -146,7 +146,7 @@ registry, push notifications, backups, failover or canary; one node, and Kafka a
 | Measured limits, the bottleneck explained | 200 TPS in October ([results](docs/results/2026-10-23-server-baseline.md)), about 1600 with batched writes; past it `503 busy`, no restart | done |
 | A bank that runs around the clock | load day and night, hourly verdicts and service levels on the page | done |
 | Gateway deploys without downtime | replaced at 400 TPS, `BALANCED` ([results](docs/results/2026-11-08-zero-downtime-deploy.md)) | done |
-| Time to posting over 30 days | 99.9 % within 3 s, 99.95 % within 5 s, loads past the limit left out | next |
+| Time to posting over a calendar month | 99.9 % within 3 s, 99.95 % within 5 s, loads past the limit left out | next |
 | Deploys without a maintenance window | six merges in a row reached the server and the mail `OK` with no hand, release checks passed, 0 refused while the gateway was replaced ([operations](docs/guides/operations.md#deploys-through-flux)) | done |
 | Dashboards; no refusals after a deploy; property-based tests of the invariants | Grafana; 0 refused; random event orders in CI | planned |
 

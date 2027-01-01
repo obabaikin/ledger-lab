@@ -22,7 +22,7 @@ transfers for 3 s, 0.05 % for 5 s ([ADR 0028](../adr/0028-posting-targets-from-m
   counted before today`. It changes once a day, at 00:00 UTC. The page shows how much is left. Only the volume is
   forecast: the shares and the failures are as counted. Before a midnight with 24 h counted the forecast is of the month
   before, `its judged × whole month / its time counted`, as the load of a night alone is too low. There is none if that
-  month has no 24 h counted either.
+  month has less than 24 h counted or nothing judged.
 - **A month counted from a later day** (the bank's first) starts on that day, for its budget and its forecast.
 - The page shows any of the last 12 months ([ADR 0027](../adr/0027-service-levels-by-calendar-month.md)).
 

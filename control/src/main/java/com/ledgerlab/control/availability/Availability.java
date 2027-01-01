@@ -117,8 +117,8 @@ public class Availability {
 
     /**
      * What the month will have judged by its end if the rest of it is as busy as its days before today; the actual count
-     * once it is over. Today is left out so that the budget stays the same all day. Before a whole day is counted, as busy
-     * as the month before: a night alone would forecast too little. Null without a whole day counted in either.
+     * once it is over. Today is left out so that the budget stays the same all day. Before a whole day is counted, or with
+     * nothing judged in the days before, as busy as the month before: a night alone would forecast too little.
      */
     private static @Nullable BigDecimal judgedByMonthEnd(
         YearMonth month, long judged, List<AvailabilityRepository.DayCounts> days, ToLongFunction<AvailabilityRepository.DayCounts> judgedOfDay,
@@ -129,25 +129,27 @@ public class Availability {
         }
         var from = since == null ? startOf(month) : since;
         var midnight = now.truncatedTo(ChronoUnit.DAYS);
-        var end = startOf(month.plusMonths(1));
         var counted = Duration.between(from, midnight);
         if (counted.compareTo(FORECAST_AFTER) < 0) {
-            return asBusyAs(monthBefore.get(), month.minusMonths(1), Duration.between(from, end));
+            return asBusyAs(monthBefore.get(), month);
         }
         var today = midnight.atOffset(ZoneOffset.UTC).toLocalDate();
         var judgedBeforeToday = days.stream().filter(day -> day.day().isBefore(today)).mapToLong(judgedOfDay).sum();
-        if (judgedBeforeToday == 0 && judged > 0) {
-            return null;
+        if (judgedBeforeToday == 0) {
+            return asBusyAs(monthBefore.get(), month);
         }
-        return spread(judgedBeforeToday, counted, Duration.between(from, end));
+        return spread(judgedBeforeToday, counted, Duration.between(from, startOf(month.plusMonths(1))));
     }
 
-    private static @Nullable BigDecimal asBusyAs(Volume volume, YearMonth month, Duration whole) {
-        if (volume.judged() == 0 || volume.since() == null) {
+    private static @Nullable BigDecimal asBusyAs(Volume monthBefore, YearMonth month) {
+        if (monthBefore.judged() == 0 || monthBefore.since() == null) {
             return null;
         }
-        var counted = Duration.between(volume.since(), startOf(month.plusMonths(1)));
-        return counted.compareTo(FORECAST_AFTER) < 0 ? null : spread(volume.judged(), counted, whole);
+        var counted = Duration.between(monthBefore.since(), startOf(month));
+        if (counted.compareTo(FORECAST_AFTER) < 0) {
+            return null;
+        }
+        return spread(monthBefore.judged(), counted, Duration.between(startOf(month), startOf(month.plusMonths(1))));
     }
 
     private static BigDecimal spread(long judged, Duration counted, Duration whole) {
@@ -158,14 +160,14 @@ public class Availability {
 
     private record Budget(@Nullable Long allowed, @Nullable Double used) {
 
-        static Budget of(@Nullable BigDecimal judgedByMonthEnd, BigDecimal target, long spent) {
+        static Budget of(@Nullable BigDecimal judgedByMonthEnd, BigDecimal target, long judged, long spent) {
             if (judgedByMonthEnd == null || judgedByMonthEnd.signum() == 0) {
                 return new Budget(judgedByMonthEnd == null ? null : 0L, null);
             }
             var allowed = judgedByMonthEnd.multiply(BigDecimal.ONE.subtract(target));
             return new Budget(
                 allowed.setScale(0, RoundingMode.DOWN).longValueExact(),
-                BigDecimal.valueOf(spent).divide(allowed, MathContext.DECIMAL64).doubleValue());
+                judged == 0 ? null : BigDecimal.valueOf(spent).divide(allowed, MathContext.DECIMAL64).doubleValue());
         }
     }
 
@@ -185,7 +187,7 @@ public class Availability {
         var failed = counts.requestsFailed();
         var byMonthEnd = judgedByMonthEnd(month, judged, days, AvailabilityRepository.DayCounts::requestsJudged, counts.requestsSince(),
             () -> new Volume(monthBefore.get().requestsJudged(), monthBefore.get().requestsSince()), now);
-        var budget = Budget.of(byMonthEnd, props.sloTarget(), failed);
+        var budget = Budget.of(byMonthEnd, props.sloTarget(), judged, failed);
         return new Slo(
             props.sloTarget(),
             month.toString(),
@@ -227,7 +229,7 @@ public class Availability {
     private static Posting.Target target(
         ControlProperties.Target target, long judged, long within, @Nullable BigDecimal judgedByMonthEnd, List<DayCount> days
     ) {
-        var budget = Budget.of(judgedByMonthEnd, target.target(), judged - within);
+        var budget = Budget.of(judgedByMonthEnd, target.target(), judged, judged - within);
         return new Posting.Target(
             target.threshold().toMillis(), target.target(), within, share(within, judged), budget.allowed(), budget.used(), days);
     }

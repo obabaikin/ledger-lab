@@ -197,7 +197,7 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(slo.budgetUsed()).isNull();
         assertThat(slo.busyShare()).isNull();
         assertThat(slo.judged()).isZero();
-        assertThat(slo.budget()).isZero();
+        assertThat(slo.budget()).isNull();
         assertThat(slo.since()).isNull();
         assertThat(slo.month()).isEqualTo("2026-11");
         assertThat(slo.target()).isEqualByComparingTo("0.999");
@@ -607,6 +607,8 @@ class AvailabilityTest extends IntegrationTest {
 
         assertThat(atStart.slo().budget()).isEqualTo(31_000);
         assertThat(atStart.slo().share()).isNull();
+        assertThat(atStart.slo().budgetUsed()).isNull();
+        assertThat(typical(atStart.posting()).budgetUsed()).isNull();
         assertThat(firstDay.slo().budget()).isEqualTo(31_000);
         assertThat(firstDay.slo().failed()).isEqualTo(310);
         assertThat(firstDay.slo().budgetUsed()).isEqualTo(0.01);
@@ -623,6 +625,50 @@ class AvailabilityTest extends IntegrationTest {
         assertThat(availability.slo(NEXT_MONTH).budget()).isNull();
 
         hour(Instant.parse("2026-11-16T00:00:00Z"), 14_000_000, 0);
+        assertThat(availability.slo(NEXT_MONTH).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("the first day's budget stays the same when its first request is counted only at 05:00")
+    void the_first_days_budget_stays_the_same_when_its_first_request_is_counted_only_at_05_00() {
+        hour(MONTH_START, 30_000_000, 0);
+        var before = availability.slo(NEXT_MONTH.plus(Duration.ofHours(5)));
+        hour(NEXT_MONTH.plus(Duration.ofHours(5)), 1_000_000, 0);
+
+        assertThat(before.budget()).isEqualTo(31_000);
+        assertThat(availability.slo(NEXT_MONTH.plus(Duration.ofHours(6))).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("after a first day all left out of the count the second day's budget is still of the month before")
+    void after_a_first_day_all_left_out_of_the_count_the_second_days_budget_is_still_of_the_month_before() {
+        hour(MONTH_START, 30_000_000, 0);
+        hour(NEXT_MONTH, 0, 0);
+        hour(NEXT_MONTH.plus(Duration.ofDays(1)), 1_000_000, 0);
+
+        assertThat(availability.slo(NEXT_MONTH.plus(Duration.ofHours(30))).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("transfers counted from a later day of the month before than its requests are forecast from that day")
+    void transfers_counted_from_a_later_day_of_the_month_before_than_its_requests_are_forecast_from_that_day() {
+        var later = Instant.parse("2026-11-16T00:00:00Z");
+        hour(MONTH_START, 15_000_000, 0);
+        hour(later, 15_000_000, 0);
+        alsoPosted(later, 15_000_000);
+
+        var levels = availability.objectives(NEXT_MONTH);
+
+        assertThat(levels.slo().budget()).isEqualTo(31_000);
+        assertThat(typical(levels.posting()).budget()).isEqualTo(31_000);
+    }
+
+    @Test
+    @DisplayName("the last minute of the month before, not yet added up into its hour, counts in the first day's budget")
+    void the_last_minute_of_the_month_before_not_yet_added_up_into_its_hour_counts_in_the_first_days_budget() {
+        hour(MONTH_START, 29_000_000, 0);
+        minute(NEXT_MONTH.minusSeconds(60), 1_000_000, 0, 0);
+
         assertThat(availability.slo(NEXT_MONTH).budget()).isEqualTo(31_000);
     }
 

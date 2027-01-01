@@ -17,5 +17,5 @@ days; the month still used 0.7 % and 0.9 % of its budgets. An objective that suc
 with a month, so the months before are judged by the new ones too. Two months are little to choose by: look again after
 March 2027.
 
-**Alternatives.** 99.95 % within 3 s: December would have used 67 %, leaving little for a deploy. 99.99 % within 5 s:
+**Alternatives.** 99.95 % within 3 s: December would have used 67 %: one more such day, and the month is lost. 99.99 % within 5 s:
 87 %. Alerting on the speed of the disk alone: it names one cause, not what the clients got.

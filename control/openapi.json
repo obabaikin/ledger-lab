@@ -1128,7 +1128,7 @@
         "description" : "The bank's availability to its clients over a calendar month: the share of their requests that got an answer (2xx or 4xx); busy (503) is a failure.",
         "properties" : {
           "budget" : {
-            "description" : "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC; until 24 h are counted by a midnight, of the month before. Null if that has no 24 h counted either.",
+            "description" : "Failed requests the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC; until a midnight with 24 h counted and something judged, of the month before. Null if that has less than 24 h counted or nothing judged.",
             "format" : "int64",
             "type" : [ "integer", "null" ]
           },
@@ -1229,7 +1229,7 @@
       "Target" : {
         "properties" : {
           "budget" : {
-            "description" : "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC; until 24 h are counted by a midnight, of the month before. Null if that has no 24 h counted either.",
+            "description" : "Transfers over the threshold the target allows, rounded down: among the judged ones of a month that is over, else among those forecast for the whole month. The forecast is of the days before today, so it changes once a day, at 00:00 UTC; until a midnight with 24 h counted and something judged, of the month before. Null if that has less than 24 h counted or nothing judged.",
             "format" : "int64",
             "type" : [ "integer", "null" ]
           },
