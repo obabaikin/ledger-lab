@@ -297,7 +297,7 @@ class BankApiTest extends BankIntegrationTest {
             INSERT INTO availability_hours (hour, measured_minutes, total, errors, busy,
                                             requests_judged, requests_failed, requests_planned, requests_outside,
                                             posted_judged, posted_within_typical, posted_within_tail, posted_planned, posted_outside)
-            VALUES (:hour, 60, 1000000, 400, 20000, 800000, 600, 150000, 50000, 1000, 960, 995, 200, 300)
+            VALUES (:hour, 60, 1000000, 400, 20000, 800000, 600, 150000, 50000, 20000, 19984, 19995, 200, 300)
             """)
             .param("hour", Timestamp.from(last.atDay(3).atStartOfDay(ZoneOffset.UTC).toInstant()))
             .update();
@@ -310,11 +310,11 @@ class BankApiTest extends BankIntegrationTest {
             "judged", 800_000, "failed", 600, "budget", 800, "share", 0.99925, "budgetUsed", 0.75,
             "planned", 150_000, "outside", 50_000, "busyShare", 0.02, "days", List.of(mapOf("day", day, "count", 600))));
         assertThat(levels.get("posting")).isEqualTo(mapOf(
-            "month", last.toString(), "ended", true, "since", day + "T00:00:00Z", "judged", 1000, "planned", 200, "outside", 300,
+            "month", last.toString(), "ended", true, "since", day + "T00:00:00Z", "judged", 20_000, "planned", 200, "outside", 300,
             "targets", List.of(
-                mapOf("thresholdMs", 3000, "target", 0.95, "within", 960, "share", 0.96, "budget", 50, "budgetUsed", 0.8,
-                    "days", List.of(mapOf("day", day, "count", 40))),
-                mapOf("thresholdMs", 5000, "target", 0.99, "within", 995, "share", 0.995, "budget", 10, "budgetUsed", 0.5,
+                mapOf("thresholdMs", 3000, "target", 0.999, "within", 19_984, "share", 0.9992, "budget", 20, "budgetUsed", 0.8,
+                    "days", List.of(mapOf("day", day, "count", 16))),
+                mapOf("thresholdMs", 5000, "target", 0.9995, "within", 19_995, "share", 0.99975, "budget", 10, "budgetUsed", 0.5,
                     "days", List.of(mapOf("day", day, "count", 5))))));
         var now = (Map<?, ?>) bank().get("slo");
         assertThat(now.get("month")).isEqualTo(current.toString());

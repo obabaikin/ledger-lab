@@ -82,8 +82,8 @@ export const bank = (changes: Partial<BankView> = {}): BankView => ({
     planned: 12_000,
     outside: 3_400,
     targets: [
-      { thresholdMs: 3000, target: 0.95, within: 999_700, share: 0.9997, budget: 50_000, budgetUsed: 0.006, days: [] },
-      { thresholdMs: 5000, target: 0.99, within: 999_800, share: 0.9998, budget: 10_000, budgetUsed: 0.02, days: [] },
+      { thresholdMs: 3000, target: 0.999, within: 999_700, share: 0.9997, budget: 1_000, budgetUsed: 0.3, days: [] },
+      { thresholdMs: 5000, target: 0.9995, within: 999_800, share: 0.9998, budget: 500, budgetUsed: 0.4, days: [] },
     ],
   },
   maintenance: null,

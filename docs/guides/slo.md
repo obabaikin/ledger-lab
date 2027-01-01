@@ -9,19 +9,20 @@ the verdict of every period.
 | Objective | SLI (what is measured) | SLO (over a calendar month) |
 |---|---|---|
 | Availability | share of the clients' requests that got an answer | 99.9 % |
-| Posted within 3 s | share of transfers from acceptance to result within 3 s | 95 % |
-| Posted within 5 s | share of transfers from acceptance to result within 5 s | 99 % |
+| Posted within 3 s | share of transfers from acceptance to result within 3 s | 99.9 % |
+| Posted within 5 s | share of transfers from acceptance to result within 5 s | 99.95 % |
 | Correctness | share of periods that reconcile `BALANCED` | 100 % |
 
 Each budget grows with the load. The availability budget is the failed requests it allows: 0.1 % of the requests,
-rounded down. The budget of a time to posting SLO is the transfers it allows over the threshold: 5 % of the transfers
-for 3 s, 1 % for 5 s.
+rounded down. The budget of a time to posting SLO is the transfers it allows over the threshold: 0.1 % of the
+transfers for 3 s, 0.05 % for 5 s ([ADR 0028](../adr/0028-posting-targets-from-measured-months.md)).
 
 - **A month that is over** has the budget of what it judged; the page shows how much of it was used.
 - **The month under way** has the budget of the volume forecast for all of it: `judged before today × whole month / time
   counted before today`. It changes once a day, at 00:00 UTC. The page shows how much is left. Only the volume is
-  forecast: the shares and the failures are as counted. There is no forecast before a midnight with 24 h counted, as the
-  load of a night alone is too low.
+  forecast: the shares and the failures are as counted. Before a midnight with 24 h counted the forecast is of the month
+  before, `its judged × whole month / its time counted`, as the load of a night alone is too low. There is none if that
+  month has no 24 h counted either.
 - **A month counted from a later day** (the bank's first) starts on that day, for its budget and its forecast.
 - The page shows any of the last 12 months ([ADR 0027](../adr/0027-service-levels-by-calendar-month.md)).
 
@@ -49,14 +50,14 @@ SLI: share of the judged requests that got an answer. SLO: 99.9 %.
 
 ## Time to posting
 
-SLI: share of judged transfers posted within 3 s, and within 5 s. SLO: 95 % within 3 s, 99 % within 5 s.
+SLI: share of judged transfers posted within 3 s, and within 5 s. SLO: 99.9 % within 3 s, 99.95 % within 5 s.
 
 - The metric is the gateway's `gateway.transfer.latency`: from the gateway accepting a transfer to the gateway recording
   its result from the ledger, posted or rejected. Both of the gateway's replicas publish it as a histogram with a bucket
   at each threshold, 3 s and 5 s, so the transfers within a threshold are counted exactly and add up over the replicas.
-- Over the judged transfers of the month: the share within 3 s is `within 3 s / judged`, the SLO 95 %; the share within
-  5 s is `within 5 s / judged`, the SLO 99 %. Both share the same judged transfers. A transfer of exactly 3.0 s is
-  within 3 s: the bucket `le="3.0"` includes its bound. Exactly 95.00 % meets the SLO.
+- Over the judged transfers of the month: the share within 3 s is `within 3 s / judged`, the SLO 99.9 %; the share within
+  5 s is `within 5 s / judged`, the SLO 99.95 %. Both share the same judged transfers. A transfer of exactly 3.0 s is
+  within 3 s: the bucket `le="3.0"` includes its bound. Exactly 99.90 % meets the SLO.
 - Control reads each minute's transfers and the two buckets from Prometheus 30 s after the minute ends and keeps
   trying for an hour; a minute keeps what it read first. A minute Prometheus did not answer for within the hour is not
   counted. Without a judged transfer in the month the page says "not measured", not 100 %.

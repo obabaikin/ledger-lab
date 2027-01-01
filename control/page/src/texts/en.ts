@@ -263,7 +263,7 @@ export const en = {
     update: (date: string, from: string, to: string) => `Planned update: ${date}, ${from}–${to}`,
     noUpdate: 'No planned update',
     ruleSummary: 'What does not use the budget',
-    sliIntro: 'Each card is an SLI with its SLO over a UTC calendar month; the bar is the error budget, what the SLO leaves for failures. Until the month is over, its budget is forecast once a day, at 00:00 UTC, from the volume of the days before.',
+    sliIntro: 'Each card is an SLI with its SLO over a UTC calendar month; the bar is the error budget, what the SLO leaves for failures. Until the month is over, its budget is forecast once a day, at 00:00 UTC, from the volume of the days before; on the first day, from the month before.',
     rule: 'Updates announced in advance, crashes set off on this page and loads above the promised speed do not use the error budget, unless a service falls over meanwhile; their requests are left out of the availability and their transfers out of the time to posting.',
     howMeasured: "How it's measured",
   },

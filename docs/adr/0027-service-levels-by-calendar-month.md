@@ -7,8 +7,9 @@ to compare with another, and yesterday's numbers cannot be read again.
 
 **Decision.** Each SLO is judged over a UTC calendar month, from the hourly sums, which are never deleted. A month that
 is over has the budget of what it judged. The month under way has the budget of the volume forecast for all of it from
-its days before today, once 24 h are counted by a midnight; shares and failures are never forecast. The page shows any of
-the last 12 months by its days. Until its end a month is colored by its forecast budget, then by its SLO alone.
+its days before today, once 24 h are counted by a midnight, and before that from the volume of the month before; shares
+and failures are never forecast. The page shows any of the last 12 months by its days. Until its end a month is colored
+by its forecast budget, then by its SLO alone.
 
 **Consequences.** Months can be compared, and a finished one stays as it was. The budget is whole again on the 1st: a
 bad 31st leaves the first view the next day, though not the month before. The forecast changes once a day, at

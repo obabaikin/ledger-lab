@@ -24,6 +24,10 @@ export const monthAndYear = (month: string) => new Date(month).toLocaleDateStrin
 
 export const percent = (share: number, digits: number) => `${(share * 100).toFixed(digits)} %`
 
+const FLOAT_ERROR_DIGITS = 6
+/** With the digits the share has: a target of 99.95 % rounded to fewer would read as 100 %. */
+export const percentExact = (share: number) => `${Number((share * 100).toFixed(FLOAT_ERROR_DIGITS))} %`
+
 const PERCENT = 100
 /** In steps of the last digit shown: absorbs a float error such as 1 - 3234 / 60000 = 0.94609999…, yet far below one request in 76 million. */
 const FLOOR_TOLERANCE = 1e-6

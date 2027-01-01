@@ -51,10 +51,10 @@ control:
     # Same as gateway.latency.slo-thresholds: its histogram has a bucket at each.
     typical:
       threshold: 3s
-      target: 0.95
+      target: 0.999
     tail:
       threshold: 5s
-      target: 0.99
+      target: 0.9995
     # Prometheus has a minute's last samples a scrape after its end.
     lag: 30s
     catch-up: 1h

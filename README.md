@@ -62,7 +62,7 @@ verdict within 40 minutes is `FAILED`, never green. The page shows the bank live
 | Objective | SLI | SLO over a calendar month |
 |---|---|---|
 | Availability | share of the clients' requests answered; `503 busy` is a failure | 99.9 % |
-| Time to posting | share of transfers from acceptance to result within 3 s and 5 s | 95 % within 3 s, 99 % within 5 s |
+| Time to posting | share of transfers from acceptance to result within 3 s and 5 s | 99.9 % within 3 s, 99.95 % within 5 s |
 | Correctness | share of periods `BALANCED` | 100 %, no budget |
 
 Crashes from the page, loads above 1300 per second and announced maintenance stay out of the budget. Details:
@@ -146,7 +146,7 @@ registry, push notifications, backups, failover or canary; one node, and Kafka a
 | Measured limits, the bottleneck explained | 200 TPS in October ([results](docs/results/2026-10-23-server-baseline.md)), about 1600 with batched writes; past it `503 busy`, no restart | done |
 | A bank that runs around the clock | load day and night, hourly verdicts and service levels on the page | done |
 | Gateway deploys without downtime | replaced at 400 TPS, `BALANCED` ([results](docs/results/2026-11-08-zero-downtime-deploy.md)) | done |
-| Time to posting over 30 days | 95 % within 3 s, 99 % within 5 s, loads past the limit left out | next |
+| Time to posting over 30 days | 99.9 % within 3 s, 99.95 % within 5 s, loads past the limit left out | next |
 | Deploys without a maintenance window | six merges in a row reached the server and the mail `OK` with no hand, release checks passed, 0 refused while the gateway was replaced ([operations](docs/guides/operations.md#deploys-through-flux)) | done |
 | Dashboards; no refusals after a deploy; property-based tests of the invariants | Grafana; 0 refused; random event orders in CI | planned |
 

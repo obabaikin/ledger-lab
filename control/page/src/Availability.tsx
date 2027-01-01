@@ -1,14 +1,12 @@
 import { useCallback, useState } from 'react'
 import { api, type BankView, type ServiceLevels } from './api/client'
 import { REPOSITORY_URL } from './Diagram'
-import { count, dayAndMonth, hoursMinutes, monthAndYear, MS_PER_SECOND, percent, percentDown, utcDayAndMonth } from './format'
+import { count, dayAndMonth, hoursMinutes, monthAndYear, MS_PER_SECOND, percent, percentDown, percentExact, utcDayAndMonth } from './format'
 import type { Section } from './sections'
 import { t } from './texts'
 import { usePolling } from './usePolling'
 
 const VALUE_DIGITS = 4
-const AVAILABILITY_TARGET_DIGITS = 1
-const POSTING_TARGET_DIGITS = 0
 const BUSY_DIGITS = 2
 const BUDGET_DIGITS = 1
 const WARN_FROM = 0.5
@@ -188,8 +186,8 @@ const windowText = ({ month, since }: Window) =>
 
 const postingTestId = (index: number) => `slo-posting-${index}`
 const postingTitle = (target: Target) => t.availability.postingTitle(target.thresholdMs / MS_PER_SECOND)
-const availabilityGoal = (slo: Slo) => percent(slo.target, AVAILABILITY_TARGET_DIGITS)
-const postingGoal = (target: Target) => percent(target.target, POSTING_TARGET_DIGITS)
+const availabilityGoal = (slo: Slo) => percentExact(slo.target)
+const postingGoal = (target: Target) => percentExact(target.target)
 
 function MonthCards({ slo, posting }: ServiceLevels) {
   return (

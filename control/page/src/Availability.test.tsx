@@ -48,7 +48,7 @@ describe('service levels', () => {
         bank={{
           ...view,
           slo: { ...view.slo, share: 0.9995, failed: 500, budgetUsed: 0.5 },
-          posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: 0.94, budgetUsed: 1.2 }, view.posting.targets[1]!] },
+          posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, share: 0.9988, budgetUsed: 1.2 }, view.posting.targets[1]!] },
         }}
       />,
     )
@@ -143,7 +143,7 @@ describe('service levels', () => {
     fireEvent.mouseMove(chart, { clientX: slotX(29) })
     fireEvent.mouseLeave(chart)
 
-    expect(dayCaps('slo-posting-0')).toBe(FIRST + en.availability.evenPace('1,667') + LAST)
+    expect(dayCaps('slo-posting-0')).toBe(FIRST + en.availability.evenPace('33') + LAST)
     expect(within(screen.getByTestId('slo-posting-0')).getByTestId('day-bar').classList.contains('at')).toBe(false)
   })
 
@@ -152,7 +152,7 @@ describe('service levels', () => {
 
     fireEvent.mouseMove(chartOf('slo-posting-0'), { clientX: slotX(10) })
 
-    expect(dayCaps('slo-posting-0')).toBe(FIRST + en.availability.evenPace('1,667') + LAST)
+    expect(dayCaps('slo-posting-0')).toBe(FIRST + en.availability.evenPace('33') + LAST)
   })
 
   it('show the touched day in place of the captions', () => {
@@ -175,7 +175,7 @@ describe('service levels', () => {
 
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent(en.availability.notMeasured)
     expect(screen.queryByTestId('slo-posting-0-used')).toBeNull()
-    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', en.availability.windowSince('17 Nov')))
+    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('99.9 %', en.availability.windowSince('17 Nov')))
     expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', 'Nov 2026'))
   })
 
@@ -193,10 +193,10 @@ describe('service levels', () => {
 
   it('show slow of allowed transfers, fill the budget bar to its share and cap it at the whole bar when the SLO is missed', () => {
     const view = bank()
-    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, within: 940_000, share: 0.94, budgetUsed: 1.2 }, view.posting.targets[1]!] } }} />)
+    render(<Availability bank={{ ...view, posting: { ...view.posting, targets: [{ ...view.posting.targets[0]!, within: 998_800, share: 0.9988, budgetUsed: 1.2 }, view.posting.targets[1]!] } }} />)
 
-    expect(screen.getByTestId('slo-posting-0-used')).toHaveTextContent(en.availability.usedTransfers('60,000', '50,000'))
-    expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent(en.availability.usedTransfers('200', '10,000'))
+    expect(screen.getByTestId('slo-posting-0-used')).toHaveTextContent(en.availability.usedTransfers('1,200', '1,000'))
+    expect(screen.getByTestId('slo-posting-1-used')).toHaveTextContent(en.availability.usedTransfers('200', '500'))
     expect(within(screen.getByTestId('slo-posting-0')).getByRole('meter')).toHaveAttribute('aria-valuenow', '1')
   })
 
@@ -263,12 +263,13 @@ describe('service levels', () => {
     expect(screen.getByTestId('slo-posting-0-value')).toHaveTextContent('99.9999 %')
   })
 
-  it('state the targets with their own digits, not four rounded down', () => {
+  it('state the targets with their own digits: 99.95 % is not rounded to 100 %', () => {
     const view = bank()
     render(<Availability bank={{ ...view, slo: { ...view.slo, target: 0.999 } }} />)
 
     expect(screen.getByTestId('slo-availability')).toHaveTextContent(en.availability.ofRequests('99.9 %', 'Nov 2026'))
-    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('95 %', 'Nov 2026'))
+    expect(screen.getByTestId('slo-posting-0')).toHaveTextContent(en.availability.ofTransfers('99.9 %', 'Nov 2026'))
+    expect(screen.getByTestId('slo-posting-1')).toHaveTextContent(en.availability.ofTransfers('99.95 %', 'Nov 2026'))
   })
 
   it('say availability is not measured before the first judged request, without a budget or a busy share', () => {
